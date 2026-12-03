@@ -18,3 +18,5 @@ Explore [examples](examples), [headless integration tests](crates/core/tests/hos
 [Arena](https://github.com/DickGames/arena) owns the rules ABI and generates a tutorial replay. Run its `scripts/check-engine.sh /path/to/engine` to verify that the engine consumes the same views after a checkpoint restore. The replay example uses schema v1 and projects map coordinates onto XZ. Individual games define their own view payloads.
 
 MIT licensed. See [LICENSE](LICENSE).
+
+[Connecting Engine scenes to Arena matches](docs/arena.md)

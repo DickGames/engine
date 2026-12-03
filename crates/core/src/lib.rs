@@ -1,4 +1,5 @@
 //! Headless fixed-step scene runtime shared by the web and native runners.
+pub mod arena;
 mod frame_delta;
 pub use frame_delta::FrameHistory;
 mod signals;
