@@ -147,3 +147,6 @@
 - N01. Добавлен общий кодек Arena для бинарных кадров. Локальная проверка macOS — `cargo test -p engine-core --features arena-protobuf --lib arena_binary_auth_and_state`.
 
 - N01. Клиент согласует схему конкретного релиза и восстанавливает поля раунда между снимками. Проверка на macOS — `cargo test --locked -p engine-core --no-default-features --features arena-protobuf --lib arena`.
+
+### WEB-DIAGNOSTICS — 2026-12-03
+Web Player supports an opt-in FPS overlay via `?stats=1` or `startGame(...,{diagnostics: () => ({...})})`. The callback supplies additional measurements such as Arena timing. Reproduce by opening a web build with the query flag and disposing the player. Web build and overlay rendering and disposal verified in Chrome. Native parity has not been tested.

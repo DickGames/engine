@@ -16,7 +16,7 @@ await run(cargo,['+stable','build','--locked','--release','--target','wasm32-unk
 const metadata = JSON.parse(await run(cargo,['+stable','metadata','--no-deps','--format-version','1'],{cwd,env,quiet:true}));
 const wasm = join(metadata.target_directory,'wasm32-unknown-unknown','release','game_viewer.wasm');
 await run(env.WASM_BINDGEN || 'wasm-bindgen',['--target','web','--out-dir',destination,'--out-name','game_viewer',wasm],{cwd,env});
-for(const file of ['player.js','player-ui.js','player-audio.mjs','ui-layout.mjs','save-slots.js','input-bindings.mjs']) await copyFile(join(sdk,'web',file),join(destination,file));
+for(const file of ['diagnostics.js','player.js','player-ui.js','player-audio.mjs','ui-layout.mjs','save-slots.js','input-bindings.mjs']) await copyFile(join(sdk,'web',file),join(destination,file));
 
 const codec = join(sdk, 'tools/node_modules/@msgpack/msgpack');
 await cp(join(codec, 'dist.esm'), join(destination, 'msgpack'), {

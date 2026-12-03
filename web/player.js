@@ -1,3 +1,4 @@
+import { createDiagnostics } from "./diagnostics.js";
 import { decode } from "./msgpack/decode.mjs";
 import initViewer, { Viewer } from "./game_viewer.js";
 import { openSaveSlots, relativeScene, sceneFromSave } from "./save-slots.js";
@@ -527,7 +528,9 @@ export async function startGame(canvas, sceneURL, options = {}) {
       if (frame) draw();
     }
   }
+  let stopDiagnostics;
   function dispose() {
+    stopDiagnostics?.();
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(raf);
@@ -586,6 +589,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       },
       { signal: events.signal },
     );
+    if (options.diagnostics || new URLSearchParams(location.search).get("stats")==="1") stopDiagnostics=createDiagnostics(typeof options.diagnostics==="function"?options.diagnostics:undefined);
     raf = requestAnimationFrame(loop);
     return {
       step: (dt, input, interpolate) => structuredClone(step(dt, input, interpolate)),
