@@ -2,7 +2,7 @@
 
 Use one engine_core::arena::Session per match seat. Supply a WebSocket transport from your platform. The adapter has no networking dependency and works with a headless HostedScene.
 
-Enable the `arena-protobuf` Cargo feature for networked games. Offer `engine_core::arena::PROTOCOLS` when opening the socket. If the server selects `arena.protobuf.v1`, use `arena::wire::encode` and `decode` with binary frames. With `arena.json.v1` or no selected protocol, use JSON text. Repeat negotiation on reconnect. The session consumes the same values for both formats.
+Enable the `arena-protobuf` Cargo feature for networked games. Offer `engine_core::arena::PROTOCOLS` when opening the socket. If the server selects `arena.protobuf.v1`, create one mutable `arena::wire::Codec::default()` for this socket. Encode authentication with `codec.encode`. Pass every binary message to `codec.decode` in arrival order. Consume the initial `schema` message in the transport and forward subsequent session frames to `Session::receive`. The codec remembers the release schema, match ID and round fields. Discard it on reconnect, retaining the seat session. Verify the match and pinned release in the schema frame before accepting game data. With `arena.json.v1` or no selected protocol, use JSON text. Repeat negotiation on reconnect. The session consumes the same values for both formats.
 
 1. Connect to the host-provided endpoint. Pass the current ticket to Session::open and send the resulting frame.
 2. Decode incoming frames and call receive. Forward the returned resend frames in order. Apply view through the game's projection inside HostedScene::step_fixed. Treat result as terminal.

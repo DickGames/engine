@@ -11,7 +11,7 @@ pub const PROTOCOLS: &[&str] = &[arena_wire::PROTOBUF, arena_wire::JSON];
 pub const PROTOCOLS: &[&str] = &["arena.json.v1"];
 
 /// Encode outgoing session values and decode incoming binary frames only
-/// when the socket selected PROTOBUF.
+/// when the socket selected PROTOBUF. Keep one fresh Codec per connection.
 #[cfg(feature = "arena-protobuf")]
 pub use arena_wire as wire;
 
@@ -21,9 +21,32 @@ fn arena_binary_auth_and_state() {
     let mut seat = Session::new("table");
     let auth = seat.open("example").unwrap();
     assert_eq!(PROTOCOLS[0], wire::PROTOBUF);
-    assert_eq!(wire::decode(&wire::encode(&auth).unwrap()).unwrap(), auth);
-    let state = json!({"type":"state","matchId":"table","tick":3,"ack":0,"view":{"ball":{"x":18.25},"hand":[1,2,null]}});
-    assert_eq!(wire::decode(&wire::encode(&state).unwrap()).unwrap(), state);
+    let mut client = wire::Codec::default();
+    let mut server = wire::Codec::default();
+    assert_eq!(server.decode(&client.encode(&auth).unwrap()).unwrap(), auth);
+    let schema = json!({"type":"schema","matchId":"table","wireSchema":{
+        "Input":{"choice":[1,"uint32"]},
+        "View":{"x":[1,"sint32"]},
+        "Round":{"phase":[1,"string"]},
+        "Result":{"winner":[1,"uint32"]}
+    }});
+    let hello = client.decode(&server.encode(&schema).unwrap()).unwrap();
+    assert_eq!(hello["type"], "schema");
+    assert!(client.ready());
+    for tick in 1..=2 {
+        let frame = json!({"type":"state","matchId":"table","tick":tick,"ack":0,
+                           "view":{"x":-tick,"phase":"live"}});
+        let bytes = server.encode(&frame).unwrap();
+        assert!(!bytes.windows(5).any(|w| w == b"table"));
+        let decoded = client.decode(&bytes).unwrap();
+        assert_eq!(seat.receive(&decoded).unwrap().view.unwrap(), frame["view"]);
+    }
+    let command = seat.input(json!({"choice":4})).unwrap();
+    assert_eq!(
+        server.decode(&client.encode(&command).unwrap()).unwrap(),
+        command
+    );
+    assert!(!wire::Codec::default().ready());
 }
 
 const MAX_SEQ: u64 = 9_007_199_254_740_991;

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: DickGames/arena
-          ref: a1bf1db834be1163c4700d80a28776d4586db255
+          ref: b98fe399b40b6d488976b76d5105c31e83c792a2
           path: arena
       - run: cargo test --locked --manifest-path engine/Cargo.toml -p engine-core --no-default-features --features arena-protobuf --lib arena
       - run: arena/scripts/check-engine.sh engine

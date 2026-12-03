@@ -96,7 +96,7 @@ dependencies = [
 [[package]]
 name = "arena-wire"
 version = "0.1.0"
-source = "git+https://github.com/DickGames/arena.git?rev=3643b375a324f8984500e23082969e3b8f924fe5#3643b375a324f8984500e23082969e3b8f924fe5"
+source = "git+https://github.com/DickGames/arena.git?rev=b98fe399b40b6d488976b76d5105c31e83c792a2#b98fe399b40b6d488976b76d5105c31e83c792a2"
 dependencies = [
  "anyhow",
  "prost",
