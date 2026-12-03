@@ -10,7 +10,7 @@ default = ["physics"]
 physics = ["dep:rapier3d"]
 
 [dependencies]
-arena-wire = { git = "https://github.com/DickGames/arena.git", rev = "ea8e335367777e167b3d0f8835a91627be0862c6", optional = true }
+arena-wire = { git = "https://github.com/DickGames/multiplayer-sdk.git", rev = "c2354e68c1480bedce267d0134b06d96fab5a86f", optional = true }
 rmp-serde = "1.3"
 engine-embedded = { path = "../embedded" }
 serde = { version = "1", features = ["derive", "rc"] }
