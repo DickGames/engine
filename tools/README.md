@@ -115,3 +115,21 @@ The optional project-root `ui.json` describes custom HUD panels, progress meters
 ## Prefabs and nested scenes
 
 Use `instances` to place reusable documents from `prefabs/` or `scenes/`. `node tools/cli.mjs compose DIR [scene.json]` prints the exact entities the runtime will receive. Both web build and native launch compile scene composition. MCP `scene_inspect` accepts `expanded:true`. See [Authoring, overrides and runtime spawning](../docs/prefabs.md).
+
+## Procedural trees
+
+Use the dependency-free generator during asset preparation.
+
+```js
+import {generateTree} from './vegetation.mjs'
+const tree = generateTree({species:'broadleaf', height:7, seed:42})
+```
+
+Choose `palm` or `broadleaf`, a nominal height of 1–100 metres and an unsigned
+32-bit seed. Coordinates are local, with Y up and the root at the origin.
+Turn each stem into a tapered cylinder between `from` and `to` with radii
+`base` and `tip`. Palm blades supply XYZ positions and triangle indices.
+Broadleaf clusters give a centre (`center`), radius, rotation in radians and
+an `outer` flag for distinguishing outer foliage from core leaves. The game
+chooses materials, placement, collisions and LOD. Cache the resulting meshes
+or export them with the scene. No per-frame generation is required.
