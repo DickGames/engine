@@ -575,3 +575,24 @@ test("collision layers and masks accept the whole unsigned 32-bit range", async 
     for (const bits of [-1, .5, 4294967296]) assert.throws(() => validateLayout(scene(bits)));
   }
 });
+
+test("diagnostics overlay samples custom metrics and releases its frame", async t => {
+  const { createDiagnostics } = await import("../web/diagnostics.js");
+  let frame, removed = false, cancelled;
+  const panel = {dataset:{},style:{},setAttribute(){},remove(){removed=true;}};
+  for (const [name, value] of Object.entries({
+    document:{createElement:()=>panel,body:{append(){}}},
+    requestAnimationFrame:fn=>{frame=fn;return 17;},
+    cancelAnimationFrame:id=>{cancelled=id;},
+  })) {
+    const old = globalThis[name];
+    globalThis[name]=value;
+    t.after(()=>{if(old===undefined) delete globalThis[name];else globalThis[name]=old;});
+  }
+  const stop=createDiagnostics(()=>({ticks:60}));
+  frame(performance.now()+600);
+  assert.match(panel.textContent,/FPS\nticks 60/);
+  stop();
+  assert.equal(cancelled,17);
+  assert.ok(removed);
+});

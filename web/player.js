@@ -589,7 +589,11 @@ export async function startGame(canvas, sceneURL, options = {}) {
       },
       { signal: events.signal },
     );
-    if (options.diagnostics || new URLSearchParams(location.search).get("stats")==="1") stopDiagnostics=createDiagnostics(typeof options.diagnostics==="function"?options.diagnostics:undefined);
+    if (options.diagnostics || new URLSearchParams(location.search).get("stats") === "1") {
+      stopDiagnostics = createDiagnostics(
+        typeof options.diagnostics === "function" ? options.diagnostics : undefined,
+      );
+    }
     raf = requestAnimationFrame(loop);
     return {
       step: (dt, input, interpolate) => structuredClone(step(dt, input, interpolate)),
