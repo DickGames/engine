@@ -12,6 +12,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: DickGames/arena
-          ref: d87e83825b689978b5a3378ea7334e6aad03bfb9
+          ref: 283e0597e16af637d50706c0cfc8e1e36f94e3a0
           path: arena
       - run: arena/scripts/check-engine.sh engine
