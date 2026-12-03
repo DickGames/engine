@@ -1,0 +1,139 @@
+{
+  "browser": "158.0.8127.91",
+  "results": [
+    {
+      "backend": "BrowserWebGpu",
+      "width": 800,
+      "height": 480,
+      "disabledByDefault": true,
+      "colliders": [
+        "crate",
+        "floor",
+        "hurdle",
+        "north-wall",
+        "player",
+        "south-wall"
+      ],
+      "initialOverlay": {
+        "changed": 8243,
+        "collider": 6166,
+        "contact": 741,
+        "normal": 1336,
+        "sweep": 0
+      },
+      "restoredPixelsChanged": 0,
+      "disabledAfterToggle": true,
+      "push": {
+        "tick": 80,
+        "crateX": 2.543647289276123,
+        "sweep": {
+          "a": "player",
+          "b": "crate",
+          "point": [
+            2.1500003337860107,
+            0.47065722942352295,
+            -0.00001766847890394274
+          ],
+          "normal": [
+            -1,
+            0.00000472830197395524,
+            0.00000315220131597016
+          ]
+        },
+        "crateFloorContact": {
+          "position": [
+            2.8936471939086914,
+            -0.0005344152450561523,
+            0.3499999940395355
+          ],
+          "normal": [
+            0,
+            -1,
+            0
+          ]
+        },
+        "pixels": {
+          "changed": 9123,
+          "collider": 7248,
+          "contact": 640,
+          "normal": 974,
+          "sweep": 261
+        }
+      },
+      "reacquired": true,
+      "separated": {
+        "tick": 107,
+        "centerDistanceX": 2.9193573594093323,
+        "contact": false,
+        "sweep": false
+      }
+    },
+    {
+      "backend": "Gl",
+      "width": 800,
+      "height": 480,
+      "disabledByDefault": true,
+      "colliders": [
+        "crate",
+        "floor",
+        "hurdle",
+        "north-wall",
+        "player",
+        "south-wall"
+      ],
+      "initialOverlay": {
+        "changed": 8243,
+        "collider": 6166,
+        "contact": 741,
+        "normal": 1336,
+        "sweep": 0
+      },
+      "restoredPixelsChanged": 0,
+      "disabledAfterToggle": true,
+      "push": {
+        "tick": 80,
+        "crateX": 2.543647289276123,
+        "sweep": {
+          "a": "player",
+          "b": "crate",
+          "point": [
+            2.1500003337860107,
+            0.47065722942352295,
+            -0.00001766847890394274
+          ],
+          "normal": [
+            -1,
+            0.00000472830197395524,
+            0.00000315220131597016
+          ]
+        },
+        "crateFloorContact": {
+          "position": [
+            2.8936471939086914,
+            -0.0005344152450561523,
+            0.3499999940395355
+          ],
+          "normal": [
+            0,
+            -1,
+            0
+          ]
+        },
+        "pixels": {
+          "changed": 9123,
+          "collider": 7248,
+          "contact": 640,
+          "normal": 974,
+          "sweep": 261
+        }
+      },
+      "reacquired": true,
+      "separated": {
+        "tick": 107,
+        "centerDistanceX": 2.9193573594093323,
+        "contact": false,
+        "sweep": false
+      }
+    }
+  ]
+}

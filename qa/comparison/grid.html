@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><style>*{margin:0}canvas{display:block}</style><canvas width="960" height="540"></canvas>
+<script type="module">
+import init,{Viewer} from './game_viewer.js';
+await init();
+const view=await Viewer.create(document.querySelector('canvas'),true);
+const side=Math.max(0,Math.min(128,Number(new URL(location.href).searchParams.get('side')||8)));
+const entities=[];
+for(let z=0;z<side;z++)for(let x=0;x<side;x++)entities.push({id:x+'-'+z,position:[(x-(side-1)/2)*1.5,0,(z-(side-1)/2)*1.5],rotation:[0,0,0,1],scale:[1,1,1],shape:'box',color:[.65,.76,.85,1],visible:true});
+window.__benchCount=entities.length;
+window.__benchStats=()=>JSON.parse(view.stats());
+const distance=Math.max(8,side*1.75);
+let ticks=0;
+function draw(){
+ const a=ticks*.006;
+ view.render(JSON.stringify({version:1,tick:ticks,camera:{eye:[distance*Math.sin(a),distance*.67,distance*Math.cos(a)],target:[0,0,0],fov:50},entities,hud:{}}),ticks/60);
+ if(++ticks===2){window.__benchBackend=view.backend();window.__benchReady=true;}
+ window.__benchFrames=ticks;
+ requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>

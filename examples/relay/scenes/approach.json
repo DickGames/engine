@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": "cleat",
+      "position": [
+        -0.39,
+        0.29,
+        0.24
+      ],
+      "scale": [
+        0.09,
+        0.29,
+        0.09
+      ],
+      "color": [
+        0.83,
+        0.56,
+        0.25,
+        1
+      ]
+    },
+    {
+      "id": "capstan",
+      "position": [
+        -0.39,
+        0.46,
+        0.24
+      ],
+      "scale": [
+        0.19,
+        0.06,
+        0.1
+      ],
+      "color": [
+        0.92,
+        0.7,
+        0.35,
+        1
+      ]
+    }
+  ],
+  "instances": [
+    {
+      "id": "jetty",
+      "source": "../prefabs/pier.json"
+    }
+  ],
+  "fragment": true
+}

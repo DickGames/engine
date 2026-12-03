@@ -1,0 +1,85 @@
+{
+  "browser": "158.0.8127.91",
+  "fixture": {
+    "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Fox/glTF-Binary/Fox.glb",
+    "sha256": "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7",
+    "clip": "Run",
+    "times": [
+      0,
+      0.2
+    ]
+  },
+  "results": [
+    {
+      "backend": "BrowserWebGpu",
+      "start": {
+        "red": 1344,
+        "green": 1344,
+        "center": 79.5
+      },
+      "moved": {
+        "red": 1344,
+        "green": 1344,
+        "center": 151.5
+      },
+      "textureBytes": 16,
+      "textureBytesAfterUnload": 4,
+      "drawCalls": 1,
+      "fox": {
+        "foregroundPixels": 6777,
+        "furPixels": 4741,
+        "poseChangedPixels": 4554
+      },
+      "nativeFox": {
+        "foregroundPixels": 108367,
+        "furPixels": 76545,
+        "poseChangedPixels": 71376
+      },
+      "checker": {
+        "no-mip": {
+          "centerLumaMean": 127.001953125,
+          "centerLumaStd": 127.4990272484865,
+          "textureBytes": 16384
+        },
+        "mip": {
+          "centerLumaMean": 188,
+          "centerLumaStd": 0,
+          "textureBytes": 21844
+        }
+      }
+    },
+    {
+      "backend": "Gl",
+      "start": {
+        "red": 1344,
+        "green": 1344,
+        "center": 79.5
+      },
+      "moved": {
+        "red": 1344,
+        "green": 1344,
+        "center": 151.5
+      },
+      "textureBytes": 16,
+      "textureBytesAfterUnload": 4,
+      "drawCalls": 1,
+      "fox": {
+        "foregroundPixels": 6777,
+        "furPixels": 4741,
+        "poseChangedPixels": 4555
+      },
+      "checker": {
+        "no-mip": {
+          "centerLumaMean": 127.001953125,
+          "centerLumaStd": 127.4990272484865,
+          "textureBytes": 16384
+        },
+        "mip": {
+          "centerLumaMean": 188,
+          "centerLumaStd": 0,
+          "textureBytes": 21844
+        }
+      }
+    }
+  ]
+}

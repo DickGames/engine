@@ -1,0 +1,378 @@
+import { validateUILayout } from "../web/ui-layout.mjs";
+import { readFile, readdir, realpath } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import { relative, join } from "node:path";
+import { atomicWrite, projectPath, run } from "./files.mjs";
+import { buildProject, newProject } from "./project.mjs";
+import { importAsset } from "./assets.mjs";
+import { preview } from "./preview.mjs";
+import {
+  applyScene,
+  inspectScene,
+  loadSchemas,
+  scenePath,
+  writeScene,
+} from "./scenes.mjs";
+import { jobManager } from "./jobs.mjs";
+
+const str = { type: "string" },
+  num = { type: "integer" },
+  obj = { type: "object" };
+const definitions = [
+  ["scene_schema", "Get scene and registered user-component JSON schemas", {}],
+  ["scene_inspect", "Read authoring scene or prefab and SHA-256 revision; expanded includes its compiled runtime representation", { path: str, expanded: {type:"boolean"} }],
+  [
+    "scene_apply",
+    "Apply one atomic batch. Operations: add {entity}, patch {id,values}, remove {id}, scene {values} (includes instances).",
+    {
+      path: str,
+      expectedRevision: str,
+      operations: { type: "array", items: obj },
+    },
+    ["expectedRevision", "operations"],
+  ],
+  [
+    "job_start",
+    "Launch build, test or import; poll with job_status",
+    { operation: { enum: ["build", "test", "import"] }, path: str, name: str },
+    ["operation"],
+  ],
+  [
+    "job_status",
+    "Read job state and a page of log since cursor",
+    { job: str, cursor: num },
+    ["job"],
+  ],
+  [
+    "job_cancel",
+    "Cancel an active job and its compiler/converter subprocesses",
+    { job: str },
+    ["job"],
+  ],
+  ["project_info", "Inspect project sources and available exports", {}],
+  ["project_new", "Scaffold a Rust game in this empty project directory", {}],
+  ["read_file", "Read a project-relative source file", { path: str }, ["path"]],
+  [
+    "write_file",
+    "Create or replace a game source, scene or asset manifest",
+    { path: str, content: str },
+    ["path", "content"],
+  ],
+  [
+    "asset_import",
+    "Import project-relative GLB, glTF or Blender source into assets",
+    {
+      path: str,
+      name: str,
+      lod: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 1 },
+    },
+    ["path"],
+  ],
+  ["game_build", "Build static WebAssembly export for this project", {}],
+  ["game_test", "Run the Rust project tests", {}],
+  [
+    "game_run",
+    "Start a paused local Chromium session on the last successful build",
+    {
+      renderer: { type: "string", enum: ["auto", "webgl2"] },
+      width: num,
+      height: num,
+    },
+  ],
+  [
+    "game_input",
+    "Set movement x/z, pulse interact/restart or queue named UI commands for the next tick",
+    { actions: obj },
+    ["actions"],
+  ],
+  [
+    "game_step",
+    "Advance the simulation by an exact number of 60 Hz ticks",
+    { ticks: num },
+  ],
+  [
+    "game_scene",
+    "Change to an exported project scene",
+    { path: str },
+    ["path"],
+  ],
+  ["game_inspect", "Inspect renderer, entities, HUD and simulation tick", {}],
+  [
+    "game_capture",
+    "Capture the rendered game including its HUD as PNG",
+    { path: str },
+  ],
+  ["game_stop", "Close the browser session", {}],
+];
+function sourcePath(path) {
+  return (
+    path === "Cargo.toml" ||
+    path === "scene.json" ||
+    path === "game.json" ||
+    path === "ui.json" ||
+    path === "components.schema.json" || path === "resources.schema.json" ||
+    /^(src|tests|sources|assets|scenes|prefabs)\/.+\.(rs|json|wgsl|gltf|txt|md)$/i.test(
+      path,
+    )
+  );
+}
+export async function startMcp(project) {
+  const root = await realpath(project);
+  let session;
+  const jobs = jobManager(root);
+  const list = definitions.map(
+    ([name, description, properties, required = []]) => ({
+      name,
+      description,
+      inputSchema: {
+        type: "object",
+        properties,
+        required,
+        additionalProperties: false,
+      },
+    }),
+  );
+  async function stop() {
+    const active = session;
+    session = undefined;
+    await active?.stop();
+  }
+  async function call(name, args) {
+    switch (name) {
+      case "scene_schema":
+        return loadSchemas(root);
+      case "scene_inspect": {
+        const doc = await inspectScene(root, args.path);
+        if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
+        return doc;
+      }
+      case "scene_apply":
+        return applyScene(root, args);
+      case "job_start":
+        return jobs.start(args);
+      case "job_status":
+        return jobs.status(args.job, args.cursor);
+      case "job_cancel":
+        return jobs.cancel(args.job);
+      case "project_info": {
+        const dirs = ["src", "tests", "sources", "assets", "scenes", "prefabs"];
+        const entries = (await readdir(root)).filter(
+          (name) =>
+            !name.startsWith(".") &&
+            !["target", "dist", "node_modules"].includes(name),
+        );
+        const files = [];
+        for (const dir of dirs) {
+          const path = await projectPath(root, dir);
+          try {
+            for (const ent of await readdir(path, {
+              recursive: true,
+              withFileTypes: true,
+            })) {
+              if (ent.isFile())
+                files.push(relative(root, join(ent.parentPath, ent.name)));
+            }
+          } catch (e) {
+            if (e.code !== "ENOENT") throw e;
+          }
+        }
+        return {
+          root,
+          entries,
+          files: files.sort(),
+          preview: Boolean(session),
+        };
+      }
+      case "project_new":
+        return newProject(root);
+      case "read_file": {
+        if (!sourcePath(args.path)) throw Error("Unsupported source path");
+        return await readFile(await projectPath(root, args.path), "utf8");
+      }
+      case "write_file": {
+        if (!sourcePath(args.path) || typeof args.content !== "string")
+          throw Error("Expected supported source path and text");
+        if (scenePath(args.path))
+          return writeScene(root, args.path, () => JSON.parse(args.content));
+        if (args.path === "ui.json") validateUILayout(JSON.parse(args.content));
+        else if (args.path.endsWith(".json") || args.path.endsWith(".gltf"))
+          JSON.parse(args.content);
+        await atomicWrite(await projectPath(root, args.path), args.content);
+        return { saved: args.path };
+      }
+      case "asset_import":
+        return importAsset(
+          root,
+          await projectPath(root, args.path),
+          args.name,
+          { lod: args.lod },
+        );
+      case "game_build":
+        return buildProject(root);
+      case "game_test":
+        await run(
+          process.env.CARGO || "cargo",
+          ["test", "--manifest-path", join(root, "Cargo.toml")],
+          { cwd: root },
+        );
+        return { passed: true };
+      case "game_run":
+        await stop();
+        session = await preview(root, args);
+        return session.state();
+      case "game_stop":
+        await stop();
+        return { closed: true };
+    }
+    if (!session) throw Error("Start game_run first");
+    switch (name) {
+      case "game_scene":
+        return session.changeScene(args.path);
+      case "game_input":
+        return session.input(args.actions);
+      case "game_step":
+        return session.step(args.ticks);
+      case "game_inspect":
+        return session.state();
+      case "game_capture": {
+        const png = await session.capture();
+        if (args.path) {
+          if (!args.path.startsWith("captures/") || !args.path.endsWith(".png"))
+            throw Error("Use captures/<name>.png");
+          await atomicWrite(await projectPath(root, args.path), png);
+        }
+        return {
+          content: [
+            {
+              type: "image",
+              mimeType: "image/png",
+              data: png.toString("base64"),
+            },
+          ],
+        };
+      }
+      default:
+        throw Error("Unknown tool");
+    }
+  }
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  process.once("SIGTERM", () => input.close());
+  process.once("SIGINT", () => input.close());
+  try {
+    for await (const line of input) {
+      let req;
+      try {
+        req = JSON.parse(line);
+      } catch {
+        process.stdout.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message: "Parse error" },
+          }) + "\n",
+        );
+        continue;
+      }
+      if (req.id === undefined) continue;
+      const reply = { jsonrpc: "2.0", id: req.id };
+      const method = req.method;
+      if (method === "initialize") {
+        const versions = [
+          "2025-11-25",
+          "2025-06-18",
+          "2025-03-26",
+          "2024-11-05",
+        ];
+        reply.result = {
+          protocolVersion: versions.includes(req.params?.protocolVersion)
+            ? req.params.protocolVersion
+            : versions[0],
+          capabilities: { tools: {}, resources: {} },
+          serverInfo: { name: "engine-project-tools", version: "0.1.0" },
+        };
+      } else if (method === "ping") reply.result = {};
+      else if (method === "resources/templates/list")
+        reply.result = { resourceTemplates: [] };
+      else if (method === "resources/list") {
+        const info = await call("project_info", {});
+        const paths = [
+          ...new Set([...info.entries, ...info.files].filter(sourcePath)),
+        ];
+        reply.result = {
+          resources: [
+            {
+              uri: "engine://schema/scene",
+              name: "Scene and component schemas",
+              mimeType: "application/json",
+            },
+            ...paths.map((name) => ({
+              uri:
+                "engine://project/" +
+                name.split("/").map(encodeURIComponent).join("/"),
+              name,
+              mimeType: name.endsWith(".json")
+                ? "application/json"
+                : "text/plain",
+            })),
+          ],
+        };
+      } else if (method === "resources/read") {
+        try {
+          const uri = req.params?.uri;
+          let text;
+          if (uri === "engine://schema/scene")
+            text = JSON.stringify(await loadSchemas(root));
+          else if (
+            typeof uri === "string" &&
+            uri.startsWith("engine://project/")
+          )
+            text = await call("read_file", {
+              path: decodeURIComponent(uri.slice("engine://project/".length)),
+            });
+          else throw Error("Unknown resource URI");
+          reply.result = {
+            contents: [
+              {
+                uri,
+                text,
+                mimeType:
+                  uri.includes("schema/") || uri.endsWith(".json")
+                    ? "application/json"
+                    : "text/plain",
+              },
+            ],
+          };
+        } catch (e) {
+          reply.error = { code: -32002, message: e.message || String(e) };
+        }
+      } else if (method === "tools/list") reply.result = { tools: list };
+      else if (method === "tools/call") {
+        try {
+          const name = req.params?.name;
+          if (!list.some((t) => t.name === name))
+            throw Error("Unknown tool " + name);
+          const out = await call(name, req.params.arguments || {});
+          reply.result = out?.content
+            ? out
+            : {
+                content: [
+                  {
+                    type: "text",
+                    text: typeof out === "string" ? out : JSON.stringify(out),
+                  },
+                ],
+              };
+        } catch (e) {
+          reply.result = {
+            isError: true,
+            content: [{ type: "text", text: e.message || String(e) }],
+          };
+        }
+      } else reply.error = { code: -32601, message: "Unknown method" };
+      process.stdout.write(JSON.stringify(reply) + "\n");
+    }
+  } finally {
+    await jobs.close();
+    await stop();
+  }
+}

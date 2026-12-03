@@ -1,0 +1,40 @@
+{
+  "character": "surveyor.glb",
+  "weights": [
+    0,
+    0.5,
+    1
+  ],
+  "results": [
+    {
+      "mode": "native",
+      "backend": "Metal",
+      "width": 960,
+      "height": 640,
+      "foreground": 80188,
+      "changedFromIdle": 13512,
+      "changedFromWave": 14985,
+      "onlyInIntermediatePose": 6336
+    },
+    {
+      "mode": "webgpu",
+      "backend": "BrowserWebGpu",
+      "width": 384,
+      "height": 256,
+      "foreground": 12875,
+      "changedFromIdle": 2157,
+      "changedFromWave": 2396,
+      "onlyInIntermediatePose": 1022
+    },
+    {
+      "mode": "webgl2",
+      "backend": "Gl",
+      "width": 384,
+      "height": 256,
+      "foreground": 12875,
+      "changedFromIdle": 2157,
+      "changedFromWave": 2396,
+      "onlyInIntermediatePose": 1022
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "theme": {
+    "accent": "#ffcc60",
+    "panel": "#11292e",
+    "text": "#f3faf4",
+    "button": "#24424a",
+    "buttonText": "#ffffff"
+  },
+  "panels": [
+    {
+      "id": "voyage",
+      "anchor": "top-left",
+      "layout": "column",
+      "items": [
+        {
+          "type": "text",
+          "id": "title",
+          "text": "{hud.title}",
+          "variant": "title"
+        },
+        {
+          "type": "text",
+          "id": "route",
+          "text": "Пристань {hud.values.level} / 3   ·   Огни {hud.values.count} / {hud.values.total}"
+        },
+        {
+          "type": "text",
+          "id": "hint",
+          "text": "{hud.message}"
+        }
+      ]
+    },
+    {
+      "id": "equipment",
+      "anchor": "top-right",
+      "layout": "row",
+      "items": [
+        {
+          "type": "button",
+          "id": "save",
+          "label": "Сохранить",
+          "action": "save"
+        },
+        {
+          "type": "button",
+          "id": "load",
+          "label": "Загрузить",
+          "action": "load"
+        },
+        {
+          "type": "button",
+          "id": "pause",
+          "label": "Пауза",
+          "action": "pause"
+        }
+      ]
+    },
+    {
+      "id": "radio",
+      "anchor": "bottom-center",
+      "layout": "row",
+      "when": {
+        "path": "hud.status",
+        "equals": "playing"
+      },
+      "items": [
+        {
+          "type": "button",
+          "id": "scan",
+          "label": "Где фонарь?",
+          "action": "command:scan"
+        },
+        {
+          "type": "button",
+          "id": "light",
+          "label": "Зажечь",
+          "action": "interact"
+        }
+      ]
+    },
+    {
+      "id": "complete",
+      "anchor": "center",
+      "layout": "column",
+      "when": {
+        "path": "hud.status",
+        "equals": "won"
+      },
+      "items": [
+        {
+          "type": "text",
+          "id": "completeTitle",
+          "text": "{hud.title}",
+          "variant": "title"
+        },
+        {
+          "type": "text",
+          "id": "completeHint",
+          "text": "{hud.message}"
+        },
+        {
+          "type": "button",
+          "id": "depart",
+          "label": "Отплыть",
+          "action": "interact",
+          "when": {
+            "path": "hud.action_label",
+            "equals": "Отплыть"
+          }
+        },
+        {
+          "type": "button",
+          "id": "again",
+          "label": "Повторить пристань",
+          "action": "restart"
+        }
+      ]
+    },
+    {
+      "id": "paused",
+      "anchor": "center",
+      "layout": "column",
+      "when": {
+        "path": "player.paused",
+        "equals": true
+      },
+      "items": [
+        {
+          "type": "text",
+          "id": "pauseTitle",
+          "text": "Маршрут на паузе",
+          "variant": "title"
+        },
+        {
+          "type": "button",
+          "id": "resume",
+          "label": "Продолжить",
+          "action": "resume"
+        },
+        {
+          "type": "button",
+          "id": "audio",
+          "label": "Переключить звук",
+          "action": "sound"
+        }
+      ]
+    }
+  ],
+  "defaults": {
+    "menu": false,
+    "result": false
+  },
+  "messages": {
+    "saved": "Маршрут сохранён",
+    "loaded": "Маршрут восстановлен",
+    "failure": "Не удалось выполнить действие"
+  }
+}

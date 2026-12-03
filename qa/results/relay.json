@@ -1,0 +1,72 @@
+{
+  "sourceInstances": [
+    1,
+    2,
+    3
+  ],
+  "sharedPrefabEditReached": 6,
+  "backends": [
+    {
+      "backend": "Gl",
+      "viewport": {
+        "width": 375,
+        "height": 650
+      },
+      "completed": [
+        1,
+        2,
+        3
+      ],
+      "checkpoint": [
+        2,
+        0.48,
+        -1
+      ],
+      "version": 2,
+      "migratedFrom": 1,
+      "rejected": [
+        "future",
+        "bad",
+        "foreign"
+      ],
+      "slots": [
+        "converted",
+        "legacy",
+        "quick"
+      ],
+      "restoredFinalPennants": 3,
+      "final": "Все три пристани снова видят огни."
+    },
+    {
+      "backend": "BrowserWebGpu",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "completed": [
+        1,
+        2,
+        3
+      ],
+      "checkpoint": [
+        2,
+        0.48,
+        -1
+      ],
+      "version": 2,
+      "migratedFrom": 1,
+      "rejected": [
+        "future",
+        "bad",
+        "foreign"
+      ],
+      "slots": [
+        "converted",
+        "legacy",
+        "quick"
+      ],
+      "restoredFinalPennants": 3,
+      "final": "Все три пристани снова видят огни."
+    }
+  ]
+}

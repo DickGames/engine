@@ -1,0 +1,273 @@
+{
+  "hardware": "Apple M3 Pro",
+  "os": "macOS 26.7.3",
+  "scope": "Synchronous CPU durations on the player thread, milliseconds; one sequential run per implementation on the same fixture, no GPU timestamp or FPS measurement.",
+  "before": {
+    "browser": "158.0.8127.91",
+    "platform": "darwin",
+    "arch": "arm64",
+    "entities": 10000,
+    "warmup": 20,
+    "samplesPerScenario": 80,
+    "viewport": [
+      640,
+      360
+    ],
+    "results": [
+      {
+        "backend": "BrowserWebGpu",
+        "moving": false,
+        "phases": {
+          "simulation": {
+            "median": 0.005,
+            "p95": 0.01
+          },
+          "deltaEncode": {
+            "median": 1.125,
+            "p95": 1.475
+          },
+          "deltaApply": {
+            "median": 0.035,
+            "p95": 0.085
+          },
+          "present": {
+            "median": 0.985,
+            "p95": 1.23
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.015
+          }
+        },
+        "packetBytes": 289,
+        "entitiesExamined": null,
+        "fullScan": null,
+        "visible": 10000
+      },
+      {
+        "backend": "BrowserWebGpu",
+        "moving": true,
+        "phases": {
+          "simulation": {
+            "median": 0.005,
+            "p95": 0.01
+          },
+          "deltaEncode": {
+            "median": 1.085,
+            "p95": 1.315
+          },
+          "deltaApply": {
+            "median": 0.045,
+            "p95": 0.095
+          },
+          "present": {
+            "median": 0.965,
+            "p95": 1.16
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.01
+          }
+        },
+        "packetBytes": 348,
+        "entitiesExamined": null,
+        "fullScan": null,
+        "visible": 10000
+      },
+      {
+        "backend": "Gl",
+        "moving": false,
+        "phases": {
+          "simulation": {
+            "median": 0,
+            "p95": 0.005
+          },
+          "deltaEncode": {
+            "median": 1.115,
+            "p95": 1.28
+          },
+          "deltaApply": {
+            "median": 0.035,
+            "p95": 0.06
+          },
+          "present": {
+            "median": 1.11,
+            "p95": 1.485
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.01
+          }
+        },
+        "packetBytes": 289,
+        "entitiesExamined": null,
+        "fullScan": null,
+        "visible": 10000
+      },
+      {
+        "backend": "Gl",
+        "moving": true,
+        "phases": {
+          "simulation": {
+            "median": 0.005,
+            "p95": 0.01
+          },
+          "deltaEncode": {
+            "median": 0.95,
+            "p95": 1.095
+          },
+          "deltaApply": {
+            "median": 0.04,
+            "p95": 0.075
+          },
+          "present": {
+            "median": 1.05,
+            "p95": 1.36
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.01
+          }
+        },
+        "packetBytes": 348,
+        "entitiesExamined": null,
+        "fullScan": null,
+        "visible": 10000
+      }
+    ]
+  },
+  "after": {
+    "browser": "158.0.8127.91",
+    "platform": "darwin",
+    "arch": "arm64",
+    "entities": 10000,
+    "warmup": 20,
+    "samplesPerScenario": 80,
+    "viewport": [
+      640,
+      360
+    ],
+    "results": [
+      {
+        "backend": "BrowserWebGpu",
+        "moving": false,
+        "phases": {
+          "simulation": {
+            "median": 0.005,
+            "p95": 0.01
+          },
+          "deltaEncode": {
+            "median": 0.02,
+            "p95": 0.05
+          },
+          "deltaApply": {
+            "median": 0.035,
+            "p95": 0.07
+          },
+          "present": {
+            "median": 1.055,
+            "p95": 1.38
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.01
+          }
+        },
+        "packetBytes": 289,
+        "entitiesExamined": 0,
+        "fullScan": false,
+        "visible": 10000
+      },
+      {
+        "backend": "BrowserWebGpu",
+        "moving": true,
+        "phases": {
+          "simulation": {
+            "median": 0.01,
+            "p95": 0.015
+          },
+          "deltaEncode": {
+            "median": 0.02,
+            "p95": 0.04
+          },
+          "deltaApply": {
+            "median": 0.04,
+            "p95": 0.09
+          },
+          "present": {
+            "median": 1.035,
+            "p95": 1.48
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.02
+          }
+        },
+        "packetBytes": 348,
+        "entitiesExamined": 1,
+        "fullScan": false,
+        "visible": 10000
+      },
+      {
+        "backend": "Gl",
+        "moving": false,
+        "phases": {
+          "simulation": {
+            "median": 0.005,
+            "p95": 0.01
+          },
+          "deltaEncode": {
+            "median": 0.015,
+            "p95": 0.045
+          },
+          "deltaApply": {
+            "median": 0.025,
+            "p95": 0.055
+          },
+          "present": {
+            "median": 1.14,
+            "p95": 1.375
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.015
+          }
+        },
+        "packetBytes": 289,
+        "entitiesExamined": 0,
+        "fullScan": false,
+        "visible": 10000
+      },
+      {
+        "backend": "Gl",
+        "moving": true,
+        "phases": {
+          "simulation": {
+            "median": 0.005,
+            "p95": 0.015
+          },
+          "deltaEncode": {
+            "median": 0.025,
+            "p95": 0.05
+          },
+          "deltaApply": {
+            "median": 0.04,
+            "p95": 0.065
+          },
+          "present": {
+            "median": 1.085,
+            "p95": 1.25
+          },
+          "ui": {
+            "median": 0.005,
+            "p95": 0.01
+          }
+        },
+        "packetBytes": 348,
+        "entitiesExamined": 1,
+        "fullScan": false,
+        "visible": 10000
+      }
+    ]
+  }
+}

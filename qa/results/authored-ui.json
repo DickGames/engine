@@ -1,0 +1,24 @@
+{
+  "checks": [
+    {
+      "backend": "BrowserWebGpu",
+      "width": 960,
+      "keyboardAndTouchCommands": 3,
+      "meterValue": 3,
+      "color": "rgb(37, 56, 120)",
+      "liveSaveError": true,
+      "detached": true
+    },
+    {
+      "backend": "Gl",
+      "width": 375,
+      "keyboardAndTouchCommands": 3,
+      "meterValue": 3,
+      "color": "rgb(37, 56, 120)",
+      "liveSaveError": true,
+      "detached": true
+    }
+  ],
+  "invalidLayoutRetainedExport": true,
+  "replayCommandsConsumedOnce": true
+}

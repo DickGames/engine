@@ -1,0 +1,426 @@
+{
+  "version": 1,
+  "camera": {
+    "eye": [
+      0,
+      10,
+      8.6
+    ],
+    "target": [
+      0,
+      0,
+      -0.35
+    ],
+    "fov": 55
+  },
+  "hud": {
+    "title": "Orbit Breaker",
+    "objective": "Clear every block. Left / right move, Space serves.",
+    "message": "Space to serve.",
+    "status": "playing"
+  },
+  "gravity": [
+    0,
+    0,
+    0
+  ],
+  "entities": [
+    {
+      "id": "board",
+      "position": [
+        0,
+        -0.48,
+        0
+      ],
+      "scale": [
+        9,
+        0.24,
+        10.8
+      ],
+      "color": [
+        0.085,
+        0.12,
+        0.22,
+        1
+      ]
+    },
+    {
+      "id": "paddle",
+      "position": [
+        0,
+        0.05,
+        3.8
+      ],
+      "scale": [
+        1.85,
+        0.52,
+        0.36
+      ],
+      "color": [
+        0.21,
+        0.86,
+        1,
+        1
+      ],
+      "body": {
+        "kind": "kinematic",
+        "restitution": 1
+      }
+    },
+    {
+      "id": "ball",
+      "position": [
+        0,
+        0.05,
+        3.28
+      ],
+      "scale": [
+        0.32,
+        0.32,
+        0.32
+      ],
+      "color": [
+        1,
+        0.92,
+        0.65,
+        1
+      ],
+      "shape": "sphere",
+      "body": {
+        "kind": "dynamic",
+        "restitution": 1,
+        "ccd": true,
+        "lock_rotation": true
+      }
+    },
+    {
+      "id": "rail-left",
+      "position": [
+        -4.54,
+        0.05,
+        0
+      ],
+      "scale": [
+        0.25,
+        0.8,
+        10.5
+      ],
+      "color": [
+        0.28,
+        0.4,
+        0.55,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      }
+    },
+    {
+      "id": "rail-right",
+      "position": [
+        4.54,
+        0.05,
+        0
+      ],
+      "scale": [
+        0.25,
+        0.8,
+        10.5
+      ],
+      "color": [
+        0.28,
+        0.4,
+        0.55,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      }
+    },
+    {
+      "id": "rail-top",
+      "position": [
+        0,
+        0.05,
+        -5.12
+      ],
+      "scale": [
+        9.25,
+        0.8,
+        0.25
+      ],
+      "color": [
+        0.28,
+        0.4,
+        0.55,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      }
+    },
+    {
+      "id": "brick-0-0",
+      "position": [
+        -3.16,
+        0.05,
+        -3.25
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        1,
+        0.44,
+        0.26,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-0-1",
+      "position": [
+        -1.58,
+        0.05,
+        -3.25
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        1,
+        0.44,
+        0.26,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-0-2",
+      "position": [
+        0.0,
+        0.05,
+        -3.25
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        1,
+        0.44,
+        0.26,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-0-3",
+      "position": [
+        1.58,
+        0.05,
+        -3.25
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        1,
+        0.44,
+        0.26,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-0-4",
+      "position": [
+        3.16,
+        0.05,
+        -3.25
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        1,
+        0.44,
+        0.26,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-1-0",
+      "position": [
+        -3.16,
+        0.05,
+        -2.4699999999999998
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        0.81,
+        0.35,
+        0.85,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-1-1",
+      "position": [
+        -1.58,
+        0.05,
+        -2.4699999999999998
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        0.81,
+        0.35,
+        0.85,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-1-2",
+      "position": [
+        0.0,
+        0.05,
+        -2.4699999999999998
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        0.81,
+        0.35,
+        0.85,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-1-3",
+      "position": [
+        1.58,
+        0.05,
+        -2.4699999999999998
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        0.81,
+        0.35,
+        0.85,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    },
+    {
+      "id": "brick-1-4",
+      "position": [
+        3.16,
+        0.05,
+        -2.4699999999999998
+      ],
+      "scale": [
+        1.42,
+        0.45,
+        0.58
+      ],
+      "color": [
+        0.81,
+        0.35,
+        0.85,
+        1
+      ],
+      "body": {
+        "kind": "fixed",
+        "restitution": 1
+      },
+      "components": {
+        "brick": true
+      }
+    }
+  ]
+}

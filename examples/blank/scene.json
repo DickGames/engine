@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "camera": {
+    "eye": [
+      0,
+      2,
+      6
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "fov": 50
+  },
+  "hud": {
+    "title": "My game",
+    "objective": "Move the cube with arrows or WASD."
+  },
+  "gravity": [
+    0,
+    0,
+    0
+  ],
+  "entities": [
+    {
+      "id": "player",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        0.3,
+        0.78,
+        1,
+        1
+      ]
+    }
+  ]
+}

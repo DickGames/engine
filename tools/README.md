@@ -1,0 +1,117 @@
+# Create a game
+
+The project tools use Node.js 22+, Rust stable, the `wasm32-unknown-unknown` target and wasm-bindgen CLI 0.2.108. Chromium is needed for automated previews. A running game only needs the files in its web export.
+
+```sh
+rustup target add wasm32-unknown-unknown --toolchain stable
+cargo +stable install wasm-bindgen-cli --version 0.2.108 --locked
+npm ci --prefix tools
+node tools/cli.mjs new ../my-game
+node tools/cli.mjs run ../my-game
+```
+
+Open the loopback URL printed by `run`. Edit the objects and camera in `scene.json` and the rules in `src/logic.rs`. Run `node tools/cli.mjs test ../my-game` for project Rust tests. Rebuild after an edit, then reload the browser. Use `build` for export and `serve` to serve an existing export on a free port. A port can be passed after the project directory. The exported `dist/` works on a static HTTP server. Serve WASM as `application/wasm`. WebGPU requires localhost or HTTPS.
+
+The generated project's Cargo manifest references this SDK's core crate by relative path. Keep the checkout alongside the project or update that dependency when moving it. Set `WASM_BINDGEN` if the pinned executable is outside PATH. Set `CARGO_TARGET_DIR` to share compilation artifacts across projects.
+
+For a desktop window running your own game logic, run `node tools/cli.mjs native ../my-game`. The generated Cargo host lives under the project build cache. Desktop platform coverage is listed in [platforms](../docs/platforms.md).
+
+## Import art
+
+Keep original files and their dependencies under the project's `sources/` directory to make the authoring project portable.
+
+```sh
+node tools/cli.mjs import ../my-game ../my-game/sources/robot.gltf robot
+node tools/cli.mjs import ../my-game ../my-game/sources/vehicle.blend vehicle
+```
+
+Use `"shape":"mesh","asset":"assets/robot.glb"` on a scene entity. GLB and glTF 2.0 imports bake buffers and referenced images into a portable GLB. glTF sidecar paths are relative to the model's directory. Blender import runs background Blender with script auto-execution disabled, exports GLB, and records linked dependencies. Set `BLENDER` to an executable for a non-standard installation. The renderer supports ordinary embedded PNG/JPEG textures. Meshopt-compressed streams require prior decompression.
+
+Commit `.engine-imports/` with project sources. Each record stores dependency and output SHA-256 digests. Building checks for changes and refreshes affected assets. The previous successful export stays available if game validation, Rust compilation, Blender, or asset installation fails. Browser deployment only needs `dist/`.
+
+## Author through MCP
+
+Point a local MCP stdio client at Node with an absolute CLI and project directory. The folder must exist and can be empty.
+
+```json
+{
+  "mcpServers": {
+    "game": {
+      "command": "node",
+      "args": ["/absolute/path/to/engine-sdk/tools/cli.mjs", "mcp", "/absolute/path/to/my-game"]
+    }
+  }
+}
+```
+
+1. Use `project_new` on an empty folder, then `project_info` to list the source files.
+2. Use `read_file` and `write_file` to edit scene objects and Rust behavior. Use `asset_import` to cook a model. Source edits and captures are relative to the project.
+3. Run `game_test` and `game_build`. Rebuild after source edits. Rust game initialization validates the exported scene, and referenced scene assets must exist.
+4. Start a browser with `game_run` (optional `renderer: "webgl2"`, width and height). It loads the latest export paused. `game_input` accepts an action object, e.g. `{"actions":{"x":1,"interact":true}}`. Movement persists, interact and restart pulse. Advance with `game_step`, e.g. `{"ticks":10}`. Inspect the HUD, transforms, backend and tick with `game_inspect`.
+5. `game_capture` returns a PNG with the HUD and can save it to `captures/name.png`. `game_stop` closes the browser. EOF also cleans up the session.
+
+The development tools execute the project's Rust build scripts and tests with the current user's permissions. Configure the project root to a trusted checkout. Set `CHROME_PATH` for a non-standard Chrome installation.
+
+## Repeat a playthrough
+
+```sh
+node tools/cli.mjs build examples/puzzle
+node tools/cli.mjs play examples/puzzle tools/puzzle-replay.json /tmp/puzzle-result.png
+```
+
+Each replay entry specifies `ticks` and `input`. The process emits JSON containing final state, renderer backend and browser errors. Compare the game tick, entities and HUD in automated tests. Use screenshots to inspect labels and placement.
+
+```sh
+npm test --prefix tools
+node tools/agent-e2e.mjs
+```
+
+The first command includes a real Blender source and external texture reimport test when `BLENDER` is set. The second creates an independent external project and a custom glTF over MCP, adds a typed component, edits its Rust rule, verifies a stale revision is rejected and builds through the job API. It launches WebGL 2, moves the custom mesh onto a sensor, checks that the door opened, captures a PNG and triggers a transition into a second scene that unloads the first asset.
+
+## Scene transactions, resources and jobs
+
+Use `scene_schema` to discover built-in fields and project components. Optionally declare project components in `components.schema.json`, a map from component name to JSON Schema (draft-07). Undeclared components can carry arbitrary JSON. `scene_inspect` returns scene JSON and a SHA-256 revision. `scene_apply` validates the entire batch, checks the expected revision and saves atomically. Inside one batch you can add, patch and remove entities or replace a top-level section such as camera, lighting, HUD, gravity or navigation. A root navigation link can refer to a platform inside an instance using its expanded entity ID (for example, `elevator/deck`).
+
+```json
+{
+  "path": "scene.json",
+  "expectedRevision": "<sha256 from scene_inspect>",
+  "operations": [
+    {"op":"add","entity":{"id":"goal","position":[0,0,-3],"shape":"sphere"}},
+    {"op":"patch","id":"player","values":{"color":[1,0.5,0.2,1]}}
+  ]
+}
+```
+
+On revision conflict, inspect the latest scene and reapply the intended edit. `game_scene` switches to another exported scene under `scenes/`; asset paths in each scene resolve relative to that scene. `game_inspect` returns the engine frame and available renderer counters. Standard MCP `resources/list` and `resources/read` expose source text and `engine://schema/scene`.
+
+Long operations can use `job_start` with `operation` set to `build`, `test` or `import`. Poll `job_status` with the returned job ID and cursor for incremental logs. `job_cancel` terminates a running job. Terminal states are succeeded, failed and cancelled. Each server retains the last 16 jobs and 64 Ki characters of output per job. Closing the server stops outstanding work.
+
+
+## Mesh cooking and LOD
+
+The offline importer welds vertices with identical attributes and reorders indices for the GPU vertex cache and fetch order. UV splits, hard normals, colors, skin weights and joint indices participate in welding. It preserves triangle ordering for models with alpha-blended materials. The stages use glTF Transform and meshoptimizer. [glTF Transform weld](https://gltf-transform.dev/modules/functions/functions/weld) · [meshoptimizer encoder and simplifier](https://github.com/zeux/meshoptimizer/tree/master/js)
+
+```sh
+node tools/cli.mjs import ../my-game ../my-game/sources/cliff.gltf cliff --lod 0.5
+```
+
+This produces `assets/cliff.glb` and `assets/cliff.lod1.glb`. Set the distance in world units for an automatic per-instance switch on web and native.
+
+```json
+{"id":"cliff","shape":"mesh","asset":"assets/cliff.glb","lod":{"asset":"assets/cliff.lod1.glb","distance":25,"hysteresis":0.1}}
+```
+
+The player starts with the selected visible tier. In this example, a receding object switches beyond 27.5 units and an approaching object switches below 22.5. Distance uses the entity's world origin and camera eye. During a web fetch, the previous mesh stays visible. The host releases it after the last visible instance stops using it. Crossing a threshold can briefly allocate both models, including their textures. Different instances at different distances may need both models at the same time. Loading is serial in the browser and synchronous in the native player. The geometry switch is discrete. For very large objects choose an origin and threshold that fit their silhouettes.
+
+`node tools/lod-e2e.mjs` checks the startup request, both hysteresis directions, visible fallback during an artificially delayed request, shared assets, triangle counts, released GPU buffers and centre/background pixels on WebGPU and WebGL 2.
+
+The ratio requests a triangle count subject to an error limit of 0.5% and locked borders. Small or seam-heavy geometry can retain most triangles. The optional LOD path currently supports rigid opaque geometry. The full-detail path handles skins and clips.
+
+Each import receipt records counts before and after cooking. `dist/asset-report.json` lists exported mesh, triangle, texture and animation counts plus geometry byte estimates for the current renderer's 72-byte vertex and 16/32-bit index buffers. Texture allocation, mipmaps and driver overhead require device-level measurement. The build rejects non-triangle meshes, morph targets, excessive skin joints, unsupported texture coordinates, unavailable image formats and unsupported required extensions. Unused material features are listed as warnings. Source art remains available for future importers.
+
+The optional project-root `ui.json` describes custom HUD panels, progress meters, buttons and bindings. Edit it through CLI project files or MCP `write_file`. Reading and writing UI does not require a separate editor. [UI format and runtime actions](../docs/ui.md)
+
+## Prefabs and nested scenes
+
+Use `instances` to place reusable documents from `prefabs/` or `scenes/`. `node tools/cli.mjs compose DIR [scene.json]` prints the exact entities the runtime will receive. Both web build and native launch compile scene composition. MCP `scene_inspect` accepts `expanded:true`. See [Authoring, overrides and runtime spawning](../docs/prefabs.md).

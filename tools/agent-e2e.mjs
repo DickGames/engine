@@ -1,0 +1,222 @@
+// Exercise a real agent client against a fresh external project, including an authored Rust rule.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { gridModel } from "./test-model.mjs";
+const root = await mkdtemp(join(tmpdir(), "engine-agent-project-"));
+const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+const child = spawn(process.execPath, [cli, "mcp", root], {
+  stdio: ["pipe", "pipe", "inherit"],
+});
+const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+let id = 0;
+async function rpc(method, params) {
+  child.stdin.write(
+    JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) + "\n",
+  );
+  const line = await lines.next();
+  assert.equal(line.done, false);
+  const res = JSON.parse(line.value);
+  assert.equal(res.id, id);
+  assert.ok(!res.error, JSON.stringify(res.error));
+  return res.result;
+}
+async function call(name, args = {}) {
+  const result = await rpc("tools/call", { name, arguments: args });
+  assert.ok(!result.isError, JSON.stringify(result));
+  const c = result.content[0];
+  if (c.type === "image") return c;
+  try {
+    return JSON.parse(c.text);
+  } catch {
+    return c.text;
+  }
+}
+try {
+  await rpc("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "standalone author test", version: "1" },
+  });
+  const names = (await rpc("tools/list", {})).tools.map((t) => t.name);
+  assert.ok(names.includes("game_capture"));
+  await call("project_new");
+  assert.ok((await call("project_info")).files.includes("src/logic.rs"));
+  const code = await call("read_file", { path: "src/logic.rs" });
+  const cargo = await call("read_file", { path: "Cargo.toml" });
+  await call("write_file", {
+    path: "Cargo.toml",
+    content: cargo.replace(
+      "default-features = false",
+      'features = ["physics"]',
+    ),
+  });
+  const edit = code.replace("_: &[Contact]", "events: &[Contact]").replace(
+    'w.set_position("player", p);',
+    `w.set_position("player", p);
+            if input.x > 0. { w.hud.score += 3; }
+            if events.iter().any(|e| e.started && e.other("player") == Some("plate")) {
+                w.set_visible("door",false);
+                w.hud.message="Door open".into();
+            }
+            if input.interact && w.get("door").is_some_and(|door| !door.visible) {
+                w.emit("load_scene","scenes/finish.json");
+            }`,
+  );
+  assert.notEqual(code, edit);
+  await call("write_file", { path: "src/logic.rs", content: edit });
+  const resources = await rpc("resources/list", {});
+  assert.ok(
+    resources.resources.some((r) => r.uri === "engine://project/src/logic.rs"),
+  );
+  const schema = await rpc("resources/read", { uri: "engine://schema/scene" });
+  assert.equal(
+    JSON.parse(schema.contents[0].text).scene.properties.version.const,
+    1,
+  );
+  await call("write_file", {
+    path: "components.schema.json",
+    content: JSON.stringify({ speed: { type: "number", minimum: 0 } }),
+  });
+  await call("write_file", {
+    path: "sources/token.gltf",
+    content: JSON.stringify(gridModel(5)),
+  });
+  const cooked = await call("asset_import", {
+    path: "sources/token.gltf",
+    name: "token",
+  });
+  assert.ok(cooked.metrics.before.vertices > cooked.metrics.after.vertices);
+  await call("write_file", {
+    path: "scenes/finish.json",
+    content: JSON.stringify({
+      version: 1,
+      hud: { title: "Second level" },
+      entities: [{ id: "finish", shape: "sphere" }],
+    }),
+  });
+  const inspected = await call("scene_inspect");
+  const applied = await call("scene_apply", {
+    expectedRevision: inspected.revision,
+    operations: [
+      {
+        op: "scene",
+        values: { hud: { ...inspected.scene.hud, title: "Authored game" } },
+      },
+      {
+        op: "patch",
+        id: "player",
+        values: {
+          components: { speed: 3 },
+          shape: "mesh",
+          asset: "assets/token.glb",
+          scale: [0.24, 0.24, 0.24],
+          body: { kind: "kinematic" },
+        },
+      },
+      {
+        op: "add",
+        entity: {
+          id: "plate",
+          position: [0.5, 0, 0],
+          scale: [0.28, 0.12, 0.28],
+          body: { kind: "fixed", sensor: true },
+        },
+      },
+      {
+        op: "add",
+        entity: { id: "door", position: [1, 0, 0], scale: [0.15, 0.8, 0.7] },
+      },
+    ],
+  });
+  const stale = await rpc("tools/call", {
+    name: "scene_apply",
+    arguments: {
+      expectedRevision: inspected.revision,
+      operations: [{ op: "remove", id: "player" }],
+    },
+  });
+  assert.ok(stale.isError && /revision conflict/i.test(stale.content[0].text));
+  const invalid = await rpc("tools/call", {
+    name: "scene_apply",
+    arguments: {
+      expectedRevision: applied.revision,
+      operations: [
+        {
+          op: "patch",
+          id: "player",
+          values: { components: { speed: "invalid" } },
+        },
+      ],
+    },
+  });
+  assert.equal(invalid.isError, true);
+  assert.equal((await call("scene_inspect")).revision, applied.revision);
+  await call("game_test");
+  const job = await call("job_start", { operation: "build" });
+  let output = "",
+    cursor = 0;
+  for (;;) {
+    const item = await call("job_status", { job: job.job, cursor });
+    output += item.log;
+    cursor = item.cursor;
+    if (item.state !== "running" && !item.more) {
+      assert.equal(item.state, "succeeded", output);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const initial = await call("game_run", {
+    renderer: "webgl2",
+    width: 640,
+    height: 360,
+  });
+  assert.equal(initial.frame.hud.title, "Authored game");
+  await call("game_input", { actions: { x: 1 } });
+  const final = await call("game_step", { ticks: 10 });
+  assert.equal(final.tick, initial.frame.tick + 10);
+  assert.equal(final.hud.score - initial.frame.hud.score, 30);
+  assert.deepEqual(final, (await call("game_inspect")).frame);
+  const png = await call("game_capture", { path: "captures/game.png" });
+  const bytes = await readFile(join(root, "captures/game.png"));
+  assert.equal(bytes.subarray(1, 4).toString(), "PNG");
+  assert.equal(bytes.length, Buffer.from(png.data, "base64").length);
+  assert.equal(final.hud.message, "Door open");
+  assert.equal(
+    final.entities.some((e) => e.id === "door" && e.visible),
+    false,
+  );
+  await call("game_input", { actions: { interact: true } });
+  await call("game_step", { ticks: 1 });
+  let transitioned;
+  for (let i = 0; i < 100; i++) {
+    transitioned = await call("game_inspect");
+    if (transitioned.frame.hud.title === "Second level") break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(transitioned.frame.hud.title, "Second level");
+  assert.equal(transitioned.stats.loadedAssets, 0);
+  await call("game_stop");
+  console.log(
+    JSON.stringify({
+      tools: names.length,
+      backend: initial.backend,
+      ticks: final.tick,
+      score: final.hud.score,
+      pngBytes: bytes.length,
+      cooked: cooked.metrics,
+      openedDoor: final.hud.message,
+      finalScene: transitioned.frame.hud.title,
+      remainingAssets: transitioned.stats.loadedAssets,
+    }),
+  );
+} finally {
+  child.stdin.end();
+  if (child.exitCode === null) await new Promise((r) => child.once("close", r));
+  await rm(root, { recursive: true, force: true });
+}

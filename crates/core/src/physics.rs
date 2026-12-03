@@ -1,0 +1,780 @@
+mod debug;
+use crate::{BodyKind, Contact, Entity, Shape, World, V3};
+use rapier3d::prelude::*;
+use std::{collections::HashMap, sync::Mutex};
+
+/// World-space dynamic body state at a fixed-tick boundary. Rotation uses XYZW order.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DynamicBodyState {
+    pub position: V3,
+    pub rotation: [f32; 4],
+    pub linear_velocity: V3,
+    /// Angular velocity in radians per second, around world-space axes.
+    pub angular_velocity: V3,
+}
+
+impl World {
+    fn dynamic_body_handle(&self, id: &str) -> Result<RigidBodyHandle, String> {
+        self.physics
+            .as_ref()
+            .and_then(|physics| {
+                let handle = *physics.by_name.get(id)?;
+                physics.bodies[handle].is_dynamic().then_some(handle)
+            })
+            .ok_or_else(|| format!("expected dynamic body: {id}"))
+    }
+
+    pub fn dynamic_body_state(&self, id: &str) -> Result<DynamicBodyState, String> {
+        let handle = self.dynamic_body_handle(id)?;
+        let body = &self.physics.as_ref().unwrap().bodies[handle];
+        let q = body.rotation().quaternion();
+        Ok(DynamicBodyState {
+            position: (*body.translation()).into(),
+            rotation: [q.i, q.j, q.k, q.w],
+            linear_velocity: (*body.linvel()).into(),
+            angular_velocity: (*body.angvel()).into(),
+        })
+    }
+
+    /// Teleport a dynamic body and resume both velocities. Invalid input leaves it untouched.
+    pub fn restore_dynamic_body(
+        &mut self,
+        id: &str,
+        state: DynamicBodyState,
+    ) -> Result<(), String> {
+        let handle = self.dynamic_body_handle(id)?;
+        if !state
+            .position
+            .iter()
+            .chain(&state.linear_velocity)
+            .chain(&state.angular_velocity)
+            .all(|v| v.is_finite())
+        {
+            return Err(format!("non-finite dynamic body state: {id}"));
+        }
+        if !self.set_rotation(id, state.rotation) {
+            return Err(format!("invalid dynamic body rotation: {id}"));
+        }
+        self.set_position(id, state.position);
+        self.previous.remove(&self.names[id]);
+        let body = &mut self.physics.as_mut().unwrap().bodies[handle];
+        body.set_linvel(state.linear_velocity.into(), true);
+        body.set_angvel(state.angular_velocity.into(), true);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Queue(Mutex<Vec<CollisionEvent>>);
+impl EventHandler for Queue {
+    fn handle_collision_event(
+        &self,
+        _: &RigidBodySet,
+        _: &ColliderSet,
+        event: CollisionEvent,
+        _: Option<&ContactPair>,
+    ) {
+        self.0.lock().unwrap().push(event)
+    }
+    fn handle_contact_force_event(
+        &self,
+        _: f32,
+        _: &RigidBodySet,
+        _: &ColliderSet,
+        _: &ContactPair,
+        _: f32,
+    ) {
+    }
+}
+
+// Rescale before normalizing: the squared norm of a finite, large direction can overflow.
+fn unit_direction(direction: V3) -> Option<Vector<f32>> {
+    let v = Vector::from(direction);
+    let largest = v.amax();
+    if !largest.is_finite() || largest == 0. {
+        return None;
+    }
+    let scaled = v / largest;
+    let length = scaled.norm();
+    (largest > 0.00001 / length).then(|| scaled / length)
+}
+
+fn collision_groups(layers: u32, mask: u32) -> InteractionGroups {
+    InteractionGroups::new(
+        Group::from_bits_retain(layers),
+        Group::from_bits_retain(mask),
+    )
+}
+
+fn local_shape(part: &crate::ColliderPart) -> (Isometry<f32>, SharedShape) {
+    use crate::ColliderGeometry::*;
+    let [x, y, z, w] = part.rotation;
+    let rot = Rotation::from_quaternion(rapier3d::na::Quaternion::new(w, x, y, z));
+    let pose = Isometry::from_parts(part.position.into(), rot);
+    let shape = match part.geometry {
+        Box { size: [x, y, z] } => SharedShape::cuboid(x * 0.5, y * 0.5, z * 0.5),
+        Sphere { radius } => SharedShape::ball(radius),
+        Capsule { radius, height } => {
+            let half_segment = height * 0.5 - radius;
+            if half_segment > 0. {
+                SharedShape::capsule_y(half_segment, radius)
+            } else {
+                SharedShape::ball(radius)
+            }
+        }
+    };
+    (pose, shape)
+}
+
+/// A grounded rider follows a point expressed in the supporting collider's frame.
+struct Support {
+    collider: ColliderHandle,
+    local: Point<Real>,
+    world: Point<Real>,
+}
+
+pub(crate) struct Physics {
+    pipeline: PhysicsPipeline,
+    islands: IslandManager,
+    broad: BroadPhaseMultiSap,
+    narrow: NarrowPhase,
+    bodies: RigidBodySet,
+    colliders: ColliderSet,
+    impulse: ImpulseJointSet,
+    multibody: MultibodyJointSet,
+    ccd: CCDSolver,
+    query: QueryPipeline,
+    query_dirty: bool,
+    // Newly spawned colliders are absent from the bounds index until its next sync.
+    unindexed: Vec<ColliderHandle>,
+    events: Queue,
+    by_name: HashMap<String, RigidBodyHandle>,
+    names: HashMap<ColliderHandle, String>,
+    gravity: Vector<f32>,
+    supports: HashMap<RigidBodyHandle, Support>,
+}
+impl Physics {
+    pub fn new(g: V3) -> Self {
+        Self {
+            pipeline: PhysicsPipeline::new(),
+            islands: IslandManager::new(),
+            broad: BroadPhaseMultiSap::new(),
+            narrow: NarrowPhase::new(),
+            bodies: RigidBodySet::new(),
+            colliders: ColliderSet::new(),
+            impulse: ImpulseJointSet::new(),
+            multibody: MultibodyJointSet::new(),
+            ccd: CCDSolver::new(),
+            query: QueryPipeline::new(),
+            query_dirty: true,
+            unindexed: Vec::new(),
+            events: Queue::default(),
+            by_name: HashMap::new(),
+            names: HashMap::new(),
+            gravity: g.into(),
+            supports: HashMap::new(),
+        }
+    }
+    pub fn add(&mut self, e: &Entity) {
+        let Some(def) = &e.body else { return };
+        self.query_dirty = true;
+        let q = e.rotation;
+        let rot = Rotation::from_quaternion(rapier3d::na::Quaternion::new(q[3], q[0], q[1], q[2]));
+        let builder = match def.kind {
+            BodyKind::Fixed => RigidBodyBuilder::fixed(),
+            BodyKind::Kinematic => RigidBodyBuilder::kinematic_position_based(),
+            BodyKind::Dynamic => RigidBodyBuilder::dynamic(),
+        };
+        let mut builder = builder
+            .position(Isometry::from_parts(e.position.into(), rot))
+            .linvel(def.velocity.into())
+            .ccd_enabled(def.ccd);
+        if def.lock_rotation {
+            builder = builder.lock_rotations()
+        }
+        let h = self.bodies.insert(builder.build());
+        let collider = match def.colliders.as_deref() {
+            Some([part]) => {
+                let (pose, shape) = local_shape(part);
+                ColliderBuilder::new(shape).position(pose)
+            }
+            Some(parts) => ColliderBuilder::compound(parts.iter().map(local_shape).collect()),
+            None => match e.shape {
+                Shape::Sphere => ColliderBuilder::ball(e.scale[0] * 0.5),
+                _ => ColliderBuilder::cuboid(e.scale[0] * 0.5, e.scale[1] * 0.5, e.scale[2] * 0.5),
+            },
+        };
+        let collider = collider
+            .collision_groups(collision_groups(def.collision_layers, def.collision_mask))
+            .sensor(def.sensor)
+            .friction(def.friction)
+            .restitution(def.restitution)
+            .restitution_combine_rule(CoefficientCombineRule::Max)
+            .active_events(ActiveEvents::COLLISION_EVENTS)
+            .active_collision_types(ActiveCollisionTypes::all())
+            .build();
+        let c = self
+            .colliders
+            .insert_with_parent(collider, h, &mut self.bodies);
+        self.unindexed.push(c);
+        self.names.insert(c, e.id.clone());
+        self.by_name.insert(e.id.clone(), h);
+    }
+    pub fn remove(&mut self, id: &str) {
+        if let Some(h) = self.by_name.remove(id) {
+            self.query_dirty = true;
+            self.supports.remove(&h);
+            for c in self.bodies[h].colliders() {
+                self.names.remove(c);
+            }
+            self.bodies.remove(
+                h,
+                &mut self.islands,
+                &mut self.colliders,
+                &mut self.impulse,
+                &mut self.multibody,
+                true,
+            );
+        }
+    }
+    pub fn counts(&self) -> (usize, usize) {
+        (self.bodies.len(), self.colliders.len())
+    }
+    pub fn rotate_to(&mut self, id: &str, q: [f32; 4]) {
+        if let Some(h) = self.by_name.get(id) {
+            let b = &mut self.bodies[*h];
+            let r =
+                Rotation::from_quaternion(rapier3d::na::Quaternion::new(q[3], q[0], q[1], q[2]));
+            self.query_dirty = true;
+            b.set_rotation(r, true);
+            if b.is_kinematic() {
+                b.set_next_kinematic_rotation(r)
+            }
+        }
+    }
+    pub fn move_to(&mut self, id: &str, p: V3) {
+        if let Some(h) = self.by_name.get(id) {
+            let b = &mut self.bodies[*h];
+            self.query_dirty = true;
+            b.set_translation(p.into(), true);
+            if b.is_kinematic() {
+                b.set_next_kinematic_translation(p.into())
+            }
+        }
+    }
+    pub fn velocity(&self, id: &str) -> Option<V3> {
+        self.by_name
+            .get(id)
+            .map(|h| (*self.bodies[*h].linvel()).into())
+    }
+    pub fn set_velocity(&mut self, id: &str, v: V3) {
+        if let Some(h) = self.by_name.get(id) {
+            self.bodies[*h].set_linvel(v.into(), true)
+        }
+    }
+    fn refresh_query(&mut self) {
+        if self.query_dirty {
+            self.bodies
+                .propagate_modified_body_positions_to_colliders(&mut self.colliders);
+            self.query.update(&self.colliders);
+            self.query_dirty = false;
+            self.unindexed.clear();
+        }
+    }
+    /// Check the actual walkable support before accepting a jump edge. A floor
+    /// may have moved away or been removed since the previous simulation tick.
+    pub fn character_on_floor(&mut self, id: &str, slope_degrees: f32) -> Option<bool> {
+        let handle = *self.by_name.get(id)?;
+        self.refresh_query();
+        let body = &self.bodies[handle];
+        let collider = &self.colliders[*body.colliders().first()?];
+        let controller = rapier3d::control::KinematicCharacterController::default();
+        let height = collider.shape().compute_local_aabb().extents().y;
+        let margin = match controller.offset {
+            rapier3d::control::CharacterLength::Relative(f) => height * f,
+            rapier3d::control::CharacterLength::Absolute(d) => d,
+        };
+        let mut options = rapier3d::parry::query::ShapeCastOptions::with_max_time_of_impact(margin * 1.1 + 0.0001);
+        options.compute_impact_geometry_on_penetration = true;
+        Some(self.query.cast_shape(
+            &self.bodies, &self.colliders, collider.position(), &-Vector::y(), collider.shape(), options,
+            QueryFilter::default().groups(collider.collision_groups()).exclude_rigid_body(handle).exclude_sensors(),
+        ).is_some_and(|(_, hit)| hit.normal1.y + 0.0001 >= slope_degrees.to_radians().cos()))
+    }
+    pub fn character_motion(
+        &mut self,
+        id: &str,
+        delta: V3,
+        settings: Option<&crate::CharacterSettings>,
+        push_mass: f32,
+        mut debug_sweeps: Option<&mut Vec<crate::DebugSweep>>,
+    ) -> Option<(crate::CharacterMotion, bool)> {
+        let handle = *self.by_name.get(id)?;
+        self.refresh_query();
+        let body = &self.bodies[handle];
+        if !body.is_kinematic() {
+            return None;
+        }
+        let collider = &self.colliders[*body.colliders().first()?];
+        use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+        let mut controller = KinematicCharacterController::default();
+        if let Some(settings) = settings {
+            let slope = settings.max_slope_degrees.to_radians();
+            controller.max_slope_climb_angle = slope;
+            controller.min_slope_slide_angle = slope;
+            if settings.step_height > 0. {
+                controller.autostep = Some(CharacterAutostep {
+                    max_height: CharacterLength::Absolute(settings.step_height),
+                    min_width: CharacterLength::Absolute(settings.step_width),
+                    include_dynamic_bodies: false,
+                });
+            }
+            if let Some(distance) = settings.snap_distance {
+                controller.snap_to_ground =
+                    (distance > 0.).then_some(CharacterLength::Absolute(distance));
+            }
+        }
+        let filter = QueryFilter::default()
+            .groups(collider.collision_groups())
+            .exclude_rigid_body(handle)
+            .exclude_sensors();
+        let mut hits = 0;
+        let mut on_hit = |collision: rapier3d::control::CharacterCollision| {
+            hits += 1;
+            if let Some(sweeps) = debug_sweeps.as_deref_mut() {
+                sweeps.push(crate::DebugSweep {
+                    a: id.to_owned(),
+                    b: self.names[&collision.handle].clone(),
+                    point: collision.hit.witness1.coords.into(),
+                    normal: (*collision.hit.normal1).into(),
+                });
+            }
+        };
+        let mut pose = *collider.position();
+        let follows = settings.is_some_and(|s| s.move_with_platform);
+        let mut carry = Vector::zeros();
+        let mut retained_ground = false;
+        if let Some(support) = self.supports.remove(&handle) {
+            // External corrections and teleports invalidate the previous point of support.
+            let stayed = *body.translation() == support.world.coords;
+            if let Some(deck) = self.colliders.get(support.collider).filter(|_| stayed) {
+                let desired = deck.position() * support.local - support.world;
+                retained_ground = desired.norm_squared() < 1.0e-10;
+                if follows
+                    && !retained_ground
+                    && deck.parent().is_some_and(|h| self.bodies[h].is_kinematic())
+                {
+                    // The deck has already moved. Sweep its rider against the rest of the
+                    // world before testing the rider's own input against the new deck pose.
+                    carry = controller
+                        .move_shape(
+                            crate::DT,
+                            &self.bodies,
+                            &self.colliders,
+                            &self.query,
+                            collider.shape(),
+                            &pose,
+                            desired,
+                            filter.exclude_collider(support.collider),
+                            &mut on_hit,
+                        )
+                        .translation;
+                    pose.translation.vector += carry;
+                }
+            }
+        }
+        // Rapier can interpret the tangent of horizontal input as uphill intent. For
+        // walking, confirm the walkable face under an oblique hit and preserve motion
+        // along the contour. Probing the face distinguishes ramps from step corners.
+        let mut incline = None;
+        let mut push_contacts = Vec::new();
+        let mut ceiling = false;
+        let mut result = controller.move_shape(
+            crate::DT,
+            &self.bodies,
+            &self.colliders,
+            &self.query,
+            collider.shape(),
+            &pose,
+            delta.into(),
+            filter,
+            |collision| {
+                on_hit(collision);
+                ceiling |= delta[1] > 0. && collision.hit.normal1.y < -0.01;
+                if push_mass > 0. && self.colliders[collision.handle].parent().is_some_and(|h| self.bodies[h].is_dynamic()) {
+                    push_contacts.push(collision);
+                }
+                if settings.is_none() || delta[1] > 0. || incline.is_some() {
+                    return;
+                }
+                let normal = collision.hit.normal1;
+                let limit = controller.max_slope_climb_angle.cos();
+                if normal.y <= 0.001 || normal.y + 0.0001 >= limit {
+                    return;
+                }
+                let solid = &self.colliders[collision.handle];
+                let ray = Ray::new(collision.hit.witness1 + Vector::y() * 0.01, -Vector::y());
+                if let Some(face) =
+                    solid
+                        .shape()
+                        .cast_ray_and_get_normal(solid.position(), &ray, 0.02, false)
+                {
+                    if face.normal.y > 0.001 && face.normal.y + 0.0001 < limit {
+                        let horizontal = Vector::new(face.normal.x, 0., face.normal.z).normalize();
+                        if collision.translation_remaining.dot(&horizontal) < 0. {
+                            incline = Some((collision, horizontal));
+                        }
+                    }
+                }
+            },
+        );
+        if let Some((hit, outward)) = incline.filter(|_| result.translation.y > 0.0001) {
+            let remaining = hit.translation_remaining;
+            let along_face = remaining - outward * remaining.dot(&outward).min(0.);
+            result = controller.move_shape(
+                crate::DT,
+                &self.bodies,
+                &self.colliders,
+                &self.query,
+                collider.shape(),
+                &hit.character_pos,
+                along_face,
+                filter,
+                &mut on_hit,
+            );
+            result.translation += hit.translation_applied;
+        }
+        // Rapier snaps only if its resolved motion has a downward component.
+        // A box sliding horizontally off a tread can have exactly zero vertical
+        // motion at the edge. Check both endpoints with the same separation margin.
+        if let Some(distance) = settings.and_then(|s| s.snap_distance).filter(|d| *d > 0.) {
+            if delta[1] <= 0. {
+                let height = collider.shape().compute_local_aabb().extents().y;
+                let offset = match controller.offset {
+                    CharacterLength::Relative(fraction) => fraction * height,
+                    CharacterLength::Absolute(length) => length,
+                };
+                let floor_distance = |at: &Isometry<f32>, max| {
+                    let options = rapier3d::parry::query::ShapeCastOptions {
+                        target_distance: 0.,
+                        max_time_of_impact: max + offset,
+                        compute_impact_geometry_on_penetration: true,
+                        stop_at_penetration: false,
+                    };
+                    self.query
+                        .cast_shape(
+                            &self.bodies,
+                            &self.colliders,
+                            at,
+                            &-Vector::y(),
+                            collider.shape(),
+                            options,
+                            filter,
+                        )
+                        .filter(|(_, hit)| {
+                            hit.normal1.y + 0.0001 >= controller.max_slope_climb_angle.cos()
+                        })
+                        .map(|(other, hit)| (other, (hit.time_of_impact - offset).max(0.)))
+                };
+                if retained_ground || floor_distance(&pose, offset * 0.25 + 0.0001).is_some() {
+                    let mut end = pose;
+                    end.translation.vector += result.translation;
+                    if let Some((other, drop)) = floor_distance(&end, distance) {
+                        result.translation.y -= drop;
+                        result.grounded = true;
+                        // On a convex edge adjacent shape casts may disagree on the
+                        // normal. Retain this confirmed contact until either pose moves.
+                        let world = Point::from(body.translation() + (carry + result.translation));
+                        self.supports.insert(
+                            handle,
+                            Support {
+                                collider: other,
+                                local: self.colliders[other]
+                                    .position()
+                                    .inverse_transform_point(&world),
+                                world,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        let mut grounded = result.grounded;
+        if follows && delta[1] <= 0. {
+            pose.translation.vector += result.translation;
+            let height = collider.shape().compute_local_aabb().extents().y;
+            let offset = match controller.offset {
+                CharacterLength::Relative(fraction) => fraction * height,
+                CharacterLength::Absolute(length) => length,
+            };
+            // Probe all solids so a fixed floor between the rider and a moving deck
+            // masks the deck. The small probe spans the controller's separation margin.
+            let options = rapier3d::parry::query::ShapeCastOptions::with_max_time_of_impact(
+                offset * 1.1 + 0.0001,
+            );
+            if let Some((other, hit)) = self.query.cast_shape(
+                &self.bodies,
+                &self.colliders,
+                &pose,
+                &-Vector::y(),
+                collider.shape(),
+                options,
+                filter,
+            ) {
+                if hit.normal1.y >= controller.max_slope_climb_angle.cos() {
+                    grounded = true;
+                    let ground = &self.colliders[other];
+                    if ground
+                        .parent()
+                        .is_some_and(|h| self.bodies[h].is_kinematic())
+                    {
+                        // Use the body origin, including for a collider with a local offset.
+                        let world = Point::from(body.translation() + (carry + result.translation));
+                        self.supports.insert(
+                            handle,
+                            Support {
+                                collider: other,
+                                local: ground.position().inverse_transform_point(&world),
+                                world,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if !push_contacts.is_empty() {
+            controller.solve_character_collision_impulses(
+                crate::DT, &mut self.bodies, &self.colliders, &self.query,
+                collider.shape(), push_mass, &push_contacts, filter,
+            );
+        }
+        Some((crate::CharacterMotion {
+            translation: (carry + result.translation).into(),
+            support_translation: carry.into(),
+            grounded,
+            hits,
+        }, ceiling))
+    }
+    /// Physics queries normally sample the latest tick. For a camera, sweep against
+    /// the *displayed* obstacle poses, including a door crossing between fixed ticks.
+    pub fn camera_clearance(
+        &self,
+        world: &crate::World,
+        alpha: f32,
+        actor: &str,
+        pivot: V3,
+        direction: V3,
+        length: f32,
+        radius: f32,
+        layers: u32,
+    ) -> f32 {
+        use rapier3d::parry::{
+            bounding_volume::BoundingVolume,
+            query::{cast_shapes, ShapeCastOptions},
+        };
+        let start = Point::from(pivot);
+        let direction = Vector::from(direction);
+        let end = start + direction * length;
+        let arm_bounds = Aabb::new(start.inf(&end), start.sup(&end)).loosened(radius);
+        let probe = Ball::new(radius);
+        let probe_pose = Isometry::from_parts(pivot.into(), Rotation::identity());
+        let mut nearest = length;
+        // Only changed poses can enter the arm between the bounds index's latest
+        // snapshot and this displayed frame. Physical bodies are scene roots.
+        let sample_movers = alpha < 1. || self.query_dirty;
+        let mut sweep = |handle: ColliderHandle, changed: bool| {
+            let Some(id) = self.names.get(&handle) else {
+                return true;
+            };
+            let collider = &self.colliders[handle];
+            if id == actor
+                || collider.is_sensor()
+                || collider.collision_groups().memberships.bits() & layers == 0
+            {
+                return true;
+            }
+            let key = world.names[id];
+            let previous = sample_movers.then(|| world.previous.get(&key)).flatten();
+            if changed != previous.is_some() {
+                return true;
+            }
+            let pose = match previous {
+                Some(previous) => {
+                    let current = crate::Pose::of(&world.entities[key]);
+                    let sample = if alpha >= 1. {
+                        current
+                    } else {
+                        previous.blend(current, alpha)
+                    };
+                    let [x, y, z, w] = sample.rotation;
+                    let rotation =
+                        Rotation::from_quaternion(rapier3d::na::Quaternion::new(w, x, y, z));
+                    let body = Isometry::from_parts(sample.position.into(), rotation);
+                    body * collider.position_wrt_parent().unwrap()
+                }
+                None => *collider.position(),
+            };
+            if !arm_bounds.intersects(&collider.shape().compute_aabb(&pose)) {
+                return true;
+            }
+            let options = ShapeCastOptions::with_max_time_of_impact(nearest);
+            if let Ok(Some(hit)) = cast_shapes(
+                &probe_pose,
+                &direction,
+                &probe,
+                &pose,
+                &Vector::zeros(),
+                collider.shape(),
+                options,
+            ) {
+                nearest = nearest.min(hit.time_of_impact);
+            }
+            nearest > 0.
+        };
+        self.query
+            .colliders_with_aabb_intersecting_aabb(&arm_bounds, |handle| sweep(*handle, false));
+        if !self.unindexed.iter().all(|handle| sweep(*handle, false)) {
+            return 0.;
+        }
+        if sample_movers {
+            for key in world.previous.keys() {
+                let id = &world.entities[*key].id;
+                if let Some(body) = self.by_name.get(id) {
+                    if !self.bodies[*body]
+                        .colliders()
+                        .iter()
+                        .all(|handle| sweep(*handle, true))
+                    {
+                        return 0.;
+                    }
+                }
+            }
+        }
+        nearest
+    }
+    fn scene_filter(&self, options: crate::RayFilter<'_>) -> QueryFilter<'static> {
+        let mut filter =
+            QueryFilter::default().groups(collision_groups(options.layers, options.mask));
+        if !options.include_sensors {
+            filter = filter.exclude_sensors();
+        }
+        if let Some(handle) = options.exclude.and_then(|id| self.by_name.get(id)) {
+            filter = filter.exclude_rigid_body(*handle);
+        }
+        filter
+    }
+
+    pub fn cast_shape(
+        &mut self,
+        part: &crate::ColliderPart,
+        direction: V3,
+        range: f32,
+        options: crate::RayFilter<'_>,
+    ) -> Option<crate::ShapeHit<'_>> {
+        let direction = unit_direction(direction)?;
+        self.refresh_query();
+        let (pose, shape) = local_shape(part);
+        let (handle, hit) = self.query.cast_shape(
+            &self.bodies,
+            &self.colliders,
+            &pose,
+            &direction,
+            shape.as_ref(),
+            rapier3d::parry::query::ShapeCastOptions::with_max_time_of_impact(range),
+            self.scene_filter(options),
+        )?;
+        Some(crate::ShapeHit {
+            entity: self.names.get(&handle)?,
+            distance: hit.time_of_impact,
+            point: hit.witness1.coords.into(),
+            normal: (*hit.normal1).into(),
+        })
+    }
+
+    pub fn overlap_shape(
+        &mut self,
+        part: &crate::ColliderPart,
+        options: crate::RayFilter<'_>,
+    ) -> Vec<&str> {
+        self.refresh_query();
+        let (pose, shape) = local_shape(part);
+        let mut hits = Vec::new();
+        self.query.intersections_with_shape(
+            &self.bodies,
+            &self.colliders,
+            &pose,
+            shape.as_ref(),
+            self.scene_filter(options),
+            |handle| {
+                if let Some(id) = self.names.get(&handle) {
+                    hits.push(id.as_str());
+                }
+                true
+            },
+        );
+        hits.sort_unstable();
+        hits.dedup();
+        hits
+    }
+
+    pub fn raycast(
+        &mut self,
+        origin: V3,
+        direction: V3,
+        max: f32,
+        options: crate::RayFilter<'_>,
+    ) -> Option<(&str, f32)> {
+        self.refresh_query();
+        let dir = unit_direction(direction)?;
+        let ray = Ray::new(origin.into(), dir);
+        let filter = self.scene_filter(options);
+        let (h, t) = self
+            .query
+            .cast_ray(&self.bodies, &self.colliders, &ray, max, true, filter)?;
+        Some((self.names.get(&h)?.as_str(), t))
+    }
+    pub fn step(&mut self, events: &mut Vec<Contact>) {
+        self.pipeline.step(
+            &self.gravity,
+            &IntegrationParameters {
+                dt: crate::DT,
+                ..Default::default()
+            },
+            &mut self.islands,
+            &mut self.broad,
+            &mut self.narrow,
+            &mut self.bodies,
+            &mut self.colliders,
+            &mut self.impulse,
+            &mut self.multibody,
+            &mut self.ccd,
+            Some(&mut self.query),
+            &(),
+            &self.events,
+        );
+        self.query_dirty = false;
+        self.unindexed.clear();
+        for ev in self.events.0.get_mut().unwrap().drain(..) {
+            if let (Some(a), Some(b)) = (
+                self.names.get(&ev.collider1()),
+                self.names.get(&ev.collider2()),
+            ) {
+                events.push(Contact {
+                    a: a.clone(),
+                    b: b.clone(),
+                    started: ev.started(),
+                });
+            }
+        }
+    }
+    pub fn poses(&self) -> impl Iterator<Item = (&str, V3, [f32; 4])> {
+        self.by_name.iter().filter_map(|(id, h)| {
+            let b = &self.bodies[*h];
+            if !b.is_dynamic() {
+                return None;
+            };
+            let q = b.rotation().quaternion();
+            Some((id.as_str(), (*b.translation()).into(), [q.i, q.j, q.k, q.w]))
+        })
+    }
+}

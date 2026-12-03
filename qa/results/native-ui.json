@@ -1,0 +1,11 @@
+{
+  "platform": "macOS Metal",
+  "method": "Actual native window; Tab and Return targeted to the launched test PID. Read authored save slot, then restored the second scene using the authored Load button.",
+  "title": "Западная пристань  ·  playing  ·  0",
+  "tabCount": 3,
+  "loadTabs": 1,
+  "savedScene": "scene.json",
+  "restoredTitle": "Соляная бухта  ·  playing  ·  1",
+  "modelVersion": 1,
+  "capture": "relay-native-ui.png"
+}

@@ -1,0 +1,19 @@
+[package]
+name = "engine-embedded"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Fixed-step timing, walk surfaces, static collision queries and GPU setup for embedded game clients"
+
+[features]
+default = []
+gpu = ["dep:wgpu"]
+physics = ["dep:rapier3d"]
+walk = ["dep:serde"]
+streaming = ["dep:glam"]
+
+[dependencies]
+glam = { version = "0.27", optional = true }
+wgpu = { version = "=26.0.1", features = ["webgl"], optional = true }
+rapier3d = { version = "0.22", default-features = false, features = ["dim3","f32"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }

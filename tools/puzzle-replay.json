@@ -1,0 +1,8 @@
+[
+  {"ticks": 9, "input": {"x": -1}},
+  {"ticks": 9, "input": {"z": -1}},
+  {"ticks": 9, "input": {"z": 1}},
+  {"ticks": 9, "input": {"x": 1}},
+  {"ticks": 9, "input": {"x": 1}},
+  {"ticks": 9, "input": {"z": -1}}
+]

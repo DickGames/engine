@@ -1,0 +1,65 @@
+{
+  "game": "Двор обсерватории",
+  "runs": [
+    {
+      "backend": "Gl",
+      "viewport": {
+        "width": 390,
+        "height": 700
+      },
+      "closed": {
+        "clearance": 5.6568687493727285,
+        "maxCrossingZ": 3,
+        "mixed": true,
+        "greet": true,
+        "frames": 282,
+        "adaReplans": 2,
+        "levReplans": 1
+      },
+      "open": {
+        "clearance": 1.0000222557215883,
+        "maxCrossingZ": 0.5,
+        "mixed": true,
+        "greet": true,
+        "frames": 222,
+        "adaReplans": 3,
+        "levReplans": 2
+      },
+      "occupiedGateProtected": true,
+      "characterCamera": true,
+      "victory": true,
+      "loss": true,
+      "restart": true
+    },
+    {
+      "backend": "BrowserWebGpu",
+      "viewport": {
+        "width": 900,
+        "height": 590
+      },
+      "closed": {
+        "clearance": 5.6568687493727285,
+        "maxCrossingZ": 3,
+        "mixed": true,
+        "greet": true,
+        "frames": 282,
+        "adaReplans": 2,
+        "levReplans": 1
+      },
+      "open": {
+        "clearance": 1.0000222557215883,
+        "maxCrossingZ": 0.5,
+        "mixed": true,
+        "greet": true,
+        "frames": 222,
+        "adaReplans": 3,
+        "levReplans": 2
+      },
+      "occupiedGateProtected": true,
+      "characterCamera": true,
+      "victory": true,
+      "loss": true,
+      "restart": true
+    }
+  ]
+}

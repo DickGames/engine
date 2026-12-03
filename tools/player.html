@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  />
+  <title>Game</title>
+  <!-- project-id -->
+  <!-- project-ui -->
+  <link rel="icon" href="data:,">
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html,
+    body,
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+    }
+    body {
+      position: relative;
+      background: #182436;
+      color: white;
+      font:
+        16px system-ui,
+        sans-serif;
+    }
+    #failure {
+      position: absolute;
+      left: 1rem;
+      bottom: 1rem;
+    }
+  </style>
+  <canvas aria-label="Game scene"></canvas>
+  <div id="failure" role="status"></div>
+  <script type="module">
+    import { startGame } from "./player.js";
+    const query = new URLSearchParams(location.search);
+    try {
+      const layout = document.querySelector('link[rel="game-ui"]');
+      let ui;
+      if (layout) {
+        const response = await fetch(layout.href);
+        if (!response.ok) throw Error("Could not load game UI (" + response.status + ")");
+        ui = await response.json();
+      }
+      window.engine = await startGame(
+        document.querySelector("canvas"),
+        "./scene.json",
+        {
+          ui,
+          saveKey: document.querySelector('meta[name="engine-game-id"]')?.content,
+          paused: query.has("paused"),
+          physicsDebug: query.has("physicsDebug"),
+          profileFrames: query.has("profileFrames"),
+          forceWebGL: query.get("renderer") === "webgl2",
+        },
+      );
+      document.title = window.engine.state()?.hud?.title || document.title;
+    } catch (error) {
+      window.engineError = error.message || String(error);
+      document.querySelector("#failure").textContent = window.engineError;
+    }
+  </script>
+</html>

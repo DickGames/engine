@@ -1,0 +1,20 @@
+{
+  "platform": "darwin",
+  "method": "macOS window titles and CGEventPostToPid F5/F9 to the generated Relay host, isolated user storage",
+  "first": "Западная пристань  ·  playing  ·  0",
+  "second": "Соляная бухта  ·  playing  ·  1",
+  "originalVersion": 1,
+  "migratedVersion": 2,
+  "restoredScene": "scenes/inlet.json",
+  "restoredState": {
+    "cooldown": 0,
+    "lit": [
+      "landing-3/signal/lamp"
+    ],
+    "tile": [
+      2,
+      -1
+    ]
+  },
+  "corruptRejected": true
+}

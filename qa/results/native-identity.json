@@ -1,0 +1,12 @@
+{
+  "method": "macOS WindowServer + targeted keys; three node tools/cli.mjs native launches; two freshly scaffolded external projects",
+  "cargoPackage": "blank-game",
+  "gamesWithDistinctIds": 2,
+  "stageChangedOnRestart": true,
+  "restoredTitle": "Cove A  ·  playing  ·  7",
+  "restoredScene": "scenes/cove.json",
+  "restoredScore": 7,
+  "secondGameScene": "scene.json",
+  "secondGameScore": 0,
+  "firstSlotUnchanged": true
+}

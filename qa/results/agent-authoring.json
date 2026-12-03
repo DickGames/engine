@@ -1,0 +1,40 @@
+{
+  "check": "node tools/agent-e2e.mjs",
+  "workflow": "fresh external author project; custom Rust rule and glTF; sensor opens a door; input triggers second scene; first scene asset is unloaded",
+  "tools": 20,
+  "backend": "Gl",
+  "ticks": 10,
+  "score": 30,
+  "pngBytes": 11945,
+  "cooked": {
+    "before": {
+      "fileBytes": 3508,
+      "vertices": 150,
+      "indices": 150,
+      "triangles": 50,
+      "primitives": 1,
+      "geometryUploadEstimateBytes": 11100,
+      "skins": 0,
+      "clips": 0,
+      "textures": 0,
+      "warnings": [],
+      "hasBlend": false
+    },
+    "after": {
+      "fileBytes": 1740,
+      "vertices": 36,
+      "indices": 150,
+      "triangles": 50,
+      "primitives": 1,
+      "geometryUploadEstimateBytes": 2892,
+      "skins": 0,
+      "clips": 0,
+      "textures": 0,
+      "warnings": [],
+      "hasBlend": false
+    }
+  },
+  "openedDoor": "Door open",
+  "finalScene": "Second level",
+  "remainingAssets": 0
+}

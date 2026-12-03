@@ -1,0 +1,12 @@
+{
+  "platform": "macOS Metal",
+  "method": "Launched the Switchpost project with tools/cli.mjs native. Loaded an isolated saved mapping (east → F). Sent F/A/S/E keyboard events to its window, closed the central gate during Ada's first delivery, and observed the native title after every arrival.",
+  "titles": [
+    "Двор обсерватории  ·  playing  ·  0",
+    "Двор обсерватории  ·  playing  ·  1",
+    "Двор обсерватории  ·  playing  ·  2",
+    "Двор обсерватории  ·  playing  ·  3",
+    "Двор обсерватории  ·  won  ·  4"
+  ],
+  "capture": "switchpost-native.png"
+}

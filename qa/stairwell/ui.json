@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "defaults": {"hud": true},
+  "panels": [{
+    "id": "checkpoint",
+    "anchor": "bottom-right",
+    "layout": "row",
+    "items": [
+      {"type": "button", "id": "save", "label": "Save", "action": "save",
+       "when": {"path": "hud.values.checkpoint_available", "equals": true}},
+      {"type": "button", "id": "load", "label": "Load", "action": "load"}
+    ]
+  }]
+}

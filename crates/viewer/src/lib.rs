@@ -1,0 +1,113 @@
+//! Platform surfaces for the shared engine renderer.
+mod frame_delta;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_ui;
+#[cfg(target_os = "macos")]
+mod native_audio;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_input;
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use engine_render::{Frame, Renderer};
+    use wasm_bindgen::prelude::*;
+    use web_sys::HtmlCanvasElement;
+    #[wasm_bindgen]
+    pub struct Viewer {
+        render: Renderer,
+        surface: wgpu::Surface<'static>,
+        presentation: crate::frame_delta::Presentation,
+    }
+    #[wasm_bindgen]
+    impl Viewer {
+        #[wasm_bindgen(js_name=create)]
+        pub async fn create(
+            canvas: HtmlCanvasElement,
+            force_webgl: bool,
+        ) -> Result<Viewer, JsValue> {
+            console_error_panic_hook::set_once();
+            let (w, h) = (canvas.width(), canvas.height());
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: if force_webgl {
+                    wgpu::Backends::GL
+                } else {
+                    wgpu::Backends::BROWSER_WEBGPU
+                },
+                ..Default::default()
+            });
+            let surface = instance
+                .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            let render = Renderer::new(&instance, Some(&surface), w, h)
+                .await
+                .map_err(|e| JsValue::from_str(&e))?;
+            render.configure(&surface);
+            Ok(Self { render, surface, presentation: Default::default() })
+        }
+        pub fn resize(&mut self, w: u32, h: u32) {
+            self.render.resize(w, h);
+            self.render.configure(&self.surface);
+        }
+        pub fn install_glb(&mut self, key: &str, data: &[u8]) -> Result<(), JsValue> {
+            self.render
+                .install_glb(key, data)
+                .map_err(|e| JsValue::from_str(&e))
+        }
+        pub fn unload_glb(&mut self, key: &str) {
+            self.render.unload_glb(key);
+        }
+        pub fn render(&mut self, json: &str, time: f32) -> Result<(), JsValue> {
+            let frame: Frame =
+                serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            self.render
+                .render_surface(&self.surface, &frame, time)
+                .map_err(|e| JsValue::from_str(&e))
+        }
+        /// The player resolves asset URLs and LOD after simulation. An empty replacement hides
+        /// the instance while its mesh is loading.
+        pub fn render_binary(&mut self, bytes: &[u8], indices: &[u32], assets: Vec<String>, time: f32) -> Result<(), JsValue> {
+            let mut frame: Frame = rmp_serde::from_slice(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            if indices.len() != assets.len() { return Err(JsValue::from_str("Mismatched asset overrides")); }
+            for (&index, asset) in indices.iter().zip(assets) {
+                let entity = frame.entities.get_mut(index as usize).ok_or_else(|| JsValue::from_str("Invalid entity index"))?;
+                if asset.is_empty() { entity.visible = false; } else { entity.asset = Some(asset); }
+            }
+            self.render.render_surface(&self.surface, &frame, time).map_err(|e| JsValue::from_str(&e))
+        }
+        pub fn apply_delta(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+            self.presentation.apply(bytes).map_err(|e| JsValue::from_str(&e))
+        }
+        pub fn render_current(&mut self, indices: &[u32], assets: Vec<String>, time: f32) -> Result<(), JsValue> {
+            let frame = &mut self.presentation.frame;
+            if indices.len() != assets.len() || indices.iter().any(|&i| i as usize >= frame.entities.len()) {
+                return Err(JsValue::from_str("Invalid asset overrides"));
+            }
+            for (&i, asset) in indices.iter().zip(assets) {
+                let e = &mut frame.entities[i as usize];
+                e.visible = !asset.is_empty();
+                e.asset = Some(asset);
+            }
+            self.render.render_surface(&self.surface, frame, time).map_err(|e| JsValue::from_str(&e))
+        }
+        /// Supply the current physics snapshot, or an empty slice to hide the overlay.
+        pub fn set_physics_debug(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+            let snapshot = if bytes.is_empty() { None } else {
+                Some(rmp_serde::from_slice(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            };
+            self.render.set_physics_debug(snapshot.as_ref()).map_err(|e| JsValue::from_str(&e))
+        }
+        pub fn set_incremental_uploads(&mut self, enabled: bool) {
+            self.render.set_incremental_uploads(enabled);
+        }
+        pub fn resource_stats(&self) -> String {
+            self.render.resource_stats().to_string()
+        }
+        pub fn stats(&self) -> String {
+            self.render.stats().to_string()
+        }
+        pub fn backend(&self) -> String {
+            self.render.backend.clone()
+        }
+    }
+}

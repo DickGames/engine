@@ -1,0 +1,54 @@
+{
+  "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1",
+  "backend": "Gl",
+  "readyMs": 1304,
+  "firstActionMs": 1385,
+  "width": 804,
+  "height": 1428,
+  "samples": 1199,
+  "p95": 17,
+  "p99": 17,
+  "worst": 17,
+  "longFrames": 0,
+  "hud": {
+    "title": "Orbit Breaker",
+    "objective": "Clear every block. Left / right move, Space serves.",
+    "message": "Move the bat to aim each return.",
+    "status": "playing",
+    "score": 70,
+    "lives": 3
+  },
+  "resources": {
+    "loadedAssets": 0,
+    "pendingAssets": 0,
+    "assetInstalls": 0,
+    "assetEvictions": 0,
+    "lowDetailInstances": 0,
+    "largestInputBytes": 0,
+    "world": {
+      "entities": 9,
+      "bodies": 8,
+      "colliders": 8
+    },
+    "changing": false,
+    "graphics": {
+      "backend": "Gl",
+      "depthPixels": 1148112,
+      "drawCalls": 2,
+      "height": 1428,
+      "indexBytes": 4680,
+      "instanceBufferBytes": 2048,
+      "materialTextureBytes": 4,
+      "meshCount": 2,
+      "modelCount": 2,
+      "shadowPixels": 1,
+      "skinUniformBytes": 4096,
+      "triangles": 864,
+      "vertexBytes": 32328,
+      "visibleInstances": 9,
+      "width": 804
+    }
+  },
+  "warmupSeconds": 20,
+  "host": "iOS Simulator"
+}

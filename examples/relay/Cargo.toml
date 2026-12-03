@@ -1,0 +1,21 @@
+[package]
+name = "relay-game"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine-core = { path = "../../crates/core", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.108"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

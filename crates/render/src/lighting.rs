@@ -1,0 +1,220 @@
+use super::{bind_block, uniform, vertex_layouts};
+use glam::{Mat4, Vec3};
+use serde::Deserialize;
+use wgpu::*;
+
+#[derive(Deserialize, Clone, Copy)]
+pub struct PointLight {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub range: f32,
+}
+#[derive(Deserialize)]
+#[serde(default)]
+pub struct Lighting {
+    pub direction: [f32; 3],
+    pub intensity: f32,
+    pub ambient: f32,
+    pub shadows: bool,
+    pub points: Vec<PointLight>,
+}
+impl Default for Lighting {
+    fn default() -> Self {
+        Self {
+            direction: [0.35, 0.85, 0.5],
+            intensity: 2.7,
+            ambient: 0.31,
+            shadows: false,
+            points: vec![],
+        }
+    }
+}
+impl Lighting {
+    pub fn matrix(&self, min: Vec3, max: Vec3) -> Mat4 {
+        if !min.is_finite() || !max.is_finite() {
+            return Mat4::IDENTITY;
+        }
+        let c = (min + max) * 0.5;
+        let r = (max - min).length().max(0.1) * 0.52;
+        let l = Vec3::from(self.direction)
+            .try_normalize()
+            .unwrap_or(Vec3::Y);
+        let up = if l.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
+        Mat4::orthographic_rh(-r, r, -r, r, 0.01, 4. * r + 0.1)
+            * Mat4::look_at_rh(c + l * (2. * r + 0.05), c, up)
+    }
+    pub fn globals(&self, clip: Mat4, eye: Vec3, manual_gamma: bool, light_clip: Mat4) -> Vec<f32> {
+        let mut data = Vec::with_capacity(76);
+        data.extend(clip.to_cols_array());
+        data.extend(eye.extend(1.).to_array());
+        data.extend(
+            Vec3::from(self.direction)
+                .try_normalize()
+                .unwrap_or(Vec3::Y)
+                .extend(self.intensity)
+                .to_array(),
+        );
+        data.extend([
+            manual_gamma as u8 as f32,
+            self.ambient,
+            self.shadows as u8 as f32,
+            self.points.len().min(4) as f32,
+        ]);
+        data.extend(light_clip.to_cols_array());
+        for i in 0..4 {
+            match self.points.get(i) {
+                Some(p) => {
+                    data.extend(Vec3::from(p.position).extend(p.range).to_array());
+                    data.extend(Vec3::from(p.color).extend(p.intensity).to_array());
+                }
+                None => data.extend([0.; 8]),
+            }
+        }
+        data
+    }
+}
+pub const SCENE_BYTES: u64 = 304;
+pub struct Shadow {
+    pub layout: BindGroupLayout,
+    pub view: TextureView,
+    pub bind: BindGroup,
+    pub globals: (Buffer, BindGroup),
+    pub pipeline: RenderPipeline,
+    pub enabled: bool,
+    sampler: Sampler,
+}
+impl Shadow {
+    pub fn new(
+        device: &Device,
+        camera: &BindGroupLayout,
+        material: &BindGroupLayout,
+        skin: &BindGroupLayout,
+        shader: &ShaderModule,
+    ) -> Self {
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Shadow sampling"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[camera, material, skin],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Directional shadow"),
+            layout: Some(&pl),
+            vertex: VertexState {
+                module: shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &vertex_layouts(),
+            },
+            fragment: Some(FragmentState {
+                module: shader,
+                entry_point: Some("fs_shadow"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth24Plus,
+                depth_write_enabled: true,
+                depth_compare: CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: DepthBiasState {
+                    constant: 2,
+                    slope_scale: 1.5,
+                    clamp: 0.,
+                },
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+        let ub = uniform(device, "Shadow scene", SCENE_BYTES);
+        let group = bind_block(device, camera, &ub);
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            compare: Some(CompareFunction::LessEqual),
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let (view, bind) = Self::target(device, &layout, &sampler, 1);
+        Self {
+            layout,
+            view,
+            bind,
+            globals: (ub, group),
+            pipeline,
+            enabled: false,
+            sampler,
+        }
+    }
+    fn target(
+        device: &Device,
+        layout: &BindGroupLayout,
+        sampler: &Sampler,
+        side: u32,
+    ) -> (TextureView, BindGroup) {
+        let view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Directional depth map"),
+                size: Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Depth24Plus,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let bind = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        (view, bind)
+    }
+    pub fn set_enabled(&mut self, device: &Device, enabled: bool) {
+        if enabled != self.enabled {
+            (self.view, self.bind) = Self::target(
+                device,
+                &self.layout,
+                &self.sampler,
+                if enabled { 1024 } else { 1 },
+            );
+            self.enabled = enabled;
+        }
+    }
+}

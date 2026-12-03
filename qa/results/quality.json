@@ -1,0 +1,72 @@
+{
+  "browser": "158.0.8127.91",
+  "viewport": [
+    960,
+    540
+  ],
+  "method": "Matched authoritative tick on WebGPU and WebGL2. Full-image RGB error in 8-bit channels. Binary foreground differs from top-left background by >8 in any channel.",
+  "results": [
+    {
+      "game": "puzzle",
+      "backgrounds": [
+        [
+          52,
+          64,
+          79
+        ],
+        [
+          52,
+          64,
+          79
+        ]
+      ],
+      "states": [
+        {
+          "backend": "BrowserWebGpu",
+          "tick": 90,
+          "score": 0
+        },
+        {
+          "backend": "Gl",
+          "tick": 90,
+          "score": 0
+        }
+      ],
+      "foregroundPixels": 137516,
+      "maskIntersectionOverUnion": 1,
+      "meanAbsoluteRgbError": 0.002921167695473251,
+      "fractionPixelsDifferingOver16": 0
+    },
+    {
+      "game": "arcade",
+      "backgrounds": [
+        [
+          52,
+          64,
+          79
+        ],
+        [
+          52,
+          64,
+          79
+        ]
+      ],
+      "states": [
+        {
+          "backend": "BrowserWebGpu",
+          "tick": 90,
+          "score": 20
+        },
+        {
+          "backend": "Gl",
+          "tick": 90,
+          "score": 20
+        }
+      ],
+      "foregroundPixels": 151522,
+      "maskIntersectionOverUnion": 1,
+      "meanAbsoluteRgbError": 0.0023996913580246913,
+      "fractionPixelsDifferingOver16": 0
+    }
+  ]
+}

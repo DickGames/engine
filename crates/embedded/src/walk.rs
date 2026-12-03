@@ -1,0 +1,142 @@
+//! Overlapping walkable floors with world-space X/Z bounds and continuous ramp elevation.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Ramp {
+    pub bounds: [f32; 4],
+    /// World X,Z followed by elevation in metres.
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    /// Number of physical treads between the low and high landing. Zero is a continuous ramp.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub treads: u16,
+}
+
+fn is_zero(n: &u16) -> bool { *n == 0 }
+
+pub struct WalkSurface<'a> {
+    pub bounds: [f32; 4],
+    pub base_y: f32,
+    pub ramps: &'a [Ramp],
+    pub obstacles: &'a [[f32; 4]],
+}
+fn contains(b: [f32; 4], [x, z]: [f32; 2]) -> bool {
+    x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]
+}
+
+impl WalkSurface<'_> {
+    pub fn permits(&self, p: [f32; 2]) -> bool {
+        contains(self.bounds, p)
+            && !self.obstacles.iter().any(|&b| contains(b, p))
+            && (self.ramps.is_empty() || self.ramps.iter().any(|r| contains(r.bounds, p)))
+    }
+
+    fn support(&self, p: [f32; 2], previous_y: f32) -> (f32, Option<&Ramp>) {
+        self.ramps
+            .iter()
+            .filter(|r| contains(r.bounds, p))
+            .map(|r| {
+                let dx = r.end[0] - r.start[0];
+                let dz = r.end[1] - r.start[1];
+                let t = ((p[0] - r.start[0]) * dx + (p[1] - r.start[1]) * dz)
+                    / (dx * dx + dz * dz).max(0.000001);
+                let t = t.clamp(0., 1.);
+                let rise = r.end[2] - r.start[2];
+                let h = if r.treads == 0 {
+                    r.start[2] + rise * t
+                } else {
+                    let uphill = if rise >= 0. { t } else { 1. - t };
+                    let tread = (uphill * f32::from(r.treads)).ceil();
+                    r.start[2].min(r.end[2]) + rise.abs() * tread / f32::from(r.treads)
+                };
+                (h, Some(r))
+            })
+            .min_by(|a, b| (a.0 - previous_y).abs().total_cmp(&(b.0 - previous_y).abs()))
+            .unwrap_or((self.base_y, None))
+    }
+
+    pub fn elevation_near(&self, p: [f32; 2], previous_y: f32) -> f32 {
+        self.support(p, previous_y).0
+    }
+
+    pub fn permits_step_from(&self, from: [f32; 2], to: [f32; 2], previous_y: f32) -> Option<f32> {
+        self.character_step(from, to, previous_y, 0., 0., 0.)
+    }
+
+    /// Grounded character movement on an authored walk surface, in metres.
+    pub fn character_step(&self, from: [f32; 2], to: [f32; 2], previous_y: f32,
+                          step_height: f32, step_width: f32, snap_distance: f32) -> Option<f32> {
+        if !self.permits(from) || !self.permits(to) {
+            return None;
+        }
+        let dx = to[0] - from[0];
+        let dz = to[1] - from[1];
+        let len = dx.hypot(dz);
+        if !len.is_finite() || len > 32. {
+            return None;
+        }
+        let steps = (len / 0.1).ceil().max(1.) as u32;
+        let mut prev = previous_y;
+        let mut prior = self.support(from, previous_y).1;
+        for n in 1..=steps {
+            let t = n as f32 / steps as f32;
+            let point = [from[0] + t * dx, from[1] + t * dz];
+            let (height, support) = self.support(point, prev);
+            let delta = height - prev;
+            let stairs = support.filter(|r| r.treads > 0).or(prior.filter(|r| r.treads > 0));
+            let allowed = if let Some(r) = stairs {
+                let depth = (r.end[0]-r.start[0]).hypot(r.end[1]-r.start[1]) / f32::from(r.treads);
+                delta.abs() < 0.001 || (depth >= step_width && delta <= step_height && -delta <= snap_distance)
+            } else {
+                delta.abs() <= len / steps as f32 * 1.8 + 0.02
+            };
+            prior = support;
+            if !self.permits(point) || !allowed {
+                return None;
+            }
+            prev = height;
+        }
+        Some(prev)
+    }
+}
+
+/// Horizontal walkable top, such as a raised lawn or curb, in world metres.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct GroundPatch {
+    pub bounds: [f32; 4],
+    pub height: f32,
+}
+
+impl GroundPatch {
+    pub fn valid(patches: &[Self]) -> bool {
+        patches.len() <= 2048 && patches.iter().all(|patch| {
+            let [l, b, r, f] = patch.bounds;
+            patch.bounds.iter().all(|n| n.is_finite()) && l < r && b < f && patch.height.is_finite()
+        })
+    }
+
+    /// Choose the highest authored top above the default street plane.
+    pub fn height_at(patches: &[Self], point: [f32; 2]) -> f32 {
+        patches.iter().filter(|p| contains(p.bounds, point)).fold(0., |h, p| h.max(p.height))
+    }
+}
+
+#[cfg(test)]
+mod stair_tests {
+    use super::*;
+
+    #[test]
+    fn height_width_and_snap_limits_apply_in_each_direction() {
+        let flight = Ramp { bounds: [0., 0., 2., 1.], start: [0., 0.5, 0.],
+            end: [2., 0.5, 1.], treads: 5 };
+        let ramps = [flight];
+        let floor = WalkSurface { bounds: ramps[0].bounds, base_y: 0., ramps: &ramps, obstacles: &[] };
+        let a = [0.39, 0.5];
+        let b = [0.41, 0.5];
+        assert_eq!(floor.character_step(a, b, 0.2, 0.22, 0.1, 0.24), Some(0.4));
+        assert_eq!(floor.character_step(b, a, 0.4, 0.22, 0.1, 0.24), Some(0.2));
+        assert_eq!(floor.character_step(a, b, 0.2, 0.1, 0.1, 0.24), None);
+        assert_eq!(floor.character_step(a, b, 0.2, 0.22, 0.5, 0.24), None);
+        assert_eq!(floor.character_step(b, a, 0.4, 0.22, 0.1, 0.1), None);
+    }
+}

@@ -1,0 +1,434 @@
+import { createHash } from "node:crypto";
+import { readFile, mkdir, rm } from "node:fs/promises";
+import { dirname } from "node:path";
+import Ajv from "ajv";
+import { atomicWrite, exists, projectPath } from "./files.mjs";
+
+const str = { type: "string" },
+  num = { type: "number" },
+  bool = { type: "boolean" },
+  int = { type: "integer" };
+const fields = (properties, required = []) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+const vector = (size, items = num) => ({
+  type: "array",
+  items,
+  minItems: size,
+  maxItems: size,
+});
+const vec3 = vector(3),
+  quat = vector(4),
+  strength = { type: "number", minimum: 0 };
+const length = { type: "number", exclusiveMinimum: 0 };
+const navigationRows = {
+  type: "array", minItems: 1,
+  items: { type: "array", minItems: 1, items: { type: ["number", "null"] } },
+};
+const navigationCell = vector(3, { type: "integer", minimum: 0 });
+const colliderShape = (shape, dimensions) =>
+  fields({ shape: { const: shape }, position: vec3, rotation: quat, ...dimensions },
+    ["shape", ...Object.keys(dimensions)]);
+const colliders = {
+  type: ["array", "null"], minItems: 1, items: { oneOf: [
+    colliderShape("box", { size: vector(3, length) }),
+    colliderShape("sphere", { radius: length }),
+    colliderShape("capsule", { radius: length, height: length }),
+  ] },
+};
+export const sceneSchema = fields(
+  {
+    version: { const: 1 },
+    resources: {
+      type: "object",
+      propertyNames: { type: "string", pattern: "\\S" },
+      additionalProperties: fields({
+        version: { type: "integer", minimum: 1, maximum: 4294967295 },
+        data: {},
+      }, ["version", "data"]),
+    },
+    navigation: fields({
+      origin: vec3,
+      cell_size: length,
+      rows: navigationRows,
+      layers: { type: "array", items: fields({ rows: navigationRows }, ["rows"]) },
+      links: {
+        type: "array", items: fields({
+          from: navigationCell, to: navigationCell, bidirectional: bool, platform: str,
+        }, ["from", "to"]),
+      },
+      obstacles: {
+        type: "array",
+        items: fields({ id: str, min: vec3, max: vec3, enabled: bool }, ["id", "min", "max"]),
+      },
+    }, ["origin", "cell_size", "rows"]),
+    gravity: vec3,
+    camera: fields({
+      eye: vec3,
+      target: vec3,
+      fov: { type: "number", minimum: 1, exclusiveMaximum: 179 },
+      ortho_min_width: { type: ["number", "null"], exclusiveMinimum: 0 },
+      ortho_height: { type: ["number", "null"], exclusiveMinimum: 0 },
+    }),
+    lighting: fields({
+      direction: vec3,
+      ambient: strength,
+      intensity: strength,
+      shadows: bool,
+      points: {
+        type: "array",
+        maxItems: 4,
+        items: fields(
+          {
+            position: vec3,
+            color: vec3,
+            intensity: strength,
+            range: { type: "number", exclusiveMinimum: 0 },
+          },
+          ["position", "color", "intensity", "range"],
+        ),
+      },
+    }),
+    hud: fields({
+      values: { type: "object" },
+      action_label: str,
+      title: str,
+      message: str,
+      objective: str,
+      status: str,
+      lives: int,
+      score: int,
+    }),
+    fragment: bool,
+    spawnables: { type: "object", additionalProperties: { type: "string", minLength: 1 } },
+    instances: {
+      type: "array",
+      items: fields({
+        id: { type: "string", minLength: 1, pattern: "^[^/\\\\\\s]+$" },
+        source: { type: "string", minLength: 1 },
+        position: vec3,
+        rotation: quat,
+        scale: { type: "number", exclusiveMinimum: 0 },
+        overrides: { type: "object", additionalProperties: {type: "object"} },
+      }, ["id","source"]),
+    },
+    entities: {
+      type: "array",
+      items: fields(
+        {
+          id: { type: "string", pattern: "\\S" },
+          parent: { type: ["string", "null"] },
+          position: vec3,
+          scale: vector(3, { type: "number", exclusiveMinimum: 0 }),
+          rotation: quat,
+          color: quat,
+          shape: { enum: ["box", "mesh", "sphere"] },
+          asset: { type: ["string", "null"] },
+          lod: {
+            anyOf: [
+              { type: "null" },
+              fields(
+                {
+                  asset: { type: "string", minLength: 1 },
+                  screen: fields({
+                    diameter: { type: "number", exclusiveMinimum: 0 },
+                    pixels: { type: "number", exclusiveMinimum: 0 },
+                  }, ["diameter", "pixels"]),
+                  distance: { type: "number", exclusiveMinimum: 0 },
+                  hysteresis: {
+                    type: "number",
+                    minimum: 0,
+                    exclusiveMaximum: 1,
+                  },
+                },
+                ["asset", "distance"],
+              ),
+            ],
+          },
+          animator: { anyOf: [{ type: "null" }, fields({
+            initial: { type: "string", pattern: "\\S" },
+            fade: strength,
+            states: { type: "object", minProperties: 1, propertyNames: {pattern: "\\S"},
+              additionalProperties: fields({
+                clip: {type: "string", pattern: "\\S"}, speed: strength, looping: bool,
+              }, ["clip"]) },
+            transitions: { type: "array", items: fields({from: str, to: str, fade: strength}, ["from", "to", "fade"]) },
+          }, ["initial", "states"])] },
+          animation: { type: ["string", "null"] },
+          visible: bool,
+          components: { type: "object" },
+          body: {
+            anyOf: [
+              { type: "null" },
+              fields(
+                {
+                  kind: { enum: ["kinematic", "dynamic", "fixed"] },
+                  character: fields({
+                    step_height: strength,
+                    step_width: length,
+                    max_slope_degrees: { type: "number", minimum: 0, exclusiveMaximum: 90 },
+                    snap_distance: { type: ["number", "null"], minimum: 0 },
+                    move_with_platform: bool,
+                  }),
+                  collision_layers: { type: "integer", minimum: 0, maximum: 4294967295 },
+                  collision_mask: { type: "integer", minimum: 0, maximum: 4294967295 },
+                  colliders,
+                  velocity: vec3,
+                  sensor: bool,
+                  restitution: { type: "number", minimum: 0, maximum: 1 },
+                  friction: strength,
+                  lock_rotation: bool,
+                  ccd: bool,
+                },
+                ["kind"],
+              ),
+            ],
+          },
+        },
+        ["id"],
+      ),
+    },
+  },
+  ["version"],
+);
+
+const validator = new Ajv({ allErrors: true });
+const validateDocument = validator.compile(sceneSchema);
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export const scenePath = (name) =>
+  name === "scene.json" || (
+    typeof name === "string" &&
+    /^(?:prefabs|scenes)\/.+\.json$/.test(name) &&
+    !/[\\:?#%]/.test(name) &&
+    name.split("/").every(part => part && !part.startsWith("."))
+  );
+
+export async function loadSchemas(root) {
+  async function projectSchemas(name) {
+    const file = await projectPath(root, name);
+    return await exists(file) ? JSON.parse(await readFile(file, "utf8")) : {};
+  }
+  return {
+    scene: sceneSchema,
+    components: await projectSchemas("components.schema.json"),
+    resources: await projectSchemas("resources.schema.json"),
+  };
+}
+
+export function validateLayout(scene) {
+  if (!validateDocument(scene))
+    throw Error(
+      validator.errorsText(validateDocument.errors, { separator: "; " }),
+    );
+}
+
+function validateNavigation(navigation, entities) {
+  const { origin, cell_size, rows, layers = [], links = [], obstacles = [] } = navigation;
+  const grids = [rows, ...layers.map(layer => layer.rows)];
+  const width = rows[0].length, depth = rows.length;
+  if (grids.length * depth * width > 1_048_576 ||
+      grids.some(grid => grid.length !== depth || grid.some(row => row.length !== width)))
+    throw Error("Navigation layers must share rectangular dimensions and fit within 1048576 total cells");
+
+  const unit = Math.fround(cell_size);
+  const [originX, originY, originZ] = origin.map(Math.fround);
+  const xLimit = Math.fround(originX + Math.fround(unit * width));
+  const zLimit = Math.fround(originZ + Math.fround(unit * depth));
+  if (unit <= 0 || ![xLimit, zLimit, originY].every(Number.isFinite))
+    throw Error("Navigation geometry must fit finite 32-bit coordinates");
+  const elevations = new Set();
+  for (let z = 0; z < depth; z++) {
+    for (let x = 0; x < width; x++) {
+      elevations.clear();
+      for (const grid of grids) {
+        const value = grid[z][x];
+        if (value === null) continue;
+        const worldY = Math.fround(originY + Math.fround(value));
+        if (!Number.isFinite(worldY)) throw Error("Navigation elevation exceeds finite 32-bit coordinates");
+        if (elevations.has(worldY)) throw Error("Navigation floors coincide at cell " + [x, z]);
+        if (layers.length) elevations.add(worldY);
+      }
+    }
+  }
+  const edges = new Set();
+  function addEdge(from, to) {
+    const key = from.join(",") + ">" + to.join(",");
+    if (edges.has(key)) throw Error("Duplicate navigation link: " + key);
+    edges.add(key);
+  }
+  const elevation = ([layer, x, z]) => grids[layer]?.[z]?.[x];
+  for (const {from, to, bidirectional = true, platform} of links) {
+    if (from[0] === to[0] || elevation(from) == null || elevation(to) == null)
+      throw Error("Navigation links must connect walkable cells on distinct layers");
+    const distance = Math.max(Math.abs(from[1] - to[1]), Math.abs(from[2] - to[2]));
+    if (platform === undefined) {
+      if (distance !== 1) throw Error("Navigation walk links require adjacent cells");
+    } else {
+      if (distance !== 0 || elevation(from) === elevation(to))
+        throw Error("Navigation platform stops must share X/Z and have different heights");
+      const body = entities.get(platform)?.body;
+      if (!platform.trim() || body?.kind !== "kinematic" || body.sensor)
+        throw Error("Navigation platform must reference a solid kinematic body: " + platform);
+    }
+    addEdge(from, to);
+    if (bidirectional) addEdge(to, from);
+  }
+  const ids = new Set();
+  for (const obstacle of obstacles) {
+    if (!obstacle.id.trim() || ids.has(obstacle.id) || obstacle.min.some((v, i) => v >= obstacle.max[i]))
+      throw Error("Invalid navigation obstacle: " + obstacle.id);
+    ids.add(obstacle.id);
+  }
+}
+
+export async function validateScene(root, scene) {
+  const { prefab_library, ...level } = scene;
+  validateLayout(level);
+  const { components: schemas, resources: resourceSchemas } = await loadSchemas(root);
+  if (!schemas || typeof schemas !== "object" || Array.isArray(schemas))
+    throw Error("Expected a component schema map");
+  const custom = new Ajv({ allErrors: true });
+  const checks = new Map(
+    Object.entries(schemas).map(([key, def]) => [key, custom.compile(def)]),
+  );
+  if (!resourceSchemas || typeof resourceSchemas !== "object" || Array.isArray(resourceSchemas))
+    throw Error("Expected a resource schema map");
+  for (const [key, resource] of Object.entries(scene.resources || {})) {
+    if (Object.hasOwn(resourceSchemas, key)) {
+      const check = custom.compile(resourceSchemas[key]);
+      if (!check(resource))
+        throw Error("Resource " + key + " " + custom.errorsText(check.errors));
+    }
+  }
+  const nodes = new Map();
+  for (const e of scene.entities || []) {
+    if (nodes.has(e.id)) throw Error("Duplicate entity " + e.id);
+    nodes.set(e.id, e);
+    if (e.shape === "mesh" && !e.asset)
+      throw Error(e.id + " requires a mesh asset");
+    if (e.animator) {
+      const {initial, states, transitions = []} = e.animator;
+      if (e.shape !== "mesh" || e.animation != null || !Object.hasOwn(states, initial))
+        throw Error("Invalid animator or initial state on " + e.id);
+      const pairs = new Set();
+      for (const edge of transitions) {
+        const pair = JSON.stringify([edge.from, edge.to]);
+        if (!Object.hasOwn(states, edge.from) || !Object.hasOwn(states, edge.to) || pairs.has(pair))
+          throw Error("Invalid animation transition on " + e.id + ": " + pair);
+        pairs.add(pair);
+      }
+    }
+    if (e.lod && (!e.asset || e.asset === e.lod.asset))
+      throw Error(e.id + " requires distinct base and alternate mesh assets");
+    if (e.body && e.parent)
+      throw Error("Physical bodies must be root entities");
+    if (
+      e.rotation &&
+      Math.abs(e.rotation.reduce((n, v) => n + v * v, 0) - 1) > 0.002
+    )
+      throw Error("Quaternion must be normalized: " + e.id);
+    if (e.body?.character && (e.body.kind !== "kinematic" || e.body.sensor))
+      throw Error(e.id + " character settings require a solid kinematic body");
+    for (const [index, part] of (e.body?.colliders || []).entries()) {
+      if (part.rotation && Math.abs(part.rotation.reduce((n, v) => n + v * v, 0) - 1) > 0.002)
+        throw Error(e.id + ".colliders[" + index + "] requires a normalized rotation");
+      if (part.shape === "capsule" && part.height < 2 * part.radius)
+        throw Error(e.id + ".colliders[" + index + "] capsule height must be at least its diameter");
+    }
+    for (const [name, value] of Object.entries(e.components || {})) {
+      const check = checks.get(name);
+      if (check && !check(value))
+        throw Error(e.id + "." + name + " " + custom.errorsText(check.errors));
+    }
+  }
+  if (scene.navigation) validateNavigation(scene.navigation, nodes);
+  const done = new Set();
+  for (const id of nodes.keys()) {
+    const chain = new Set();
+    let at = id;
+    while (at && !done.has(at)) {
+      if (chain.has(at)) throw Error("Hierarchy cycle at " + at);
+      if (!nodes.has(at)) throw Error("Missing parent " + at);
+      chain.add(at);
+      at = nodes.get(at).parent;
+    }
+    for (const visited of chain) done.add(visited);
+  }
+}
+export async function inspectScene(root, path = "scene.json") {
+  if (!scenePath(path))
+    throw Error("Expected scene.json, scenes/<name>.json or prefabs/<name>.json");
+  const data = await readFile(await projectPath(root, path));
+  return { path, revision: digest(data), scene: JSON.parse(data) };
+}
+export async function writeScene(root, path, edit) {
+  if (!scenePath(path)) throw Error("Invalid scene path");
+  const target = await projectPath(root, path);
+  await mkdir(dirname(target), { recursive: true });
+  const lock = target + ".edit-lock";
+  await mkdir(lock).catch((e) => {
+    if (e.code === "EEXIST")
+      throw Error("Scene is being edited; read its revision again");
+    throw e;
+  });
+  try {
+    const before = (await exists(target))
+      ? await inspectScene(root, path)
+      : null;
+    const updated = await edit(before);
+    const { composeScene } = await import("./compose.mjs");
+    await composeScene(root, path, updated);
+    const text = JSON.stringify(updated, null, 2) + "\n";
+    await atomicWrite(target, text);
+    return { path, revision: digest(text) };
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
+}
+export async function applyScene(
+  root,
+  { path = "scene.json", expectedRevision, operations },
+) {
+  if (
+    typeof expectedRevision !== "string" ||
+    !Array.isArray(operations) ||
+    !operations.length
+  )
+    throw Error("Expected revision and a nonempty operations array");
+  return writeScene(root, path, (current) => {
+    if (current?.revision !== expectedRevision)
+      throw Error(
+        "Revision conflict; current revision: " +
+          (current?.revision || "missing"),
+      );
+    const scene = current.scene;
+    scene.entities ??= [];
+    for (const op of operations) {
+      if (op.op === "add") {
+        scene.entities.push(op.entity);
+        continue;
+      }
+      if (op.op === "scene") {
+        for (const [key, value] of Object.entries(op.values || {})) {
+          if (!["camera", "hud", "lighting", "gravity", "fragment", "instances", "spawnables", "resources", "navigation"].includes(key))
+            throw Error("Unsupported scene property " + key);
+          scene[key] = value;
+        }
+        continue;
+      }
+      const index = scene.entities.findIndex((e) => e.id === op.id);
+      if (index < 0) throw Error("Unknown entity " + op.id);
+      if (op.op === "remove") {
+        scene.entities.splice(index, 1);
+        continue;
+      }
+      if (op.op !== "patch" || !op.values || Object.hasOwn(op.values, "id"))
+        throw Error("Expected patch values preserving entity id");
+      scene.entities[index] = { ...scene.entities[index], ...op.values };
+    }
+    return scene;
+  });
+}

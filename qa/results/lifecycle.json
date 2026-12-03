@@ -1,0 +1,247 @@
+{
+  "browser": "158.0.8127.91",
+  "pageBytes": 65536,
+  "measurement": "Ten alternating scene changes in one live player. WebAssembly pages count committed linear-memory length; graphics counters count resources requested by the renderer. Device-driver residency and total process RSS are unmeasured.",
+  "results": [
+    {
+      "backend": "BrowserWebGpu",
+      "levels": [
+        {
+          "title": "Switchyard",
+          "status": "won",
+          "score": 2,
+          "tick": 54,
+          "transition": "assets/next.json"
+        },
+        {
+          "title": "Switchyard II",
+          "status": "won",
+          "score": 2,
+          "tick": 81,
+          "message": "Both levels complete. Press R to replay this level.",
+          "another": false
+        }
+      ],
+      "switchCount": 10,
+      "wasmPages": [
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        },
+        {
+          "game": 19,
+          "renderer": 24
+        }
+      ],
+      "loaded": {
+        "assets": 1,
+        "entities": 31,
+        "graphics": {
+          "backend": "BrowserWebGpu",
+          "depthPixels": 153600,
+          "drawCalls": 2,
+          "height": 320,
+          "indexBytes": 84,
+          "instanceBufferBytes": 4096,
+          "materialTextureBytes": 16,
+          "meshCount": 2,
+          "modelCount": 2,
+          "shadowPixels": 1,
+          "skinUniformBytes": 4096,
+          "triangles": 362,
+          "vertexBytes": 2016,
+          "visibleInstances": 31,
+          "width": 480
+        }
+      },
+      "released": {
+        "assets": 0,
+        "entities": 30,
+        "graphics": {
+          "backend": "BrowserWebGpu",
+          "depthPixels": 153600,
+          "drawCalls": 1,
+          "height": 320,
+          "indexBytes": 72,
+          "instanceBufferBytes": 4096,
+          "materialTextureBytes": 4,
+          "meshCount": 1,
+          "modelCount": 1,
+          "shadowPixels": 1,
+          "skinUniformBytes": 4096,
+          "triangles": 360,
+          "vertexBytes": 1728,
+          "visibleInstances": 30,
+          "width": 480
+        }
+      },
+      "rollback": [
+        {
+          "url": "/case/version.json",
+          "error": "unsupported scene version 42",
+          "sameState": true,
+          "restoredGpuCounters": true
+        },
+        {
+          "url": "/case/broken.json",
+          "error": "expected value at line 1 column 1",
+          "sameState": true,
+          "restoredGpuCounters": true
+        }
+      ],
+      "gameplayContinued": true
+    },
+    {
+      "backend": "Gl",
+      "levels": [
+        {
+          "title": "Switchyard",
+          "status": "won",
+          "score": 2,
+          "tick": 54,
+          "transition": "assets/next.json"
+        },
+        {
+          "title": "Switchyard II",
+          "status": "won",
+          "score": 2,
+          "tick": 81,
+          "message": "Both levels complete. Press R to replay this level.",
+          "another": false
+        }
+      ],
+      "switchCount": 10,
+      "wasmPages": [
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        },
+        {
+          "game": 19,
+          "renderer": 70
+        }
+      ],
+      "loaded": {
+        "assets": 1,
+        "entities": 31,
+        "graphics": {
+          "backend": "Gl",
+          "depthPixels": 153600,
+          "drawCalls": 2,
+          "height": 320,
+          "indexBytes": 84,
+          "instanceBufferBytes": 4096,
+          "materialTextureBytes": 16,
+          "meshCount": 2,
+          "modelCount": 2,
+          "shadowPixels": 1,
+          "skinUniformBytes": 4096,
+          "triangles": 362,
+          "vertexBytes": 2016,
+          "visibleInstances": 31,
+          "width": 480
+        }
+      },
+      "released": {
+        "assets": 0,
+        "entities": 30,
+        "graphics": {
+          "backend": "Gl",
+          "depthPixels": 153600,
+          "drawCalls": 1,
+          "height": 320,
+          "indexBytes": 72,
+          "instanceBufferBytes": 4096,
+          "materialTextureBytes": 4,
+          "meshCount": 1,
+          "modelCount": 1,
+          "shadowPixels": 1,
+          "skinUniformBytes": 4096,
+          "triangles": 360,
+          "vertexBytes": 1728,
+          "visibleInstances": 30,
+          "width": 480
+        }
+      },
+      "rollback": [
+        {
+          "url": "/case/version.json",
+          "error": "unsupported scene version 42",
+          "sameState": true,
+          "restoredGpuCounters": true
+        },
+        {
+          "url": "/case/broken.json",
+          "error": "expected value at line 1 column 1",
+          "sameState": true,
+          "restoredGpuCounters": true
+        }
+      ],
+      "gameplayContinued": true
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+//! SDK services for applications with an existing window and game-specific GPU passes.
+#[cfg(feature = "physics")]
+pub mod collision;
+#[cfg(feature = "gpu")]
+pub mod gpu;
+#[cfg(feature = "walk")]
+pub mod walk;
+
+pub const FIXED_SECONDS: f64 = 1. / 60.;
+
+#[derive(Default)]
+pub struct FixedClock {
+    remainder: f64,
+}
+
+impl FixedClock {
+    /// Accumulate one presentation frame. Eight simulation steps bound catch-up work.
+    pub fn advance(&mut self, seconds: f64) -> u32 {
+        if !seconds.is_finite() {
+            return 0;
+        }
+        self.remainder += seconds.clamp(0., 8. * FIXED_SECONDS);
+        let steps = ((self.remainder + 1.0e-12) / FIXED_SECONDS).floor() as u32;
+        self.remainder = (self.remainder - f64::from(steps) * FIXED_SECONDS).max(0.);
+        steps
+    }
+    pub fn alpha(&self) -> f32 {
+        (self.remainder / FIXED_SECONDS) as f32
+    }
+    pub fn reset(&mut self) {
+        self.remainder = 0.;
+    }
+}
+
+#[cfg(feature = "streaming")]
+pub mod streaming;

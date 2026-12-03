@@ -1,0 +1,12 @@
+/target/
+**/node_modules/
+**/dist/
+**/.engine-cache/
+.DS_Store
+**/.godot/
+qa/comparison/*unity/Library/
+qa/comparison/*unity/Logs/
+qa/comparison/*unity/Temp/
+qa/comparison/*unity/UserSettings/
+**/__pycache__/
+**/target/

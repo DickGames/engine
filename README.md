@@ -1,0 +1,20 @@
+# Dick Games Engine
+
+A Rust game engine for native and browser games. Run a fixed-step simulation without a renderer, or use the viewer and rendering crates for interactive scenes.
+
+## Start
+
+Install stable Rust and run these commands from a checkout.
+
+```sh
+cargo test --locked -p engine-core
+cargo test --locked --workspace
+```
+
+Explore [examples](examples), [headless integration tests](crates/core/tests/hosted.rs), the [full development guide in Russian](GUIDE.ru.md) and [feature coverage](docs/feature-parity.md).
+
+## Multiplayer
+
+[Arena](https://github.com/DickGames/arena) owns the rules ABI and generates a tutorial replay. Run its `scripts/check-engine.sh /path/to/engine` to verify that the engine consumes the same views after a checkpoint restore. The replay example uses schema v1 and projects map coordinates onto XZ. Individual games define their own view payloads.
+
+MIT licensed. See [LICENSE](LICENSE).

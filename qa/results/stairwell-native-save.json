@@ -1,0 +1,73 @@
+{
+  "platform": "macOS",
+  "method": "Two independent native CLI launches with isolated disk storage and PID-targeted keyboard events",
+  "titles": [
+    "Stairwell  ·  playing  ·  0",
+    "Stairwell  ·  playing  ·  1",
+    "Stairwell  ·  playing  ·  0",
+    "Stairwell  ·  playing  ·  1",
+    "Stairwell  ·  playing  ·  1"
+  ],
+  "scene": "scene.json",
+  "savedTick": 293,
+  "restoredTick": 293,
+  "continuedTick": 332,
+  "exactDocumentMatchBeforeFirstTick": true,
+  "saved": {
+    "player": [
+      4.627010345458984,
+      0.7137388586997986,
+      -0.0001165944995591417
+    ],
+    "cratePosition": [
+      6.316634178161621,
+      0.3489311635494232,
+      0
+    ],
+    "crateRotation": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "delivered": true
+  },
+  "restored": {
+    "player": [
+      4.627010345458984,
+      0.7137388586997986,
+      -0.0001165944995591417
+    ],
+    "cratePosition": [
+      6.316634178161621,
+      0.3489311635494232,
+      0
+    ],
+    "crateRotation": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "delivered": true
+  },
+  "continued": {
+    "player": [
+      3.4770278930664062,
+      0.7136987447738647,
+      -0.00012067382340319455
+    ],
+    "cratePosition": [
+      6.316634178161621,
+      0.3489311635494232,
+      0
+    ],
+    "crateRotation": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "delivered": true
+  }
+}

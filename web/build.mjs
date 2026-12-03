@@ -1,0 +1,25 @@
+// Build the shared renderer and install the browser adapter in a game's web export.
+import {copyFile, cp, mkdir} from 'node:fs/promises';
+import {delimiter, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {homedir} from 'node:os';
+import {run} from '../tools/files.mjs';
+const sdk = fileURLToPath(new URL('../', import.meta.url));
+const out = process.argv[2];
+if(!out) throw Error('Pass an output directory');
+const destination = resolve(out);
+const env = {...process.env, PATH:[join(homedir(),'.cargo','bin'),process.env.PATH].join(delimiter)};
+const cargo = env.CARGO || 'cargo';
+const cwd = sdk;
+await mkdir(destination,{recursive:true});
+await run(cargo,['+stable','build','--locked','--release','--target','wasm32-unknown-unknown','-p','engine-viewer','--lib','--no-default-features'],{cwd,env});
+const metadata = JSON.parse(await run(cargo,['+stable','metadata','--no-deps','--format-version','1'],{cwd,env,quiet:true}));
+const wasm = join(metadata.target_directory,'wasm32-unknown-unknown','release','game_viewer.wasm');
+await run(env.WASM_BINDGEN || 'wasm-bindgen',['--target','web','--out-dir',destination,'--out-name','game_viewer',wasm],{cwd,env});
+for(const file of ['player.js','player-ui.js','player-audio.mjs','ui-layout.mjs','save-slots.js','input-bindings.mjs']) await copyFile(join(sdk,'web',file),join(destination,file));
+
+const codec = join(sdk, 'tools/node_modules/@msgpack/msgpack');
+await cp(join(codec, 'dist.esm'), join(destination, 'msgpack'), {
+  recursive: true, filter: path => !path.endsWith('.ts') && !path.endsWith('.map'),
+});
+await copyFile(join(codec, 'LICENSE'), join(destination, 'msgpack/LICENSE'));

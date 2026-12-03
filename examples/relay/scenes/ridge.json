@@ -1,0 +1,474 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": "voyage",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        0.055,
+        0.17,
+        0.21,
+        1
+      ],
+      "visible": false,
+      "components": {
+        "level": 3,
+        "goalCount": 3
+      }
+    },
+    {
+      "id": "player",
+      "position": [
+        0,
+        0.48,
+        0
+      ],
+      "scale": [
+        0.35,
+        0.55,
+        0.35
+      ],
+      "color": [
+        0.09,
+        0.75,
+        0.67,
+        1
+      ]
+    },
+    {
+      "id": "cap",
+      "position": [
+        0,
+        0.73,
+        0
+      ],
+      "scale": [
+        1.14,
+        0.25,
+        1.14
+      ],
+      "color": [
+        0.94,
+        0.8,
+        0.48,
+        1
+      ],
+      "parent": "player"
+    },
+    {
+      "id": "sea",
+      "position": [
+        2,
+        -0.45,
+        0
+      ],
+      "scale": [
+        16,
+        0.18,
+        11
+      ],
+      "color": [
+        0.025,
+        0.16,
+        0.24,
+        1
+      ]
+    },
+    {
+      "id": "shoal0",
+      "position": [
+        -2,
+        -0.24,
+        -2
+      ],
+      "scale": [
+        0.7,
+        0.54,
+        0.52
+      ],
+      "color": [
+        0.12,
+        0.29,
+        0.32,
+        1
+      ],
+      "shape": "sphere"
+    },
+    {
+      "id": "shoal1",
+      "position": [
+        5,
+        -0.24,
+        -2.4
+      ],
+      "scale": [
+        0.7,
+        0.54,
+        0.52
+      ],
+      "color": [
+        0.12,
+        0.29,
+        0.32,
+        1
+      ],
+      "shape": "sphere"
+    },
+    {
+      "id": "shoal2",
+      "position": [
+        -1,
+        -0.24,
+        2.5
+      ],
+      "scale": [
+        0.7,
+        0.54,
+        0.52
+      ],
+      "color": [
+        0.12,
+        0.29,
+        0.32,
+        1
+      ],
+      "shape": "sphere"
+    },
+    {
+      "id": "shoal3",
+      "position": [
+        6,
+        -0.24,
+        1.9
+      ],
+      "scale": [
+        0.7,
+        0.54,
+        0.52
+      ],
+      "color": [
+        0.12,
+        0.29,
+        0.32,
+        1
+      ],
+      "shape": "sphere"
+    },
+    {
+      "id": "foam0",
+      "position": [
+        -0.8,
+        -0.345,
+        -1.6
+      ],
+      "scale": [
+        0.66,
+        0.024,
+        0.045
+      ],
+      "color": [
+        0.27,
+        0.62,
+        0.67,
+        1
+      ]
+    },
+    {
+      "id": "foam1",
+      "position": [
+        3,
+        -0.345,
+        -2.1
+      ],
+      "scale": [
+        0.66,
+        0.024,
+        0.045
+      ],
+      "color": [
+        0.27,
+        0.62,
+        0.67,
+        1
+      ]
+    },
+    {
+      "id": "foam2",
+      "position": [
+        1,
+        -0.345,
+        2.05
+      ],
+      "scale": [
+        0.66,
+        0.024,
+        0.045
+      ],
+      "color": [
+        0.27,
+        0.62,
+        0.67,
+        1
+      ]
+    },
+    {
+      "id": "foam3",
+      "position": [
+        5.2,
+        -0.345,
+        0.7
+      ],
+      "scale": [
+        0.66,
+        0.024,
+        0.045
+      ],
+      "color": [
+        0.27,
+        0.62,
+        0.67,
+        1
+      ]
+    },
+    {
+      "id": "foam4",
+      "position": [
+        -1.1,
+        -0.345,
+        1.0
+      ],
+      "scale": [
+        0.66,
+        0.024,
+        0.045
+      ],
+      "color": [
+        0.27,
+        0.62,
+        0.67,
+        1
+      ]
+    },
+    {
+      "id": "foam5",
+      "position": [
+        4,
+        -0.345,
+        -1.9
+      ],
+      "scale": [
+        0.66,
+        0.024,
+        0.045
+      ],
+      "color": [
+        0.27,
+        0.62,
+        0.67,
+        1
+      ]
+    },
+    {
+      "id": "head",
+      "parent": "player",
+      "shape": "sphere",
+      "position": [
+        0,
+        0.5,
+        0
+      ],
+      "scale": [
+        0.86,
+        0.45,
+        0.86
+      ],
+      "color": [
+        0.94,
+        0.69,
+        0.46,
+        1
+      ]
+    },
+    {
+      "id": "satchel",
+      "parent": "player",
+      "position": [
+        0.37,
+        -0.03,
+        0.35
+      ],
+      "scale": [
+        0.38,
+        0.49,
+        0.4
+      ],
+      "color": [
+        0.93,
+        0.47,
+        0.13,
+        1
+      ]
+    }
+  ],
+  "instances": [
+    {
+      "id": "approach",
+      "source": "approach.json",
+      "position": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "landing-1",
+      "source": "../prefabs/landing.json",
+      "position": [
+        0,
+        0,
+        -1
+      ],
+      "overrides": {
+        "signal/hood": {
+          "color": [
+            0.19,
+            0.5,
+            0.31,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "pier-2",
+      "source": "../prefabs/pier.json",
+      "position": [
+        1,
+        0,
+        -1
+      ]
+    },
+    {
+      "id": "pier-3",
+      "source": "../prefabs/pier.json",
+      "position": [
+        2,
+        0,
+        -1
+      ]
+    },
+    {
+      "id": "landing-4",
+      "source": "../prefabs/landing.json",
+      "position": [
+        2,
+        0,
+        0
+      ],
+      "overrides": {
+        "signal/hood": {
+          "color": [
+            0.19,
+            0.5,
+            0.31,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "pier-5",
+      "source": "../prefabs/pier.json",
+      "position": [
+        2,
+        0,
+        1
+      ]
+    },
+    {
+      "id": "pier-6",
+      "source": "../prefabs/pier.json",
+      "position": [
+        3,
+        0,
+        1
+      ]
+    },
+    {
+      "id": "landing-7",
+      "source": "../prefabs/landing.json",
+      "position": [
+        4,
+        0,
+        1
+      ],
+      "overrides": {
+        "signal/hood": {
+          "color": [
+            0.19,
+            0.5,
+            0.31,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "pier-8",
+      "source": "../prefabs/pier.json",
+      "position": [
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "dock-9",
+      "source": "../prefabs/dock.json",
+      "position": [
+        4,
+        0,
+        -1
+      ]
+    }
+  ],
+  "camera": {
+    "eye": [
+      2,
+      6.9,
+      6.0
+    ],
+    "target": [
+      2,
+      0,
+      0
+    ],
+    "ortho_height": 5.4,
+    "ortho_min_width": 6.15
+  },
+  "lighting": {
+    "direction": [
+      0.45,
+      0.85,
+      0.25
+    ],
+    "shadows": true
+  },
+  "hud": {
+    "title": "Мыс трёх огней",
+    "objective": "Зажгите огни и дойдите до флага",
+    "lives": 1
+  },
+  "spawnables": {
+    "pennant": "../prefabs/pennant.json"
+  }
+}

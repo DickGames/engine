@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "defaults": {
+    "menu": false,
+    "pause": true,
+    "result": false,
+    "touch": false
+  },
+  "theme": {
+    "panel": "#162b32",
+    "button": "#304952",
+    "accent": "#f6c781",
+    "text": "#f9ebce",
+    "buttonText": "#fffaf1"
+  },
+  "panels": [
+    {
+      "id": "shift",
+      "anchor": "top-left",
+      "layout": "column",
+      "items": [
+        {
+          "type": "text",
+          "id": "title",
+          "text": "{hud.title}",
+          "variant": "title"
+        },
+        {
+          "type": "text",
+          "id": "tasks",
+          "text": "{hud.values.orders}"
+        },
+        {
+          "type": "text",
+          "id": "status",
+          "text": "{hud.message}"
+        }
+      ]
+    },
+    {
+      "id": "controls",
+      "anchor": "top-right",
+      "layout": "column",
+      "items": [
+        {
+          "type": "button",
+          "id": "gate",
+          "label": "Заслонка",
+          "action": "command:gate"
+        },
+        {
+          "type": "button",
+          "id": "camera",
+          "label": "Камера",
+          "action": "command:camera"
+        },
+        {
+          "type": "button",
+          "id": "pause",
+          "label": "Пауза",
+          "action": "pause"
+        }
+      ]
+    },
+    {
+      "id": "crew",
+      "anchor": "bottom-left",
+      "layout": "row",
+      "items": [
+        {
+          "type": "button",
+          "id": "ada",
+          "label": "Ада",
+          "action": "command:ada"
+        },
+        {
+          "type": "button",
+          "id": "lev",
+          "label": "Лев",
+          "action": "command:lev"
+        }
+      ],
+      "when": {
+        "path": "hud.status",
+        "equals": "playing"
+      }
+    },
+    {
+      "id": "desks",
+      "anchor": "bottom-right",
+      "layout": "row",
+      "items": [
+        {
+          "type": "button",
+          "id": "west",
+          "label": "Янтарь",
+          "action": "command:west"
+        },
+        {
+          "type": "button",
+          "id": "east",
+          "label": "Лазурь",
+          "action": "command:east"
+        }
+      ],
+      "when": {
+        "path": "hud.status",
+        "equals": "playing"
+      }
+    },
+    {
+      "id": "complete",
+      "anchor": "center",
+      "layout": "column",
+      "items": [
+        {
+          "type": "text",
+          "id": "done",
+          "text": "Смена завершена",
+          "variant": "title"
+        },
+        {
+          "type": "button",
+          "id": "again",
+          "label": "Новая смена",
+          "action": "restart"
+        }
+      ],
+      "when": {
+        "path": "hud.status",
+        "equals": "won"
+      }
+    },
+    {
+      "id": "failed",
+      "anchor": "center",
+      "layout": "column",
+      "items": [
+        {
+          "type": "text",
+          "id": "fail",
+          "text": "Запас объективов исчерпан",
+          "variant": "title"
+        },
+        {
+          "type": "button",
+          "id": "retry",
+          "label": "Повторить",
+          "action": "restart"
+        }
+      ],
+      "when": {
+        "path": "hud.status",
+        "equals": "lost"
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "game": "relay-game",
+  "scene": "scenes/inlet.json",
+  "version": 1,
+  "tick": 54,
+  "state": {"tile": [2, -1], "lamps": ["landing-3/signal/lamp"]}
+}

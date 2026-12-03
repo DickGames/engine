@@ -1,0 +1,166 @@
+import { chromium } from "playwright-core";
+import { join } from "node:path";
+import { exists } from "./files.mjs";
+import { serve } from "./project.mjs";
+
+export function normalizeInput(value = {}) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Expected an action object");
+  const result = {};
+  for (const key of ["x", "z"]) {
+    const n = value[key] ?? 0;
+    if (!Number.isFinite(n) || n < -1 || n > 1)
+      throw Error(key + " must be between -1 and 1");
+    result[key] = n;
+  }
+  for (const key of ["interact", "restart"]) {
+    if (value[key] !== undefined && typeof value[key] !== "boolean")
+      throw Error(key + " must be boolean");
+    result[key] = value[key] ?? false;
+  }
+  if (value.commands !== undefined) {
+    if (!Array.isArray(value.commands) || value.commands.length > 64 ||
+        !value.commands.every(cmd => typeof cmd === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(cmd)))
+      throw Error("commands must be a list of up to 64 valid UI command names");
+    result.commands = value.commands.slice();
+  }
+  return result;
+}
+
+export async function preview(
+  project,
+  { renderer = "auto", width = 960, height = 540 } = {},
+) {
+  if (!["auto", "webgl2"].includes(renderer)) throw Error("Unknown renderer");
+  for (const size of [width, height])
+    if (!Number.isInteger(size) || size < 1 || size > 4096)
+      throw Error("Invalid viewport");
+  const server = await serve(join(project, "dist"));
+  let browser;
+  try {
+    const candidates = [
+      process.env.CHROME_PATH,
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/usr/bin/chromium",
+      "/usr/bin/google-chrome",
+      chromium.executablePath(),
+    ].filter(Boolean);
+    let executablePath;
+    for (const c of candidates)
+      if (await exists(c)) {
+        executablePath = c;
+        break;
+      }
+    if (!executablePath) throw Error("Set CHROME_PATH to Chrome or Chromium");
+    browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      ignoreDefaultArgs: ["--enable-unsafe-swiftshader"],
+    });
+    const page = await browser.newPage({
+      viewport: { width, height },
+      deviceScaleFactor: 1,
+    });
+    const errors = [];
+    let failStart;
+    const startupFailure = new Promise((_, reject) => {
+      failStart = reject;
+    });
+    function report(msg) {
+      errors.push(msg);
+      if (failStart) {
+        failStart(Error(msg));
+        failStart = undefined;
+      }
+    }
+    page.on("console", (item) => {
+      if (
+        item.type() === "error" &&
+        !item.text().startsWith("Failed to load resource")
+      )
+        report(item.text());
+    });
+    page.on("pageerror", (e) => report(e.message));
+    await Promise.race([
+      startupFailure,
+      (async () => {
+        await page.goto(server.url + "/?paused&renderer=" + renderer);
+        await page.waitForFunction(
+          () => window.engine || window.engineError,
+          {},
+          { timeout: 40000 },
+        );
+      })(),
+    ]);
+    failStart = undefined;
+    const failure = await page.evaluate(() => window.engineError);
+    if (failure) throw Error(failure);
+    let input = normalizeInput();
+    return {
+      url: server.url,
+      async state() {
+        return page.evaluate(() => ({
+          backend: window.engine.backend(),
+          frame: window.engine.state(),
+          stats: window.engine.stats?.(),
+        }));
+      },
+      async changeScene(path) {
+        if (
+          path !== "scene.json" &&
+          !/^scenes\/[\w-]+(?:\/[\w-]+)*\.json$/.test(path)
+        )
+          throw Error("Expected a project scene path");
+        return page.evaluate(
+          (path) =>
+            window.engine.changeScene(new URL(path, location.origin).href),
+          path,
+        );
+      },
+      input(value) {
+        input = normalizeInput(value);
+        return input;
+      },
+      async step(ticks = 1) {
+        if (!Number.isInteger(ticks) || ticks < 1 || ticks > 3600)
+          throw Error("ticks must be 1..3600");
+        // Edge actions should fire on the first tick of a batch only.
+        const frame = await page.evaluate(
+          async ({ ticks, input }) => {
+            const { commands = [], ...controls } = input;
+            for (const name of commands) window.engine.command(name);
+            for (let i = 0; i < ticks; i++) {
+              await window.engine.step(
+                1 / 60,
+                i === 0 ? controls : { ...controls, interact: false, restart: false },
+              );
+            }
+            return window.engine.state();
+          },
+          { ticks, input },
+        );
+        input = { ...input, interact: false, restart: false };
+        delete input.commands;
+        return frame;
+      },
+      async capture() {
+        return page.screenshot({ type: "png" });
+      },
+      errors,
+      async stop() {
+        try {
+          await browser.close();
+        } finally {
+          await server.stop();
+        }
+      },
+    };
+  } catch (e) {
+    try {
+      await browser?.close();
+    } finally {
+      await server.stop();
+    }
+    throw e;
+  }
+}

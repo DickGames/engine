@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+import { resolve, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { buildProject, newProject, serve } from "./project.mjs";
+import { importAsset } from "./assets.mjs";
+import { atomicWrite, run } from "./files.mjs";
+
+const [command, folder, ...rest] = process.argv.slice(2);
+const project = resolve(folder || ".");
+const usage =
+  "Commands: new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
+async function main() {
+  switch (command) {
+    case "new":
+      return newProject(project);
+    case "compose":
+      return (await import("./compose.mjs")).composeScene(project, rest[0]);
+    case "build":
+      return buildProject(project);
+    case "run":
+    case "serve": {
+      if (command === "run") await buildProject(project);
+      const port = Number(rest[0] || 0);
+      if (!Number.isInteger(port) || port < 0 || port > 65535)
+        throw Error("Invalid port");
+      const server = await serve(join(project, "dist"), port);
+      console.log(server.url);
+      for (const signal of ["SIGTERM", "SIGINT"])
+        process.once(signal, () => server.stop());
+      return;
+    }
+    case "import": {
+      if (!rest[0]) throw Error("Missing asset source");
+      const args = rest.slice(1);
+      let name, lod;
+      if (args.length && args[0] !== "--lod") name = args.shift();
+      if (args.length) {
+        if (args.length !== 2 || args[0] !== "--lod")
+          throw Error("Expected --lod RATIO");
+        lod = Number(args[1]);
+      }
+      return importAsset(project, resolve(rest[0]), name, { lod });
+    }
+    case "native":
+      return (await import("./native.mjs")).runNative(project);
+    case "test":
+      await run(
+        process.env.CARGO || "cargo",
+        ["test", "--manifest-path", join(project, "Cargo.toml")],
+        { cwd: project },
+      );
+      return { passed: true };
+    case "mcp":
+      return (await import("./mcp.mjs")).startMcp(project);
+    case "play": {
+      const session = await (await import("./preview.mjs")).preview(project);
+      try {
+        if (rest[0])
+          for (const entry of JSON.parse(await readFile(rest[0], "utf8"))) {
+            session.input(entry.input);
+            await session.step(entry.ticks);
+          }
+        if (rest[1])
+          await atomicWrite(resolve(rest[1]), await session.capture());
+        return { state: await session.state(), errors: session.errors };
+      } finally {
+        await session.stop();
+      }
+    }
+    case "help":
+    case "--help":
+    case undefined:
+      console.log(usage);
+      return;
+    default:
+      throw Error(usage);
+  }
+}
+main()
+  .then((result) => {
+    if (result !== undefined) console.log(JSON.stringify(result));
+  })
+  .catch((e) => {
+    console.error(e.message);
+    process.exitCode = 1;
+  });
