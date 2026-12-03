@@ -1,0 +1,15 @@
+name: Arena compatibility
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: DickGames/arena
+          ref: d87e83825b689978b5a3378ea7334e6aad03bfb9
+          path: arena
+      - run: arena/scripts/check-engine.sh .
