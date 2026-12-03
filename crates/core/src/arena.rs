@@ -3,6 +3,29 @@
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+/// Offer these WebSocket subprotocols in preference order. A legacy socket
+/// with no negotiated subprotocol uses JSON text.
+#[cfg(feature = "arena-protobuf")]
+pub const PROTOCOLS: &[&str] = &[arena_wire::PROTOBUF, arena_wire::JSON];
+#[cfg(not(feature = "arena-protobuf"))]
+pub const PROTOCOLS: &[&str] = &["arena.json.v1"];
+
+/// Encode outgoing session values and decode incoming binary frames only
+/// when the socket selected PROTOBUF.
+#[cfg(feature = "arena-protobuf")]
+pub use arena_wire as wire;
+
+#[cfg(all(test, feature = "arena-protobuf"))]
+#[test]
+fn arena_binary_auth_and_state() {
+    let mut seat = Session::new("table");
+    let auth = seat.open("example").unwrap();
+    assert_eq!(PROTOCOLS[0], wire::PROTOBUF);
+    assert_eq!(wire::decode(&wire::encode(&auth).unwrap()).unwrap(), auth);
+    let state = json!({"type":"state","matchId":"table","tick":3,"ack":0,"view":{"ball":{"x":18.25},"hand":[1,2,null]}});
+    assert_eq!(wire::decode(&wire::encode(&state).unwrap()).unwrap(), state);
+}
+
 const MAX_SEQ: u64 = 9_007_199_254_740_991;
 
 #[derive(Default, Debug, PartialEq)]
