@@ -1,5 +1,5 @@
 //! Directional depth targets. Cache the static layer until resident geometry
-//! or its projection changes. Render animated casters separately each frame.
+//! or its projection changes. Track animated casters separately.
 use glam::{Mat4, Vec2, Vec3};
 pub struct ShadowMaps {
     pub view: wgpu::TextureView,
@@ -174,9 +174,90 @@ pub fn pipeline(
     })
 }
 
+/// Exact change tracking for a dynamic depth target with repeated skinned meshes.
+/// Store only active pose/palette prefixes. A stationary camera is unnecessary:
+/// camera transforms do not affect a directional light's depth pass.
+#[derive(Default)]
+pub struct CasterCache {
+    view: Option<Mat4>,
+    poses: Vec<Vec<u8>>,
+    palettes: Vec<Vec<u8>>,
+    dirty: bool,
+}
+
+fn replace_bytes(slots: &mut Vec<Vec<u8>>, slot: usize, bytes: &[u8]) -> bool {
+    if slots.len() <= slot {
+        slots.resize_with(slot + 1, Vec::new);
+    }
+    let last = &mut slots[slot];
+    if last == bytes {
+        return false;
+    }
+    last.clear();
+    last.extend_from_slice(bytes);
+    true
+}
+
+impl CasterCache {
+    /// Call after replacing meshes or the depth target. If GPU palette buffers
+    /// themselves are recreated, replace the whole cache with Default::default().
+    pub fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Return true when the caller must upload this palette to its persistent
+    /// buffer. The pending depth update survives skipped surface frames.
+    pub fn palette_changed(&mut self, slot: usize, bytes: &[u8]) -> bool {
+        let changed = replace_bytes(&mut self.palettes, slot, bytes);
+        self.dirty |= changed;
+        changed
+    }
+
+    /// Call immediately before recording the pass, after acquiring the frame.
+    /// Supply one pose slice per draw slot, including empty slots so removed
+    /// actors clear their old shadows. A true result commits the cache state.
+    pub fn needs_pass<'a>(
+        &mut self,
+        view: Mat4,
+        poses: impl IntoIterator<Item = &'a [u8]>,
+    ) -> bool {
+        let mut changed = std::mem::take(&mut self.dirty) || self.view != Some(view);
+        self.view = Some(view);
+        let mut count = 0;
+        for bytes in poses {
+            changed |= replace_bytes(&mut self.poses, count, bytes);
+            count += 1;
+        }
+        changed |= self.poses.len() != count;
+        self.poses.truncate(count);
+        changed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actor_cache_survives_skipped_frames_and_clears_removed_casters() {
+        let mut c = CasterCache::default();
+        let v = Mat4::IDENTITY;
+        let pose = &[1u8, 2][..];
+        assert!(c.needs_pass(v, [pose]));
+        assert!(!c.needs_pass(v, [pose]));
+        assert!(c.palette_changed(0, &[3]));
+        assert!(!c.palette_changed(0, &[3]));
+        assert!(c.needs_pass(v, [pose]));
+        assert!(!c.needs_pass(v, [pose]));
+        assert!(c.needs_pass(v, [&pose[..1]]));
+        assert!(c.needs_pass(v, [&pose[..0]]));
+        assert!(!c.needs_pass(v, [&pose[..0]]));
+        assert!(c.needs_pass(Mat4::from_rotation_x(0.1), [&pose[..0]]));
+        assert!(c.needs_pass(v, [pose]));
+        c.invalidate();
+        assert!(c.needs_pass(v, [pose]));
+        assert!(c.needs_pass(v, []));
+        assert!(!c.needs_pass(v, []));
+    }
     #[test]
     fn stable_grid_and_fixed_range() {
         let center = Vec3::new(1., 3., 2.);

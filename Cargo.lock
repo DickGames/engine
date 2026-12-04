@@ -605,6 +605,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "half",
+ "pollster",
  "rapier3d",
  "serde",
  "wgpu",

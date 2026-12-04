@@ -14,6 +14,23 @@ impl GraphicsDevice {
         surface: Option<&Surface<'_>>,
         power: PowerPreference,
     ) -> Result<Self, String> {
+        Self::open_inner(instance, surface, power, false).await
+    }
+    /// Request compute limits only on adapters that support the Hi-Z path.
+    /// The same call retains downlevel limits on WebGL2.
+    pub async fn open_with_hiz(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+        power: PowerPreference,
+    ) -> Result<Self, String> {
+        Self::open_inner(instance, surface, power, true).await
+    }
+    async fn open_inner(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+        power: PowerPreference,
+        hiz: bool,
+    ) -> Result<Self, String> {
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
                 power_preference: power,
@@ -25,8 +42,11 @@ impl GraphicsDevice {
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {
                 label: Some("Game renderer"),
-                required_limits: Limits::downlevel_webgl2_defaults()
-                    .using_resolution(adapter.limits()),
+                required_limits: if hiz {
+                    crate::hiz::limits(&adapter)
+                } else {
+                    Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+                },
                 ..Default::default()
             })
             .await

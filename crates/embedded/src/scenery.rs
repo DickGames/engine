@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Weak};
 use wgpu::util::DeviceExt;
+mod shadows;
 type Instance = [[f32; 4]; 5];
 
 /// Stable across detail levels. Always-visible cells (e.g. sky) bypass spatial culling.
@@ -200,6 +201,25 @@ struct Draw {
     instances: Range<u64>,
     count: u32,
 }
+fn append_draw(
+    draws: &mut Vec<Draw>,
+    instances: &mut Vec<u8>,
+    triangles: &mut u32,
+    geometry: Geometry,
+    placements: Vec<Instance>,
+) {
+    let start = instances.len() as u64;
+    let count = placements.len() as u32;
+    for instance in placements {
+        instances.extend_from_slice(bytemuck::bytes_of(&pack_instance(instance)));
+    }
+    *triangles = triangles.saturating_add((geometry.count / 3).saturating_mul(count));
+    draws.push(Draw {
+        geometry,
+        instances: start..instances.len() as u64,
+        count,
+    });
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Tier {
     Resident,
@@ -264,7 +284,7 @@ impl Buffers {
 // Prune on residency changes so neither keys nor GPU allocations accumulate.
 type TemplateKey = (Vec<u8>, Vec<u32>);
 struct Templates<T> {
-    entries: HashMap<TemplateKey, Weak<T>>,
+    entries: HashMap<Arc<TemplateKey>, Weak<T>>,
     bytes: u64,
 }
 impl<T> Templates<T> {
@@ -274,8 +294,8 @@ impl<T> Templates<T> {
             bytes: 0,
         }
     }
-    fn get(&mut self, key: TemplateKey, create: impl FnOnce() -> T) -> Arc<T> {
-        let entry = self.entries.entry(key).or_default();
+    fn get(&mut self, key: impl Into<Arc<TemplateKey>>, create: impl FnOnce() -> T) -> Arc<T> {
+        let entry = self.entries.entry(key.into()).or_default();
         if let Some(found) = entry.upgrade() {
             return found;
         }
@@ -296,6 +316,7 @@ impl<T> Templates<T> {
     }
 }
 pub struct Map {
+    dynamic: HashSet<CellKey>,
     local: Buffers,
     instances: wgpu::Buffer,
     groups: Vec<Group>,
@@ -312,11 +333,60 @@ impl Map {
         self.local_bytes() + self.template_bytes
     }
 }
+/// Local-space indexed template shared by all placements with identical packed
+/// attributes and winding, even when decoded independently in different maps.
+/// Cloning a model only clones a handle. The scene owns GPU residency.
+#[derive(Clone)]
+pub struct Model {
+    key: Arc<TemplateKey>,
+    bounds: Bounds,
+}
+impl Model {
+    pub fn from_triangles(vertices: &[Vertex]) -> Result<Self, &'static str> {
+        if vertices.is_empty() || !vertices.len().is_multiple_of(3) {
+            return Err("A model needs complete triangles");
+        }
+        let mut bounds = Bounds::default();
+        let mut packed = Vec::new();
+        let mut lookup = HashMap::new();
+        let mut indices = Vec::with_capacity(vertices.len());
+        for vertex in vertices {
+            let p = Vec3::from(vertex.pos);
+            if !p.is_finite() {
+                return Err("Non-finite model position");
+            }
+            bounds.include(p);
+            let v = vertex.pack();
+            let index = *lookup.entry(v).or_insert_with(|| {
+                let i = packed.len() as u32;
+                packed.push(v);
+                i
+            });
+            indices.push(index);
+        }
+        Ok(Self {
+            key: Arc::new((bytemuck::cast_slice(&packed).to_vec(), indices)),
+            bounds,
+        })
+    }
+}
+#[derive(Default)]
+struct CellBatches {
+    bounds: Bounds,
+    primitives: BTreeMap<Primitive, Batch>,
+    models: BTreeMap<Arc<TemplateKey>, Vec<Instance>>,
+}
 #[derive(Default)]
 pub struct Builder {
-    cells: BTreeMap<(CellKey, bool), (Bounds, BTreeMap<Primitive, Batch>)>,
+    dynamic: HashSet<CellKey>,
+    cells: BTreeMap<(CellKey, bool), CellBatches>,
 }
 impl Builder {
+    /// Exempt vertex-animated cells from tests against their undeformed bounds.
+    pub fn mark_dynamic(&mut self, key: CellKey) {
+        self.dynamic.insert(key);
+    }
+
     /// Supply triangle lists in world coordinates. Box and card instances share
     /// one template per batch, including normals and material attributes.
     pub fn add(&mut self, key: CellKey, kind: Primitive, src: &[Vertex]) {
@@ -334,11 +404,45 @@ impl Builder {
         if src.is_empty() {
             return;
         }
-        let (bounds, batches) = self.cells.entry((key, proxy)).or_default();
+        let cell = self.cells.entry((key, proxy)).or_default();
         for v in src {
-            bounds.include(v.pos.into());
+            cell.bounds.include(v.pos.into());
         }
-        batches.entry(kind).or_default().add(kind, src);
+        cell.primitives.entry(kind).or_default().add(kind, src);
+    }
+
+    /// Batch a placement with matching models in the same cell and tier.
+    /// The shader multiplies vertex colour by tint and must transform normals
+    /// by the inverse transpose of the affine basis. Use a negative material
+    /// override to keep per-vertex surface IDs. Mirroring reverses winding.
+    pub fn add_model(
+        &mut self,
+        key: CellKey,
+        proxy: bool,
+        model: &Model,
+        transform: Mat4,
+        tint: [f32; 4],
+    ) -> Result<(), &'static str> {
+        if !transform.is_finite()
+            || transform.row(3) != glam::Vec4::W
+            || transform.determinant() == 0.
+            || !tint.iter().all(|v| v.is_finite())
+        {
+            return Err("Expected an invertible affine placement and finite tint");
+        }
+        let cell = self.cells.entry((key, proxy)).or_default();
+        let center = (model.bounds.lo + model.bounds.hi) * 0.5;
+        let half = (model.bounds.hi - model.bounds.lo) * 0.5;
+        let world = transform.transform_point3(center);
+        let extent = glam::Mat3::from_mat4(transform).abs() * half;
+        cell.bounds.include(world - extent);
+        cell.bounds.include(world + extent);
+        let [x, y, z, p] = transform.to_cols_array_2d();
+        cell.models
+            .entry(model.key.clone())
+            .or_default()
+            .push([x, y, z, p, tint]);
+        Ok(())
     }
 
     fn upload(self, device: &wgpu::Device, templates: &mut Templates<Buffers>) -> Map {
@@ -349,7 +453,15 @@ impl Builder {
         let mut referenced = HashSet::new();
         let mut template_bytes = 0;
         let mut triangles = 0;
-        for ((key, proxy), (bounds, batches)) in self.cells {
+        for (
+            (key, proxy),
+            CellBatches {
+                bounds,
+                primitives: batches,
+                mut models,
+            },
+        ) in self.cells
+        {
             let mut draws = vec![];
             for (kind, b) in batches {
                 if b.i.is_empty() {
@@ -357,48 +469,60 @@ impl Builder {
                 }
                 let packed: Vec<_> = b.v.iter().map(|v| v.pack()).collect();
                 let bytes: &[u8] = bytemuck::cast_slice(&packed);
-                let geometry = if kind == Primitive::Mesh {
-                    let start = vertices.len() as u64;
-                    vertices.extend_from_slice(bytes);
-                    let (indices, format) = append_indices(&mut indices, &b.i);
-                    Geometry {
-                        shared: None,
-                        vertices: start..vertices.len() as u64,
-                        indices,
-                        format,
-                        count: b.i.len() as u32,
-                    }
-                } else {
-                    // Compare all packed attributes and topology. Distinct card UVs,
-                    // normals or winding must never alias the same template.
-                    let mut encoded = Vec::new();
-                    let (indices, format) = append_indices(&mut encoded, &b.i);
-                    let count = b.i.len() as u32;
-                    let shared = templates.get((bytes.to_vec(), b.i), || {
-                        Buffers::new(device, bytes, &encoded)
-                    });
-                    if referenced.insert(Arc::as_ptr(&shared)) {
-                        template_bytes += shared.bytes()
-                    }
-                    Geometry {
-                        shared: Some(shared),
-                        vertices: 0..bytes.len() as u64,
-                        indices,
-                        format,
-                        count,
-                    }
-                };
-                let start = instances.len() as u64;
-                let count = b.instances.len() as u32;
-                for instance in b.instances {
-                    instances.extend_from_slice(bytemuck::bytes_of(&pack_instance(instance)));
+                if kind != Primitive::Mesh {
+                    models
+                        .entry(Arc::new((bytes.to_vec(), b.i)))
+                        .or_default()
+                        .extend(b.instances);
+                    continue;
                 }
-                triangles += geometry.count / 3 * count;
-                draws.push(Draw {
+                let start = vertices.len() as u64;
+                vertices.extend_from_slice(bytes);
+                let (range, format) = append_indices(&mut indices, &b.i);
+                let geometry = Geometry {
+                    shared: None,
+                    vertices: start..vertices.len() as u64,
+                    indices: range,
+                    format,
+                    count: b.i.len() as u32,
+                };
+                append_draw(
+                    &mut draws,
+                    &mut instances,
+                    &mut triangles,
                     geometry,
-                    instances: start..instances.len() as u64,
-                    count,
+                    b.instances,
+                );
+            }
+            for (key, placements) in models {
+                let count = key.1.len() as u32;
+                let shared = templates.get(key.clone(), || {
+                    let mut encoded = Vec::new();
+                    append_indices(&mut encoded, &key.1);
+                    Buffers::new(device, &key.0, &encoded)
                 });
+                if referenced.insert(Arc::as_ptr(&shared)) {
+                    template_bytes += shared.bytes()
+                }
+                let format = if key.1.iter().all(|&i| i < u16::MAX as u32) {
+                    wgpu::IndexFormat::Uint16
+                } else {
+                    wgpu::IndexFormat::Uint32
+                };
+                let geometry = Geometry {
+                    shared: Some(shared),
+                    vertices: 0..key.0.len() as u64,
+                    indices: 0..u64::from(count) * format.byte_size() as u64,
+                    format,
+                    count,
+                };
+                append_draw(
+                    &mut draws,
+                    &mut instances,
+                    &mut triangles,
+                    geometry,
+                    placements,
+                );
             }
             if draws.is_empty() {
                 continue;
@@ -419,6 +543,7 @@ impl Builder {
             group.cells.push(Cell { key, bounds, draws });
         }
         Map {
+            dynamic: self.dynamic,
             local: Buffers::new(device, &vertices, &indices),
             instances: buffer(
                 device,
@@ -474,6 +599,7 @@ pub struct Scene {
     templates: Templates<Buffers>,
     chunks: BTreeMap<usize, Map>,
     scratch: [HashSet<CellKey>; 2],
+    shadow: shadows::Selection,
     residency_changed: bool,
     near: HashSet<CellKey>,
     reflected: HashSet<CellKey>,
@@ -509,6 +635,7 @@ impl Scene {
             blockers,
             chunks: BTreeMap::new(),
             scratch: Default::default(),
+            shadow: Default::default(),
             residency_changed: true,
             near: HashSet::new(),
             reflected: HashSet::new(),
@@ -520,14 +647,18 @@ impl Scene {
     }
     pub fn insert(&mut self, id: usize, builder: Builder) {
         let map = builder.upload(&self.device, &mut self.templates);
-        self.chunks.insert(id, map);
+        self.shadow.changed(&map.groups);
+        if let Some(previous) = self.chunks.insert(id, map) {
+            self.shadow.changed(&previous.groups);
+        }
         self.templates.refresh(Buffers::bytes);
         self.residency_changed = true;
     }
     pub fn remove(&mut self, id: usize) -> bool {
-        if self.chunks.remove(&id).is_none() {
+        let Some(previous) = self.chunks.remove(&id) else {
             return false;
-        }
+        };
+        self.shadow.changed(&previous.groups);
         self.templates.refresh(Buffers::bytes);
         self.residency_changed = true;
         true
@@ -541,7 +672,8 @@ impl Scene {
             + self.templates.bytes
             + self.chunks.values().map(Map::local_bytes).sum::<u64>()
     }
-    /// Call once before drawing. Returns whether the main/shadow detail selection changed.
+    /// Call once before drawing. Returns whether camera detail or residency changed.
+    /// For independent shadow selection use select_shadows to invalidate static depth.
     pub fn select(&mut self, view: Mat4, eye: Vec3, height: u32) -> bool {
         let [mut near, mut reflected] = std::mem::take(&mut self.scratch);
         near.clear();
@@ -603,13 +735,47 @@ impl Scene {
 
     /// Draw mode 0 (main), 1 (reflection) or 2 (shadow) after binding the pipeline.
     pub fn draw(&mut self, pass: &mut wgpu::RenderPass<'_>, view: Mat4, eye: Vec3, mode: usize) {
+        self.submit(Some(pass), None, view, eye, mode);
+    }
+
+    /// Encode current-frame GPU visibility before opening the main pass.
+    /// On true use HiZ::draw instead of Scene::draw(mode=0), otherwise draw
+    /// normally. Main counters describe candidates before GPU rejection.
+    pub fn prepare_hiz(
+        &mut self,
+        hiz: &mut crate::hiz::HiZ,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        view: Mat4,
+        eye: Vec3,
+    ) -> bool {
+        if !hiz.begin(view, &self.blockers) {
+            return false;
+        }
+        let old = self.stats;
+        self.submit(None, Some(hiz), view, eye, 0);
+        if hiz.encode(queue, enc, view) {
+            return true;
+        }
+        self.stats = old;
+        false
+    }
+
+    fn submit(
+        &mut self,
+        mut pass: Option<&mut wgpu::RenderPass<'_>>,
+        mut hiz: Option<&mut crate::hiz::HiZ>,
+        view: Mat4,
+        eye: Vec3,
+        mode: usize,
+    ) {
         assert!(mode <= 2);
         let [x, y, z, w] = [0, 1, 2, 3].map(|i| view.row(i));
         let planes = [w + x, w - x, w + y, w - y, z, w - z];
-        let selected = if mode == 1 {
-            &self.reflected
-        } else {
-            &self.near
+        let (selected, proxies) = match mode {
+            1 => (&self.reflected, &self.proxies),
+            2 if self.shadow.enabled() => (&self.shadow.detail, &self.shadow.proxies),
+            _ => (&self.near, &self.proxies),
         };
         for (streamed, map) in
             std::iter::once((false, &self.base)).chain(self.chunks.values().map(|m| (true, m)))
@@ -622,7 +788,7 @@ impl Scene {
                 } else {
                     Tier::Detail
                 };
-                let active = |cell: &Cell| selected_tier(cell.key, selected, &self.proxies) == tier;
+                let active = |cell: &Cell| selected_tier(cell.key, selected, proxies) == tier;
                 if !group.cells[0].key.always_visible && !group.bounds.visible(&planes) {
                     if mode == 0 {
                         self.stats[5] += group.cells.iter().filter(|c| active(c)).count() as u32;
@@ -640,7 +806,10 @@ impl Scene {
                             }
                             continue;
                         }
-                        if mode == 0 && hidden(&self.blockers, eye, cell.bounds.lo, cell.bounds.hi)
+                        if mode == 0
+                            && hiz.is_none()
+                            && !map.dynamic.contains(&cell.key)
+                            && hidden(&self.blockers, eye, cell.bounds.lo, cell.bounds.hi)
                         {
                             self.stats[12] += 1;
                             continue;
@@ -652,10 +821,24 @@ impl Scene {
                     for d in &cell.draws {
                         let g = &d.geometry;
                         let buffers = g.shared.as_deref().unwrap_or(&map.local);
-                        pass.set_vertex_buffer(0, buffers.vertices.slice(g.vertices.clone()));
-                        pass.set_vertex_buffer(1, map.instances.slice(d.instances.clone()));
-                        pass.set_index_buffer(buffers.indices.slice(g.indices.clone()), g.format);
-                        pass.draw_indexed(0..g.count, 0, 0..d.count);
+                        if let Some(hiz) = hiz.as_deref_mut() {
+                            let test = !cell.key.always_visible && !map.dynamic.contains(&cell.key);
+                            hiz.push(
+                                test.then_some((cell.bounds.lo, cell.bounds.hi)),
+                                [g.count, d.count],
+                                (&buffers.vertices, g.vertices.clone()),
+                                (&map.instances, d.instances.clone()),
+                                (&buffers.indices, g.indices.clone(), g.format),
+                            );
+                        } else if let Some(pass) = pass.as_deref_mut() {
+                            pass.set_vertex_buffer(0, buffers.vertices.slice(g.vertices.clone()));
+                            pass.set_vertex_buffer(1, map.instances.slice(d.instances.clone()));
+                            pass.set_index_buffer(
+                                buffers.indices.slice(g.indices.clone()),
+                                g.format,
+                            );
+                            pass.draw_indexed(0..g.count, 0, 0..d.count);
+                        }
                         self.stats[7 + mode] += 1;
                         self.stats[[0, 11, 13][mode]] += g.count / 3 * d.count;
                         if mode == 0 && d.count > 1 {
@@ -671,6 +854,57 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn arbitrary_model_batches_by_content_and_bounds_follow_each_placement() {
+        let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 2., 0.]].map(|pos| Vertex {
+            pos,
+            normal: [0., 0., 1.],
+            color: [1.; 3],
+            surface: 3.,
+            finish: [0.3, 0.1],
+        });
+        let a = Model::from_triangles(&vertices).unwrap();
+        let b = Model::from_triangles(&vertices).unwrap();
+        let mut changed = vertices;
+        changed[1].finish[0] = 0.7;
+        let distinct = Model::from_triangles(&changed).unwrap();
+        let mut builder = Builder::default();
+        let key = CellKey {
+            layer: 1,
+            x: 0,
+            z: 0,
+            always_visible: false,
+        };
+        let affine = Mat4::from_cols(
+            glam::Vec4::Y * 2.,
+            -glam::Vec4::X * 3.,
+            glam::Vec4::Z,
+            glam::vec4(10., 1., -2., 1.),
+        );
+        builder
+            .add_model(key, false, &a, Mat4::IDENTITY, [1.; 4])
+            .unwrap();
+        builder
+            .add_model(key, false, &b, affine, [0.5, 1., 0., 4.])
+            .unwrap();
+        builder
+            .add_model(key, false, &distinct, Mat4::IDENTITY, [1.; 4])
+            .unwrap();
+        builder
+            .add_model(key, true, &a, Mat4::IDENTITY, [1.; 4])
+            .unwrap();
+        let cell = &builder.cells[&(key, false)];
+        assert_eq!(cell.models.len(), 2);
+        assert_eq!(cell.models[&a.key].len(), 2);
+        assert_eq!(cell.models[&a.key][1][4], [0.5, 1., 0., 4.]);
+        assert_eq!(cell.bounds.lo, Vec3::new(0., 0., -2.));
+        assert_eq!(cell.bounds.hi, Vec3::new(10., 3., 0.));
+        assert_eq!(builder.cells[&(key, true)].models.len(), 1);
+        assert!(builder
+            .add_model(key, false, &a, Mat4::ZERO, [1.; 4])
+            .is_err());
+        assert!(Model::from_triangles(&vertices[..2]).is_err());
+    }
     #[test]
     fn template_residency_counts_shared_geometry_once_and_releases_last_owner() {
         let mut templates = Templates::new();

@@ -30,3 +30,43 @@ export function emitTiers(add,detail,middle,coarse){
   if(middle)add('intermediate',middle)
   if(coarse)add('silhouette',coarse)
 }
+
+// Select repeated local-space triangle meshes before a world-space merge.
+// Pass records {id, geometry:{position, normal, index?}, x, z, ...}. IDs and
+// geometries are object handles. Positions/normals are flat triples. Supply
+// other per-vertex attributes as extra arrays in geometry.attributes to keep
+// differently painted or UV-mapped templates separate. Placement data stays
+// on each record. The result maps IDs to {source, placement}, with a shared
+// source record for identical geometry across files and cells.
+export function repeatedModels(records,{cellSize=10,minCopies=4,minTriangles=8,minCellTriangles=200}={}){
+  const known=new WeakMap(),shapes=new Map(),selected=new WeakMap()
+  for(const placement of records){
+    const {geometry:g,x,z}=placement
+    let shape=known.get(g)
+    if(!shape){
+      const count=g.index?.length??g.position.length/3
+      if(count<3*minTriangles)continue
+      if(count%3||g.position.length%3||g.normal.length!==g.position.length)
+        throw Error('Expected local triangles with one normal per position')
+      const key=[g.position,g.normal,g.index??[],...(g.attributes??[])].map(a=>a.join(',')).join('|')
+      shape=shapes.get(key)
+      if(!shape){
+        shape={source:placement,cells:new Map(),copies:0,triangles:count/3}
+        shapes.set(key,shape)
+      }
+      known.set(g,shape)
+    }
+    const cell=partition(x,z,cellSize),key=cell.x+','+cell.z
+    if(!shape.cells.has(key))shape.cells.set(key,[])
+    shape.cells.get(key).push(placement)
+    shape.copies++
+  }
+  for(const shape of shapes.values())if(shape.copies>=minCopies){
+    for(const group of shape.cells.values()){
+      // Tiny groups stay in the local batch to avoid extra draw calls.
+      if(group.length*shape.triangles<minCellTriangles)continue
+      for(const placement of group)selected.set(placement.id,{source:shape.source,placement})
+    }
+  }
+  return selected
+}

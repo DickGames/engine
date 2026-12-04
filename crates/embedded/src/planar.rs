@@ -251,7 +251,8 @@ pub fn footprint(
     // stack bounds subdivision cost even when the plane spans the whole map.
     let mut min = Vec2::ONE;
     let mut max = Vec2::ZERO;
-    let mut pending = [(lo, hi, 0u8); 9];
+    let mut pending = [(lo, hi, 0u8); 19];
+    let mut splits = 0;
     let mut count = 1;
     while count > 0 {
         count -= 1;
@@ -262,8 +263,15 @@ pub fn footprint(
         if l.cmpge(min).all() && h.cmple(max).all() {
             continue;
         }
+        // Test broad patches first. Near shorelines refine only where the
+        // projected rectangle matters. On budget exhaustion include the
+        // entire remaining patch, never discard potentially visible water.
+        if hidden(a, b) {
+            continue;
+        }
         let span = b - a;
-        if depth < 8 && span.max_element() > 24. {
+        if splits < 384 && depth < 18 && span.max_element() > 2. && (h - l).max_element() > 0.055 {
+            splits += 1;
             let axis = if span.x >= span.z { 0 } else { 2 };
             let mid = (a[axis] + b[axis]) * 0.5;
             let mut left = b;
@@ -273,7 +281,7 @@ pub fn footprint(
             pending[count] = (a, left, depth + 1);
             pending[count + 1] = (right, b, depth + 1);
             count += 2;
-        } else if !hidden(a, b) {
+        } else {
             min = min.min(l);
             max = max.max(h);
         }

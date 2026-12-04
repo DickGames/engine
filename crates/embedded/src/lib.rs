@@ -45,3 +45,8 @@ pub mod planar;
 pub mod scenery;
 #[cfg(feature = "gpu")]
 pub mod sunlight;
+
+#[cfg(feature = "gpu")]
+pub mod coverage;
+#[cfg(feature = "gpu")]
+pub mod hiz;
