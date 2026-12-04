@@ -57,12 +57,32 @@ pub struct TrianglePage {
     bounds: Aabb,
 }
 
+// Preserve exact endpoints, winding and face IDs in both the wire mesh and BVH.
+#[derive(Default)]
+pub(crate) struct Positions {
+    pub values: Vec<[f32; 3]>,
+    indices: std::collections::HashMap<[u32; 3], u32>,
+}
+impl Positions {
+    pub fn index(&mut self, triangle: [[f32; 3]; 3]) -> Option<[u32; 3]> {
+        let mut face = [0; 3];
+        for (slot, p) in face.iter_mut().zip(triangle) {
+            let next = u32::try_from(self.values.len()).ok()?;
+            *slot = *self.indices.entry(p.map(f32::to_bits)).or_insert_with(|| {
+                self.values.push(p);
+                next
+            });
+        }
+        Some(face)
+    }
+}
+
 impl TrianglePage {
     pub fn contains_bounds(&self, point: [f32; 3]) -> bool {
         (0..3).all(|i| point[i] >= self.bounds.mins[i] && point[i] <= self.bounds.maxs[i])
     }
     pub fn build(triangles: impl IntoIterator<Item = [[f32; 3]; 3]>) -> Option<Self> {
-        let mut points = Vec::new();
+        let mut points = Positions::default();
         let mut faces = Vec::new();
         for tri in triangles {
             let [a, b, c] = tri.map(Point::from);
@@ -70,14 +90,13 @@ impl TrianglePage {
             if !area.is_finite() || area < 1e-14 {
                 continue;
             }
-            let i = u32::try_from(points.len()).ok()?;
-            points.extend([a, b, c]);
-            faces.push([i, i + 1, i + 2]);
+            faces.push(points.index(tri)?);
         }
         if faces.is_empty() {
             return None;
         }
-        let shape = SharedShape::trimesh(points, faces);
+        let shape =
+            SharedShape::trimesh(points.values.into_iter().map(Point::from).collect(), faces);
         Some(Self {
             bounds: shape.compute_local_aabb(),
             shape,

@@ -42,3 +42,25 @@ mod tests {
         assert!(decode::<VisibilityPage>(7, &bytes[..bytes.len() - 1]).is_err());
     }
 }
+
+/// Keep the large first section opaque while a worker transforms the second.
+/// Both inner payloads carry their own schema. No GPU data needs deserializing
+/// in the worker and the renderer can decode both sections from borrowed slices.
+pub fn join(first: &[u8], second: &[u8]) -> Result<Vec<u8>, String> {
+    let length = u32::try_from(first.len()).map_err(|_| "Page too large")?;
+    let mut bytes = Vec::with_capacity(12 + first.len() + second.len());
+    bytes.extend(VERSION);
+    bytes.extend(length.to_le_bytes());
+    bytes.extend(first);
+    bytes.extend(second);
+    Ok(bytes)
+}
+pub fn split(bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let data = bytes
+        .strip_prefix(VERSION)
+        .ok_or("Unsupported page version")?;
+    let length = u32::from_le_bytes(data.get(..4).ok_or("Missing length")?.try_into().unwrap());
+    data[4..]
+        .split_at_checked(length as usize)
+        .ok_or_else(|| "Truncated page".into())
+}

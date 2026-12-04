@@ -215,3 +215,44 @@ mod tests {
         assert!(arm.fraction(Vec3::ZERO, end, 3.) > 0.99);
     }
 }
+
+/// Lossless transport for streamed camera geometry. The same indexed source
+/// feeds both queries. Only the worker constructs the two acceleration sets.
+#[cfg(feature = "baking")]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct QuerySource {
+    points: Vec<[f32; 3]>,
+    faces: Vec<(u32, [u32; 3])>,
+}
+#[cfg(feature = "baking")]
+impl QuerySource {
+    pub fn pack(triangles: impl IntoIterator<Item = (u32, [[f32; 3]; 3])>) -> Result<Self, String> {
+        let mut points = crate::collision::Positions::default();
+        let mut faces = vec![];
+        for (group, triangle) in triangles {
+            faces.push((group, points.index(triangle).ok_or("Too many positions")?));
+        }
+        Ok(Self {
+            points: points.values,
+            faces,
+        })
+    }
+    pub fn build(&self) -> Result<(Obstacles, VisibilityPage), String> {
+        if self
+            .faces
+            .iter()
+            .any(|(_, face)| face.iter().any(|&i| i as usize >= self.points.len()))
+        {
+            return Err("Invalid camera triangle".into());
+        }
+        let triangles = || {
+            self.faces
+                .iter()
+                .map(|&(group, face)| (group, face.map(|i| self.points[i as usize])))
+        };
+        Ok((
+            Obstacles::build(triangles().map(|(group, tri)| (group != 0, tri))),
+            VisibilityPage::build(triangles()),
+        ))
+    }
+}

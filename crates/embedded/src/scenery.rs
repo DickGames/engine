@@ -638,11 +638,38 @@ impl PreparedPage {
                 tree.relocate(base);
             }
         }
-        let keys: Vec<_> = self.templates.into_iter().map(Arc::new).collect();
+        // The compiler already interned these keys. Resolve GPU buffers and
+        // index widths once per distinct template, even across many cells.
+        let mut template_bytes = 0;
+        let models_by_id: Vec<_> = self
+            .templates
+            .into_iter()
+            .map(|key| {
+                let key = Arc::new(key);
+                let count = key.1.len() as u32;
+                let shared = templates.get(key.clone(), || {
+                    let mut encoded = Vec::new();
+                    append_indices(&mut encoded, &key.1);
+                    Buffers::new(device, &key.0, &encoded)
+                });
+                template_bytes += shared.bytes();
+                let format = if key.1.iter().all(|&i| i < u16::MAX as u32) {
+                    wgpu::IndexFormat::Uint16
+                } else {
+                    wgpu::IndexFormat::Uint32
+                };
+                Geometry {
+                    cluster_id: None,
+                    shared: Some(shared),
+                    vertices: 0..key.0.len() as u64,
+                    indices: 0..u64::from(count) * format.byte_size() as u64,
+                    format,
+                    count,
+                }
+            })
+            .collect();
         let mut instances = Vec::<u8>::new();
         let mut groups = BTreeMap::new();
-        let mut referenced = HashSet::new();
-        let mut template_bytes = 0;
         let mut triangles = 0;
         for PreparedCell {
             key,
@@ -671,29 +698,7 @@ impl PreparedPage {
                 );
             }
             for (index, placements) in models {
-                let key = &keys[index];
-                let count = key.1.len() as u32;
-                let shared = templates.get(key.clone(), || {
-                    let mut encoded = Vec::new();
-                    append_indices(&mut encoded, &key.1);
-                    Buffers::new(device, &key.0, &encoded)
-                });
-                if referenced.insert(Arc::as_ptr(&shared)) {
-                    template_bytes += shared.bytes()
-                }
-                let format = if key.1.iter().all(|&i| i < u16::MAX as u32) {
-                    wgpu::IndexFormat::Uint16
-                } else {
-                    wgpu::IndexFormat::Uint32
-                };
-                let geometry = Geometry {
-                    cluster_id: None,
-                    shared: Some(shared),
-                    vertices: 0..key.0.len() as u64,
-                    indices: 0..u64::from(count) * format.byte_size() as u64,
-                    format,
-                    count,
-                };
+                let geometry = models_by_id[index].clone();
                 append_draw(
                     &mut draws,
                     &mut instances,

@@ -125,7 +125,7 @@ impl Scene {
                 });
             }
         }
-        for map in self.chunks.values_mut() {
+        for (&id, map) in &mut self.chunks {
             let Some(r) = &mut map.refinement else {
                 continue;
             };
@@ -133,8 +133,10 @@ impl Scene {
                 for (id, parent) in std::mem::take(&mut r.parents) {
                     map.clusters[id] = parent;
                 }
-                self.shadow = Default::default();
-                self.residency_changed = true;
+                match id {
+                    PageId::Base(_) => self.shadow.base_changed(&map.groups),
+                    PageId::District(_) => self.shadow.changed(&map.groups),
+                }
             }
         }
         requests
@@ -173,8 +175,10 @@ impl Scene {
             r.parents
                 .push((i, std::mem::replace(&mut map.clusters[i], child)));
         }
-        self.shadow = Default::default();
-        self.residency_changed = true;
+        match id {
+            PageId::Base(_) => self.shadow.base_changed(&map.groups),
+            PageId::District(_) => self.shadow.changed(&map.groups),
+        }
         Ok(true)
     }
 }
