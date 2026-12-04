@@ -72,6 +72,7 @@ pub(super) struct Streams {
     idle: u8,
     pub(super) plan: Option<(Mat4, Vec3, f32)>,
     pub(super) stats: [u32; 14],
+    pub(super) work: crate::frame::StaticWork,
     pub(super) clusters: ClusterStats,
     commands: Vec<Command>,
     indices: Stream,
@@ -113,6 +114,7 @@ struct Command {
     spans: Vec<Span>,
 }
 struct Span {
+    animated: bool,
     bounds: Option<(Vec3, Vec3)>,
     count: u32,
 }
@@ -136,6 +138,7 @@ impl<'a> List<'a> {
         &mut self,
         vertex: &'a Buffer,
         bounds: Option<(Vec3, Vec3)>,
+        animated: bool,
         append: impl FnOnce(&mut Vec<u32>),
     ) -> u32 {
         let start = self.indices.len();
@@ -152,10 +155,20 @@ impl<'a> List<'a> {
             unreachable!()
         };
         range.end = self.indices.len() as u64 * 4;
-        spans.push(Span { bounds, count });
+        spans.push(Span {
+            bounds,
+            count,
+            animated,
+        });
         count
     }
-    pub(super) fn model(&mut self, map: &'a Map, d: &'a Draw, bounds: Option<(Vec3, Vec3)>) {
+    pub(super) fn model(
+        &mut self,
+        map: &'a Map,
+        d: &'a Draw,
+        bounds: Option<(Vec3, Vec3)>,
+        animated: bool,
+    ) {
         let geometry = &d.geometry;
         let id = Arc::as_ptr(geometry.shared.as_ref().unwrap());
         let i = *self.lookup.entry(id).or_insert_with(|| {
@@ -167,6 +180,7 @@ impl<'a> List<'a> {
         });
         self.models[i].parts.push((
             Span {
+                animated,
                 bounds,
                 count: d.count,
             },
@@ -181,6 +195,7 @@ impl<'a> List<'a> {
         compute: bool,
     ) -> u32 {
         streams.commands.clear();
+        streams.work = Default::default();
         let mut placements = bytemuck::bytes_of(&pack_instance(UNIT)).to_vec();
         let unit = 0..placements.len() as u64;
         for model in self.models {
@@ -234,6 +249,28 @@ impl<'a> List<'a> {
                     )
                 }
             };
+            // A local span counts indices, a shared span counts instances.
+            // Mixed commands remain on a cache hit even if part is static.
+            let mut mixed_or_animated = false;
+            for span in &spans {
+                let triangles = if local {
+                    span.count / 3
+                } else {
+                    (counts[0] / 3).saturating_mul(span.count)
+                };
+                let total = if span.animated {
+                    mixed_or_animated = true;
+                    &mut streams.work.dynamic_triangles
+                } else {
+                    &mut streams.work.static_triangles
+                };
+                *total = total.saturating_add(triangles);
+            }
+            if mixed_or_animated {
+                streams.work.dynamic_draws += 1;
+            } else {
+                streams.work.static_draws += 1;
+            }
             streams.commands.push(Command {
                 local,
                 counts,

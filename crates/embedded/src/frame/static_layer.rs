@@ -1,6 +1,6 @@
 //! Reuse opaque scenery while the camera, lighting and visible content are unchanged.
 //! Draw all animation and transparent surfaces after restore, with ordinary depth tests.
-use super::MainTargets;
+use super::{MainTargets, StaticWork};
 use wgpu::*;
 
 /// WebGL has no texelFetch on shadow samplers. Its capture fragment writes this
@@ -55,6 +55,11 @@ impl<K: PartialEq> Stability<K> {
 /// (e.g. a shadow map update). Pass None to bypass and release attachments.
 pub struct StaticLayer<K> {
     pub enabled: bool,
+    /// Opt in by supplying the previous unsplit main pass via set_work.
+    /// Existing hosts without workload counters retain unconditional caching.
+    pub adaptive: bool,
+    work: StaticWork,
+    decision: u32,
     packed: bool,
     supported: bool,
     format: TextureFormat,
@@ -91,6 +96,9 @@ impl<K: PartialEq> StaticLayer<K> {
             });
         Self {
             enabled: true,
+            adaptive: false,
+            work: StaticWork::default(),
+            decision: 0,
             packed,
             supported,
             format,
@@ -114,7 +122,32 @@ impl<K: PartialEq> StaticLayer<K> {
     pub fn bytes(&self) -> u64 {
         self.images.as_ref().map_or(0, |i| i.size.bytes())
     }
+    /// Supply the last complete view, not the dynamic-only pass on a cache hit.
+    pub fn set_work(&mut self, work: StaticWork) {
+        self.work = work;
+    }
+
+    /// Mode (auto, disabled, forced), decision (bypass, settling, low benefit,
+    /// caching), then static/dynamic triangles and eliminated/remaining draws.
+    pub fn policy_stats(&self) -> [u32; 6] {
+        [
+            if !self.enabled {
+                1
+            } else if self.adaptive {
+                0
+            } else {
+                2
+            },
+            self.decision,
+            self.work.static_triangles,
+            self.work.dynamic_triangles,
+            self.work.static_draws,
+            self.work.dynamic_draws,
+        ]
+    }
+
     pub fn invalidate(&mut self) {
+        self.decision = 0;
         self.valid = false;
         self.stability.observe(None);
     }
@@ -150,9 +183,19 @@ impl<K: PartialEq> StaticLayer<K> {
             self.invalidate();
         }
         if !self.stability.observe(key) {
+            self.decision = 1;
+            self.valid = false;
+            // Do not keep a large inactive layer while walking indefinitely.
+            self.images = None;
+            return false;
+        }
+        if self.adaptive && !self.work.worth_caching(size.0, size.1, size.2) {
+            self.decision = 2;
+            self.images = None;
             self.valid = false;
             return false;
         }
+        self.decision = 3;
         if self.valid {
             self.stats[3] = self.stats[3].saturating_add(1);
             return true;

@@ -816,6 +816,7 @@ pub struct Scene {
     selection: Option<(Mat4, Vec3, u32, f32, DetailPolicy)>,
     revision: u64,
     cache_stats: [u32; 3],
+    main_work: crate::frame::StaticWork,
     #[cfg(feature = "baking")]
     detail_plan: Option<(Mat4, u32, f32, u64, Vec<Request>)>,
     height: u32,
@@ -913,6 +914,7 @@ impl Scene {
             selection: None,
             revision: 0,
             cache_stats: [0; 3],
+            main_work: Default::default(),
             #[cfg(feature = "baking")]
             detail_plan: None,
             height: 1,
@@ -1079,6 +1081,13 @@ impl Scene {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// Most recent unsplit main plan, after CPU visibility, LOD, instancing
+    /// and batching. Retained across reflections, shadows and layer restores.
+    /// GPU Hi-Z may reject additional triangles after these counts are known.
+    pub fn main_work(&self) -> crate::frame::StaticWork {
+        self.main_work
+    }
+
     /// Cumulative selection hits, draw plan hits and draw plan builds.
     pub fn cache_stats(&self) -> [u32; 3] {
         self.cache_stats
@@ -1376,15 +1385,16 @@ impl Scene {
                         if mode == 0 {
                             slot.stats[6] += 1
                         }
+                        let animated = map.dynamic.contains(&cell.key);
                         for d in &cell.draws {
                             let g = &d.geometry;
-                            let test = !cell.key.always_visible && !map.dynamic.contains(&cell.key);
+                            let test = !cell.key.always_visible && !animated;
                             let bounds = test.then_some((cell.bounds.lo, cell.bounds.hi));
                             let count = if g.shared.is_some() {
-                                list.model(map, d, bounds);
+                                list.model(map, d, bounds, animated);
                                 g.count
                             } else {
-                                list.mesh(&map.local, bounds, |out| {
+                                list.mesh(&map.local, bounds, animated, |out| {
                                     let stats =
                                         map.append_indices(g, out, (mode == 0).then_some(&cut));
                                     if mode == 0 {
@@ -1402,6 +1412,9 @@ impl Scene {
             }
             slot.stats[7 + mode] = list.prepare(&self.device, queue, slot, hiz.is_some());
             slot.plan = Some(key);
+        }
+        if mode == 0 && dynamic.is_none() {
+            self.main_work = slot.work;
         }
         slot.replay(pass, hiz);
         for (total, n) in self.stats.iter_mut().zip(slot.stats) {

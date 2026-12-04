@@ -164,5 +164,57 @@ fn restored_depth_occludes_only_the_farther_actor_pixels() {
             &[255, 0, 0, 255, 0, 255, 0, 255],
             "samples={samples}, packed={packed}"
         );
+
+        // Switching from forced reuse to an empty automatic workload must
+        // release both attachments even though the scene key did not change.
+        layer.adaptive = true;
+        let mut enc = device.create_command_encoder(&Default::default());
+        assert!(!layer.prepare(
+            &device,
+            &mut enc,
+            &targets,
+            Color::BLACK,
+            Some(1),
+            |_, _| panic!()
+        ));
+        assert_eq!(layer.policy_stats(), [0, 2, 0, 0, 0, 0]);
+        assert_eq!(layer.bytes(), 0);
+
+        layer.set_work(StaticWork {
+            static_triangles: 80_000,
+            ..Default::default()
+        });
+        assert!(layer.prepare(
+            &device,
+            &mut enc,
+            &targets,
+            Color::BLACK,
+            Some(1),
+            |_, _| {}
+        ));
+        assert_eq!(layer.policy_stats()[1], 3);
+        assert!(layer.bytes() > 0);
+        // Camera motion never restores stale pixels, including in forced mode.
+        layer.adaptive = false;
+        assert!(!layer.prepare(
+            &device,
+            &mut enc,
+            &targets,
+            Color::BLACK,
+            Some(2),
+            |_, _| panic!()
+        ));
+        assert_eq!(&layer.policy_stats()[..2], &[2, 1]);
+        assert_eq!(layer.bytes(), 0);
+        layer.enabled = false;
+        assert!(!layer.prepare(
+            &device,
+            &mut enc,
+            &targets,
+            Color::BLACK,
+            Some(2),
+            |_, _| panic!()
+        ));
+        assert_eq!(&layer.policy_stats()[..2], &[1, 0]);
     }
 }

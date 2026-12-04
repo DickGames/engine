@@ -246,10 +246,17 @@ mod tests {
         scene.insert_base_page(&queue, 1, animated);
         for _ in 0..2 {
             scene.select(Mat4::IDENTITY, Vec3::ZERO, 720);
+            scene.submit(&queue, None, None, Mat4::IDENTITY, Vec3::ZERO, 0);
+            let work = scene.main_work();
+            assert_eq!((work.static_triangles, work.dynamic_triangles), (1, 2));
+            assert_eq!(work.static_draws + work.dynamic_draws, scene.stats[7]);
+            assert!(work.dynamic_draws > 0);
+            scene.select(Mat4::IDENTITY, Vec3::ZERO, 720);
             scene.submit(&queue, None, None, Mat4::IDENTITY, Vec3::ZERO, 3);
             assert_eq!(scene.stats[0], 1);
             scene.submit(&queue, None, None, Mat4::IDENTITY, Vec3::ZERO, 4);
             assert_eq!(scene.stats[0], 3);
+            assert_eq!(scene.main_work(), work);
             queue.submit([]);
         }
     }
@@ -292,7 +299,7 @@ mod tests {
         let mut list = batches::List::default();
         for (map, expected) in [(&b, [3, 4, 5]), (&c, [0, 1, 2])] {
             let geometry = &map.groups[0].cells[0].draws[0].geometry;
-            list.mesh(&map.local, None, |out| {
+            list.mesh(&map.local, None, false, |out| {
                 let start = out.len();
                 map.append_indices(geometry, out, None);
                 assert_eq!(out[start..], expected);

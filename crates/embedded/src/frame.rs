@@ -6,7 +6,9 @@ use crate::{
 };
 use wgpu::*;
 mod static_layer;
+mod static_policy;
 pub use static_layer::{StaticLayer, PACK_DEPTH_WGSL};
+pub use static_policy::StaticWork;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PassCounts {
