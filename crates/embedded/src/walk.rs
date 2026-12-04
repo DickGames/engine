@@ -194,4 +194,3 @@ mod stair_tests {
         assert_eq!(floor.character_step(b, a, 0.4, 0.22, 0.1, 0.1), None);
     }
 }
-
