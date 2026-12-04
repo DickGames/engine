@@ -473,6 +473,8 @@ pub struct Scene {
     device: wgpu::Device,
     templates: Templates<Buffers>,
     chunks: BTreeMap<usize, Map>,
+    scratch: [HashSet<CellKey>; 2],
+    residency_changed: bool,
     near: HashSet<CellKey>,
     reflected: HashSet<CellKey>,
     proxies: HashSet<CellKey>,
@@ -506,6 +508,8 @@ impl Scene {
             mirror,
             blockers,
             chunks: BTreeMap::new(),
+            scratch: Default::default(),
+            residency_changed: true,
             near: HashSet::new(),
             reflected: HashSet::new(),
             proxies: HashSet::new(),
@@ -518,12 +522,14 @@ impl Scene {
         let map = builder.upload(&self.device, &mut self.templates);
         self.chunks.insert(id, map);
         self.templates.refresh(Buffers::bytes);
+        self.residency_changed = true;
     }
     pub fn remove(&mut self, id: usize) -> bool {
         if self.chunks.remove(&id).is_none() {
             return false;
         }
         self.templates.refresh(Buffers::bytes);
+        self.residency_changed = true;
         true
     }
     pub fn chunk(&self, id: usize) -> Option<&Map> {
@@ -537,9 +543,13 @@ impl Scene {
     }
     /// Call once before drawing. Returns whether the main/shadow detail selection changed.
     pub fn select(&mut self, view: Mat4, eye: Vec3, height: u32) -> bool {
-        let mut near = HashSet::with_capacity(self.near.len());
-        let mut reflected = HashSet::with_capacity(self.reflected.len());
-        let mut proxies = HashSet::with_capacity(self.proxies.len());
+        let [mut near, mut reflected] = std::mem::take(&mut self.scratch);
+        near.clear();
+        reflected.clear();
+        let changed_maps = std::mem::take(&mut self.residency_changed);
+        if changed_maps {
+            self.proxies.clear();
+        }
         let bytes = self.resident_bytes();
         let mut tri = self.base.triangles;
         let focal = view.row(1).truncate().length() * height as f32 * 0.5;
@@ -547,7 +557,9 @@ impl Scene {
             tri = tri.saturating_add(map.triangles);
             for group in &map.groups {
                 if group.proxy {
-                    proxies.extend(group.cells.iter().map(|c| c.key));
+                    if changed_maps {
+                        self.proxies.extend(group.cells.iter().map(|c| c.key));
+                    }
                     continue;
                 }
                 if !self
@@ -581,10 +593,11 @@ impl Scene {
         self.stats[2] = (bytes / 1024) as u32;
         self.stats[3] = self.chunks.len() as u32;
         self.stats[4] = near.len() as u32;
-        let changed = near != self.near || proxies != self.proxies;
-        self.proxies = proxies;
-        self.near = near;
-        self.reflected = reflected;
+        let changed = changed_maps || near != self.near;
+        self.scratch = [
+            std::mem::replace(&mut self.near, near),
+            std::mem::replace(&mut self.reflected, reflected),
+        ];
         changed
     }
 

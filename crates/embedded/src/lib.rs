@@ -36,6 +36,8 @@ impl FixedClock {
 pub mod streaming;
 
 #[cfg(feature = "gpu")]
+pub mod bands;
+#[cfg(feature = "gpu")]
 pub mod packed;
 #[cfg(feature = "gpu")]
 pub mod planar;
