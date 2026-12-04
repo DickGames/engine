@@ -680,6 +680,14 @@ impl DetailPolicy {
     }
 }
 
+// A permanent page extends the resident silhouette. A district supplies
+// replacements. Their IDs are independent even when sharing a GPU page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum PageId {
+    Base(usize),
+    District(usize),
+}
+
 pub struct Scene {
     streams: [Vec<batches::Streams>; 3],
     pass_index: [usize; 3],
@@ -687,9 +695,9 @@ pub struct Scene {
     base: Map,
     device: wgpu::Device,
     templates: Templates<Buffers>,
-    chunks: BTreeMap<usize, Map>,
+    chunks: BTreeMap<PageId, Map>,
     pages: pages::Pool,
-    draw_order: Vec<usize>,
+    draw_order: Vec<PageId>,
     scratch: [HashSet<CellKey>; 2],
     shadow: shadows::Selection,
     residency_changed: bool,
@@ -775,11 +783,22 @@ impl Scene {
             cluster_stats: ClusterStats::default(),
         }
     }
-    /// Replace a startup preview between submitted frames. Streamed maps, their
+    /// Replace the root and discard its permanent pages between submitted frames. Districts, their
     /// shared vertex pages and the current detail hysteresis remain valid.
     /// The next selection invalidates dependent view and shadow caches.
     pub fn replace_base(&mut self, builder: Builder) {
         self.base = builder.upload(&self.device, &mut self.templates, None);
+        self.chunks.retain(|id, map| {
+            if matches!(id, PageId::District(_)) {
+                return true;
+            }
+            if let Some(slot) = map.slot.take() {
+                self.pages.release(slot);
+            }
+            false
+        });
+        self.draw_order
+            .retain(|id| matches!(id, PageId::District(_)));
         self.templates.refresh(Buffers::bytes);
         self.shadow = Default::default();
         self.residency_changed = true;
@@ -787,13 +806,34 @@ impl Scene {
 
     pub fn insert(&mut self, id: usize, builder: Builder) {
         let map = builder.upload(&self.device, &mut self.templates, None);
-        self.replace(id, map);
+        self.replace(PageId::District(id), map);
     }
     /// Insert between submitted frames. Small streamed meshes share 2 MiB
     /// vertex pages and one draw per visible page before any Hi-Z split.
     /// Submit commands using an evicted map before reusing its slot, since
     /// queue writes execute ahead of commands in the next submission.
     pub fn insert_pooled(&mut self, queue: &wgpu::Queue, id: usize, builder: Builder) {
+        self.upload_page(queue, PageId::District(id), builder);
+    }
+
+    /// Add or replace part of the permanent base between submitted frames.
+    /// This uses the same pooled vertex storage and template cache as districts,
+    /// but never participates in distance selection as a detail or proxy map.
+    /// A district with the same numeric ID can be evicted independently.
+    pub fn insert_base_page(&mut self, queue: &wgpu::Queue, id: usize, builder: Builder) {
+        self.upload_page(queue, PageId::Base(id), builder);
+    }
+
+    /// Installed permanent pages, for synchronizing client-side data when
+    /// replacing the entire base. The root and districts are excluded.
+    pub fn base_pages(&self) -> impl Iterator<Item = usize> + '_ {
+        self.chunks.keys().filter_map(|id| match id {
+            PageId::Base(i) => Some(*i),
+            PageId::District(_) => None,
+        })
+    }
+
+    fn upload_page(&mut self, queue: &wgpu::Queue, id: PageId, builder: Builder) {
         let map = builder.upload(
             &self.device,
             &mut self.templates,
@@ -801,10 +841,14 @@ impl Scene {
         );
         self.replace(id, map);
     }
-    fn replace(&mut self, id: usize, map: Map) {
-        self.shadow.changed(&map.groups);
+    fn replace(&mut self, id: PageId, map: Map) {
+        let changed = match id {
+            PageId::District(_) => shadows::Selection::changed,
+            PageId::Base(_) => shadows::Selection::base_changed,
+        };
+        changed(&mut self.shadow, &map.groups);
         if let Some(previous) = self.chunks.insert(id, map) {
-            self.shadow.changed(&previous.groups);
+            changed(&mut self.shadow, &previous.groups);
             if let Some(slot) = previous.slot {
                 self.pages.release(slot);
             }
@@ -819,6 +863,7 @@ impl Scene {
         self.residency_changed = true;
     }
     pub fn remove(&mut self, id: usize) -> bool {
+        let id = PageId::District(id);
         let Some(previous) = self.chunks.remove(&id) else {
             return false;
         };
@@ -832,7 +877,7 @@ impl Scene {
         true
     }
     pub fn chunk(&self, id: usize) -> Option<&Map> {
-        self.chunks.get(&id)
+        self.chunks.get(&PageId::District(id))
     }
     /// Resident GPU geometry. Kept for existing paging clients.
     pub fn resident_bytes(&self) -> u64 {
@@ -900,8 +945,13 @@ impl Scene {
         let radii = |q| [false, true].map(|keep| self.policy.radius(focal, q, keep));
         let main = radii(self.quality);
         let mirror = radii(self.quality * self.policy.reflection_scale);
-        for map in self.chunks.values() {
+        let mut districts = 0;
+        for (id, map) in &self.chunks {
             tri = tri.saturating_add(map.triangles);
+            if matches!(id, PageId::Base(_)) {
+                continue;
+            }
+            districts += 1;
             for group in &map.groups {
                 if group.proxy {
                     if changed_maps {
@@ -928,7 +978,7 @@ impl Scene {
         self.cluster_stats = ClusterStats::default();
         self.stats[1] = tri;
         self.stats[2] = (bytes / 1024) as u32;
-        self.stats[3] = self.chunks.len() as u32;
+        self.stats[3] = districts;
         self.stats[4] = near.len() as u32;
         let changed = changed_maps || near != self.near;
         self.scratch = [
@@ -1037,9 +1087,11 @@ impl Scene {
             2 if self.shadow.enabled() => (&self.shadow.detail, &self.shadow.proxies),
             _ => (&self.near, &self.proxies),
         };
-        for (streamed, map) in std::iter::once((false, &self.base))
-            .chain(self.draw_order.iter().map(|id| (true, &self.chunks[id])))
-        {
+        for (streamed, map) in std::iter::once((false, &self.base)).chain(
+            self.draw_order
+                .iter()
+                .map(|id| (matches!(id, PageId::District(_)), &self.chunks[id])),
+        ) {
             for group in &map.groups {
                 let tier = if !streamed {
                     Tier::Resident

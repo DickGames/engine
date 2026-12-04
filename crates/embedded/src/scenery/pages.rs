@@ -140,6 +140,89 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a graphics adapter"]
+    fn permanent_pages_share_draws_and_survive_district_replacement() {
+        let crate::gpu::GraphicsDevice { device, queue, .. } =
+            pollster::block_on(crate::gpu::GraphicsDevice::open(
+                &wgpu::Instance::default(),
+                None,
+                wgpu::PowerPreference::LowPower,
+            ))
+            .unwrap();
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(
+                "@vertex fn vs()->@builtin(position) vec4f{return vec4f(0.,0.,0.,1.);}".into(),
+            ),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: None,
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+        let mut scene =
+            Scene::with_optional_mirror(&device, Builder::default(), pipeline, None, vec![]);
+        let build = |x, n| {
+            let mut b = Builder::default();
+            b.add(
+                CellKey {
+                    layer: 0,
+                    x,
+                    z: 0,
+                    always_visible: false,
+                },
+                Primitive::Mesh,
+                &triangle(1.).repeat(n),
+            );
+            b
+        };
+        let check = |scene: &mut Scene, triangles, districts, draws| {
+            scene.select(Mat4::IDENTITY, Vec3::ZERO, 720);
+            scene.submit(&queue, None, None, Mat4::IDENTITY, Vec3::ZERO, 0);
+            assert_eq!(
+                (scene.stats[0], scene.stats[3], scene.stats[7]),
+                (triangles, districts, draws)
+            );
+            queue.submit([]);
+        };
+        scene.insert_base_page(&queue, 0, build(0, 1));
+        scene.insert_base_page(&queue, 1, build(1, 1));
+        scene.insert_base_page(&queue, 1, build(1, 1)); // retry
+        assert_eq!(scene.base_pages().collect::<Vec<_>>(), [0, 1]);
+        assert!(scene.chunk(0).is_none());
+        check(&mut scene, 2, 0, 1);
+        scene.insert_pooled(&queue, 0, build(0, 3));
+        check(&mut scene, 4, 1, 1);
+        assert!(scene.remove(0));
+        assert!(!scene.remove(0));
+        check(&mut scene, 2, 0, 1);
+        scene.insert_pooled(&queue, 1, build(0, 3));
+        scene.replace_base(Builder::default());
+        assert_eq!(scene.base_pages().count(), 0);
+        check(&mut scene, 3, 1, 1);
+        assert!(scene.remove(1));
+        assert_eq!(scene.pages.bytes(), 0);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a graphics adapter"]
     fn pooled_maps_share_draw_and_keep_absolute_indices_after_eviction() {
         let crate::gpu::GraphicsDevice { device, queue, .. } =
             pollster::block_on(crate::gpu::GraphicsDevice::open(

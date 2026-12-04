@@ -48,3 +48,89 @@ impl StaticCollision {
             .is_some()
     }
 }
+
+/// One independently resident triangle mesh. Reject distant pages against
+/// their bounds before entering the mesh BVH for a sight or camera query.
+pub struct TrianglePage {
+    shape: SharedShape,
+    bounds: Aabb,
+}
+
+impl TrianglePage {
+    pub fn build(triangles: impl IntoIterator<Item = [[f32; 3]; 3]>) -> Option<Self> {
+        let mut points = Vec::new();
+        let mut faces = Vec::new();
+        for tri in triangles {
+            let [a, b, c] = tri.map(Point::from);
+            let area = (b - a).cross(&(c - a)).norm_squared();
+            if !area.is_finite() || area < 1e-14 {
+                continue;
+            }
+            let i = u32::try_from(points.len()).ok()?;
+            points.extend([a, b, c]);
+            faces.push([i, i + 1, i + 2]);
+        }
+        if faces.is_empty() {
+            return None;
+        }
+        let shape = SharedShape::trimesh(points, faces);
+        Some(Self {
+            bounds: shape.compute_local_aabb(),
+            shape,
+        })
+    }
+
+    /// Direction must be normalized. Distances are in world units.
+    pub fn blocks(&self, start: [f32; 3], dir: [f32; 3], length: f32) -> bool {
+        let ray = Ray::new(start.into(), dir.into());
+        self.bounds.cast_local_ray(&ray, length, true).is_some()
+            && self.shape.cast_local_ray(&ray, length, false).is_some()
+    }
+
+    /// First contact for a moving sphere, or the original limit if clear.
+    /// Expanding the page bounds keeps grazing contacts conservative.
+    pub fn clearance(&self, start: [f32; 3], dir: [f32; 3], limit: f32, radius: f32) -> f32 {
+        use rapier3d::parry::query::{cast_shapes, ShapeCastOptions};
+        let ray = Ray::new(start.into(), dir.into());
+        let pad = Vector::repeat(radius);
+        let bounds = Aabb::new(self.bounds.mins - pad, self.bounds.maxs + pad);
+        if bounds.cast_local_ray(&ray, limit, true).is_none() {
+            return limit;
+        }
+        let options = ShapeCastOptions {
+            max_time_of_impact: limit,
+            compute_impact_geometry_on_penetration: false,
+            stop_at_penetration: false,
+            ..Default::default()
+        };
+        cast_shapes(
+            &Isometry::translation(start[0], start[1], start[2]),
+            &ray.dir,
+            &Ball::new(radius),
+            &Isometry::identity(),
+            &Vector::zeros(),
+            self.shape.as_ref(),
+            options,
+        )
+        .ok()
+        .flatten()
+        .map_or(limit, |hit| limit.min(hit.time_of_impact))
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+    #[test]
+    fn sight_and_swept_radius_have_different_page_bounds() {
+        let p = TrianglePage::build([[[0., 0., 2.], [2., 0., 2.], [0., 2., 2.]]]).unwrap();
+        let z = [0., 0., 1.];
+        assert!(p.blocks([0.5, 0.5, 0.], z, 3.));
+        assert!(!p.blocks([1.9, 1.9, 0.], z, 3.));
+        assert!(!p.blocks([0.5, 0.5, 0.], z, 1.));
+        assert!(!p.blocks([-0.1, 0.5, 0.], z, 3.));
+        assert!(p.clearance([-0.1, 0.5, 0.], z, 3., 0.2) < 2.);
+        assert_eq!(p.clearance([-2., 0.5, 0.], z, 3., 0.2), 3.);
+        assert!(TrianglePage::build([[[0.; 3]; 3]]).is_none());
+    }
+}

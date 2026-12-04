@@ -58,6 +58,18 @@ impl Selection {
         }
     }
 
+    // Permanent silhouettes cast even beyond the light's detail/proxy radii.
+    // Invalidate only if the changed page intersects the light frustum.
+    pub(super) fn base_changed(&mut self, groups: &[Group]) {
+        let Some(light) = self.light else { return };
+        self.dirty |= groups.iter().any(|group| {
+            group
+                .cells
+                .iter()
+                .any(|cell| cell.key.always_visible || cell.bounds.visible(&light.planes))
+        });
+    }
+
     fn update<'a>(&mut self, light: Light, groups: impl Iterator<Item = &'a Group>) -> bool {
         if !self.dirty && self.light == Some(light) {
             return false;
@@ -100,7 +112,10 @@ impl Scene {
     ) -> bool {
         self.shadow.update(
             Light::new(view, anchor, detail_radius, proxy_radius),
-            self.chunks.values().flat_map(|map| map.groups.iter()),
+            self.chunks
+                .iter()
+                .filter(|(id, _)| matches!(id, super::PageId::District(_)))
+                .flat_map(|(_, map)| map.groups.iter()),
         )
     }
 }
@@ -130,6 +145,18 @@ mod tests {
                 draws: vec![],
             }],
         }
+    }
+
+    #[test]
+    fn base_arrivals_outside_detail_radius_still_invalidate_visible_shadows() {
+        let mut selection = Selection::default();
+        let light = Light::new(Mat4::IDENTITY, Vec3::splat(100.), 1., 2.);
+        assert!(selection.update(light, std::iter::empty()));
+        selection.base_changed(&[group(2., false)]);
+        assert!(!selection.update(light, std::iter::empty()));
+        selection.base_changed(&[group(0., false)]);
+        assert!(selection.update(light, std::iter::empty()));
+        assert!(selection.detail.is_empty() && selection.proxies.is_empty());
     }
 
     #[test]

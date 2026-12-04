@@ -57,3 +57,29 @@ test('empty, truncated and unsupported scenes fail before publication', () => {
     d=>d.accessors[1].sparse={}, d=>d.bufferViews[1].byteLength=999,
   ]) assert.throws(()=>preview(fixture(edit),()=>true))
 })
+
+test('pages preserve transformed duplicates, exact partition, ordering and bounds', () => {
+  const source=fixture()
+  const settings={locate:n=>n.name==='far'?null:[n.translation?5:-1,0],cellSize:10,origin:[55,0]}
+  const result=preview.partition(source,settings)
+  const doc=b=>JSON.parse(b.subarray(20,20+b.readUInt32LE(12)))
+  assert.deepEqual(result,preview.partition(source,settings))
+  assert.deepEqual(result.launch,preview(source,n=>n.name==='far'))
+  assert.deepEqual(result.pages.map(p=>p.bounds),[[50,0,60,10],[-10,0,0,10]])
+  assert.deepEqual(result.pages.map(p=>p.triangles),[1,1])
+  assert.deepEqual(result.pages.map(p=>doc(p.bytes).nodes[0].translation),[[5,0,0],undefined])
+  assert.deepEqual(preview.partition(source,{...settings,locate:()=>null}).pages,[])
+})
+
+test('splits oversized cells by whole nodes and rejects invalid partitions', () => {
+  const source=fixture(d=>{d.meshes[1].primitives.push({...d.meshes[1].primitives[0]})})
+  const settings={locate:n=>n.name==='far'?null:[0,0],cellSize:1,maxTriangles:1}
+  const result=preview.partition(source,settings)
+  assert.deepEqual(result.pages.map(p=>p.triangles),[2,2])
+  assert.equal(preview.partition(source,{...settings,maxTriangles:4}).pages.length,1)
+  assert.throws(()=>preview.partition(source,{...settings,locate:()=>[0,0]}))
+  assert.throws(()=>preview.partition(source,{...settings,maxTriangles:0}))
+  assert.throws(()=>preview.partition(source,{...settings,locate:()=>[0,.5]}))
+  assert.throws(()=>preview.partition(fixture(d=>{d.scenes[0].nodes.push(1)}),settings))
+  assert.throws(()=>preview.partition(fixture(d=>{d.meshes[1].primitives[0].mode=1}),settings))
+})
