@@ -62,6 +62,8 @@ pub struct Paging {
     budget: Option<(u64, f32)>,
     detail_radius: f32,
     ranked: Vec<(usize, f32)>,
+    settled: Option<(Vec2, Option<Mat4>, f32)>,
+    boundary: Option<(Vec2, bool)>,
     pub blocked: bool,
 }
 impl Paging {
@@ -73,6 +75,8 @@ impl Paging {
             budget: None,
             detail_radius: f32::INFINITY,
             ranked: Vec::new(),
+            settled: None,
+            boundary: None,
             blocked: false,
         }
     }
@@ -99,6 +103,7 @@ impl Paging {
         {
             return false;
         }
+        self.invalidate();
         self.regions = regions;
         true
     }
@@ -115,10 +120,22 @@ impl Paging {
             self.blocked = self.missing_at(p);
         }
     }
-    fn missing_at(&self, p: Vec2) -> bool {
-        self.regions
+    fn invalidate(&mut self) {
+        self.settled = None;
+        self.boundary = None;
+    }
+    fn missing_at(&mut self, p: Vec2) -> bool {
+        if let Some((last, missing)) = self.boundary {
+            if last == p {
+                return missing;
+            }
+        }
+        let missing = self
+            .regions
             .iter()
-            .any(|r| (r.preview || r.state != State::Resident) && r.distance(p) == 0.)
+            .any(|r| (r.preview || r.state != State::Resident) && r.distance(p) == 0.);
+        self.boundary = Some((p, missing));
+        missing
     }
     pub fn allow(&mut self, p: Vec2) -> bool {
         let missing = self.missing_at(p);
@@ -129,13 +146,21 @@ impl Paging {
     /// protected radius, so a small budget cannot block movement at a seam.
     /// First loads have unknown cost. Remember sizes across eviction.
     pub fn set_budget(&mut self, bytes: u64, protected_radius: f32) {
-        self.budget = Some((bytes, protected_radius.max(0.).powi(2)));
+        let budget = Some((bytes, protected_radius.max(0.).powi(2)));
+        if self.budget != budget {
+            self.settled = None;
+            self.budget = budget;
+        }
     }
     /// Beyond this distance the host may satisfy requests with a visual
     /// preview. Keep it visible during refinement, including transient failures.
     /// Once upgraded, retain full geometry until ordinary eviction.
     pub fn set_detail_radius(&mut self, radius: f32) {
-        self.detail_radius = radius.max(0.).powi(2);
+        let squared = radius.max(0.).powi(2);
+        if self.detail_radius != squared {
+            self.settled = None;
+            self.detail_radius = squared;
+        }
     }
 
     pub fn wants_preview(&self, id: usize, p: Vec2) -> bool {
@@ -159,8 +184,20 @@ impl Paging {
         }
     }
 
+    /// A settled plan stays valid until movement, configuration or residency
+    /// changes, or the first retry deadline. Hosts must still drain completed IO.
+    pub fn needs_update(&self, p: Vec2, view: Option<Mat4>) -> bool {
+        !self
+            .settled
+            .is_some_and(|(last, camera, until)| last == p && camera == view && self.clock < until)
+    }
     // Positive actions request index+1, negative actions cancel or evict it.
     pub fn next(&mut self, p: Vec2, view: Option<Mat4>) -> i32 {
+        if !self.needs_update(p, view) {
+            return 0;
+        }
+        self.invalidate();
+        let mut until = f32::INFINITY;
         let planes = view.map(|view| {
             let [x, y, z, w] = view.transpose().to_cols_array_2d().map(Vec4::from_array);
             [w + x, w - x, w + y, w - y, z, w - z]
@@ -197,9 +234,15 @@ impl Paging {
                         self.policy.vertical_bounds,
                     )
                 });
+            if r.preview && r.refine_after > self.clock {
+                until = until.min(r.refine_after);
+            }
             let refine = r.preview && distance <= self.detail_radius;
             match r.state {
-                State::Retry(at) if at > self.clock => continue,
+                State::Retry(at) if at > self.clock => {
+                    until = until.min(at);
+                    continue;
+                }
                 State::Resident if refine => (),
                 State::Resident | State::Pending if self.budget.is_some() => (),
                 State::Resident | State::Pending => continue,
@@ -242,6 +285,7 @@ impl Paging {
             self.regions[i].state = State::Pending;
             return i as i32 + 1;
         }
+        self.settled = Some((p, view, until));
         0
     }
     pub fn pending(&self, id: usize) -> bool {
@@ -251,6 +295,7 @@ impl Paging {
     }
     pub fn finish(&mut self, id: usize, ok: bool) {
         if self.pending(id) {
+            self.invalidate();
             self.regions[id].state = if ok {
                 self.regions[id].preview = false;
                 State::Resident
@@ -302,6 +347,35 @@ mod tests {
         });
         assert!(p.enable([[0., 0., 10., 10.], [10., 0., 20., 10.], [20., 0., 30., 10.]]));
         p
+    }
+    #[test]
+    fn settled_plans_wake_on_events_and_retry_without_motion() {
+        let mut p = paging();
+        let a = Vec2::splat(5.);
+        p.set_budget(1000, 1.);
+        assert_eq!(p.next(a, None), 1);
+        assert_eq!(p.next(a, None), 2);
+        assert_eq!(p.next(a, None), 0);
+        p.set_budget(1000, 1.);
+        assert!(!p.needs_update(a, None));
+        assert!(p.needs_update(a, Some(Mat4::IDENTITY)));
+        assert!(p.needs_update(Vec2::ZERO, None));
+        assert!(!p.allow(a));
+        p.finish(0, true);
+        assert!(p.allow(a));
+        p.finish(1, false);
+        assert_eq!(p.next(a, None), 3);
+        assert_eq!(p.next(a, None), 0);
+        p.tick(0.5, a, true);
+        assert!(!p.needs_update(a, None));
+        p.tick(0.5, a, true);
+        assert_eq!(p.next(a, None), 2);
+        assert_eq!(p.next(a, None), 0);
+        p.set_detail_radius(1.);
+        assert!(p.needs_update(a, None));
+        assert_eq!(p.next(a, None), 0);
+        p.set_budget(500, 1.);
+        assert!(p.needs_update(a, None));
     }
     #[test]
     fn preview_never_unlocks_motion_and_retries_upgrade() {

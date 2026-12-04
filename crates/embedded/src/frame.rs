@@ -5,6 +5,8 @@ use crate::{
     sunlight::ShadowMaps,
 };
 use wgpu::*;
+mod static_layer;
+pub use static_layer::{StaticLayer, PACK_DEPTH_WGSL};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PassCounts {

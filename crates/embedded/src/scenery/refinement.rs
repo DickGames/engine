@@ -77,11 +77,22 @@ pub enum Request {
     District(usize),
 }
 impl Scene {
+    /// Whether ranking needs recomputing. Existing missing requests can still
+    /// be retrieved from plan_detail for retry after a failed transfer.
+    pub fn needs_detail_plan(&self, view: Mat4, budget: u64) -> bool {
+        self.detail_plan.as_ref().is_none_or(|(v, h, q, b, _)| {
+            (*v, *h, *q, *b) != (view, self.height, self.quality, budget)
+        })
+    }
     /// Ranked missing children. Recompute when the view, budget or residency
     /// changes. A small hysteresis avoids repeated transfers near one pixel.
     pub fn plan_detail(&mut self, view: Mat4, budget: u64) -> Vec<Request> {
+        if !self.needs_detail_plan(view, budget) {
+            return self.detail_plan.as_ref().unwrap().4.clone();
+        }
         let cut = clusters::Cut::new(view, self.height, self.quality);
         let mut ranked = vec![];
+        let mut evicted = false;
         for (&id, map) in &mut self.chunks {
             let Some(r) = &mut map.refinement else {
                 continue;
@@ -130,6 +141,7 @@ impl Scene {
                 continue;
             };
             if !r.wanted && !r.parents.is_empty() {
+                evicted = true;
                 for (id, parent) in std::mem::take(&mut r.parents) {
                     map.clusters[id] = parent;
                 }
@@ -138,6 +150,12 @@ impl Scene {
                     PageId::District(_) => self.shadow.changed(&map.groups),
                 }
             }
+        }
+        if evicted {
+            // Dropping the retention bonus can reorder budget choices next frame.
+            self.invalidate();
+        } else {
+            self.detail_plan = Some((view, self.height, self.quality, budget, requests.clone()));
         }
         requests
     }
@@ -179,6 +197,7 @@ impl Scene {
             PageId::Base(_) => self.shadow.base_changed(&map.groups),
             PageId::District(_) => self.shadow.changed(&map.groups),
         }
+        self.invalidate();
         Ok(true)
     }
 }

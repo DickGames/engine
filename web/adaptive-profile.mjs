@@ -164,8 +164,13 @@ export function createAdaptiveProfile({
     resetWindow();
     return change(mode === "auto" ? initial : manual[mode]);
   }
-  function frame(now, { loading = false, moving = true } = {}) {
+  // Keep reporting actual presentation intervals at intentionally reduced
+  // rates. Never learn device capacity from them or mix them into active p95.
+  let wasPaced = false;
+  function frame(now, { loading = false, moving = true, paced = false } = {}) {
     if (disposed || page?.hidden || !Number.isFinite(now)) return null;
+    if (paced !== wasPaced) resetWindow();
+    wasPaced = paced;
     if (previous !== null && (now < previous || now - previous > 1000))
       resetWindow();
     if (previous === null) {
@@ -192,7 +197,7 @@ export function createAdaptiveProfile({
     motion = 0;
     busyFrames = 0;
     let changed = false;
-    if (mode === "auto") {
+    if (mode === "auto" && !paced) {
       if (adaptive.sample(avg, recentP95, wasBusy, active))
         changed = change(adaptive.tier);
       const learned = adaptive.learned;

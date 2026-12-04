@@ -66,3 +66,16 @@ test('binary regions abort on eviction and reject stale completion after reuse',
   loader.pump()
   assert.deepEqual(installed,['current'])
 })
+test('settled planning sleeps but completed uploads wake it in the same pump',async()=>{
+  let dirty=true,calls=0,installed=false
+  const loader=regionLoader({regions:[{url:'asset'}],load:async()=>42,
+    needsUpdate:()=>dirty,next:()=>{calls++;if(calls===1)return 1;dirty=false;return 0},
+    install:(_,bytes)=>{installed=bytes===42;dirty=true;return true}})
+  loader.pump()
+  loader.pump()
+  assert.equal(calls,2)
+  await new Promise(resolve=>setImmediate(resolve))
+  loader.pump()
+  assert.ok(installed)
+  assert.equal(calls,3)
+})

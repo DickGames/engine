@@ -1,6 +1,6 @@
 // Adapter for content-addressed script bundles. The host supplies decoding,
 // transport URL and the four operations of its Paging bridge.
-export function regionLoader({regions, url, decode, load, claim, next, install, retry, preview, installPreview, timeout=60000}) {
+export function regionLoader({regions, url, decode, load, claim, needsUpdate, next, install, retry, preview, installPreview, timeout=60000}) {
   const pending=new Map(), loaded=new Set(), failed=new Set(), ready=[]
   const previews=new Set(), unavailable=new Set()
   function clear(id){
@@ -48,6 +48,8 @@ export function regionLoader({regions, url, decode, load, claim, next, install, 
       }
       break
     }
+    // Installs can invalidate a settled plan. Always drain the ready queue first.
+    if(needsUpdate && !needsUpdate())return
     for(let op=next();op;op=next()){
       const id=Math.abs(op)-1
       if(op<0){clear(id);previews.delete(id);loaded.delete(id);failed.delete(id);continue}

@@ -70,16 +70,31 @@ fn changed_range(old: &[u8], new: &[u8]) -> Option<Range<usize>> {
 #[derive(Default)]
 pub(super) struct Streams {
     idle: u8,
+    pub(super) plan: Option<(Mat4, Vec3, f32)>,
+    pub(super) stats: [u32; 14],
+    pub(super) clusters: ClusterStats,
+    commands: Vec<Command>,
     indices: Stream,
     instances: Stream,
 }
 impl Streams {
+    pub(super) fn invalidate(&mut self) {
+        self.plan = None;
+        self.commands.clear();
+    }
     pub(super) fn recent(&mut self) -> bool {
         self.idle += 1;
         self.idle <= 120
     }
     pub(super) fn cpu_bytes(&self) -> u64 {
-        (self.indices.previous.capacity() + self.instances.previous.capacity()) as u64
+        (self.indices.previous.capacity()
+            + self.instances.previous.capacity()
+            + self.commands.capacity() * std::mem::size_of::<Command>()
+            + self
+                .commands
+                .iter()
+                .map(|c| c.spans.capacity() * std::mem::size_of::<Span>())
+                .sum::<usize>()) as u64
     }
     pub(super) fn gpu_bytes(&self) -> u64 {
         [&self.indices, &self.instances]
@@ -89,6 +104,14 @@ impl Streams {
     }
 }
 
+struct Command {
+    local: bool,
+    counts: [u32; 2],
+    vertex: (Buffer, Range<u64>),
+    instance: (Buffer, Range<u64>),
+    index: (Buffer, Range<u64>, wgpu::IndexFormat),
+    spans: Vec<Span>,
+}
 struct Span {
     bounds: Option<(Vec3, Vec3)>,
     count: u32,
@@ -150,15 +173,14 @@ impl<'a> List<'a> {
             &map.instances[d.instances.start as usize..d.instances.end as usize],
         ));
     }
-    pub(super) fn draw(
+    pub(super) fn prepare(
         mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         streams: &mut Streams,
-        mut pass: Option<&mut wgpu::RenderPass<'_>>,
-        mut hiz: Option<&mut crate::hiz::HiZ>,
+        compute: bool,
     ) -> u32 {
-        streams.idle = 0;
+        streams.commands.clear();
         let mut placements = bytemuck::bytes_of(&pack_instance(UNIT)).to_vec();
         let unit = 0..placements.len() as u64;
         for model in self.models {
@@ -181,12 +203,12 @@ impl<'a> List<'a> {
             queue,
             bytemuck::cast_slice(&self.indices),
             Usage::INDEX,
-            hiz.is_some(),
+            compute,
         );
         let instances =
             streams
                 .instances
-                .upload(device, queue, &placements, Usage::VERTEX, hiz.is_some());
+                .upload(device, queue, &placements, Usage::VERTEX, compute);
         let calls = self.local.len() as u32;
         for (source, spans) in self.local {
             let (local, vertex, index, instance, counts) = match source {
@@ -212,14 +234,39 @@ impl<'a> List<'a> {
                     )
                 }
             };
+            streams.commands.push(Command {
+                local,
+                counts,
+                vertex: (vertex.0.clone(), vertex.1),
+                instance: (instance.0.clone(), instance.1),
+                index: (index.0.clone(), index.1, index.2),
+                spans: if compute { spans } else { Vec::new() },
+            });
+        }
+        calls
+    }
+}
+
+impl Streams {
+    pub(super) fn replay(
+        &mut self,
+        mut pass: Option<&mut wgpu::RenderPass<'_>>,
+        mut hiz: Option<&mut crate::hiz::HiZ>,
+    ) {
+        self.idle = 0;
+        for c in &self.commands {
+            let counts = c.counts;
+            let vertex = (&c.vertex.0, c.vertex.1.clone());
+            let instance = (&c.instance.0, c.instance.1.clone());
+            let index = (&c.index.0, c.index.1.clone(), c.index.2);
             if let Some(h) = hiz.as_deref_mut() {
                 h.push_batch(
-                    local,
+                    c.local,
                     counts,
                     vertex,
                     instance,
                     index,
-                    spans.into_iter().map(|s| (s.bounds, s.count)),
+                    c.spans.iter().map(|s| (s.bounds, s.count)),
                 );
             } else if let Some(p) = pass.as_deref_mut() {
                 p.set_vertex_buffer(0, vertex.0.slice(vertex.1));
@@ -228,7 +275,6 @@ impl<'a> List<'a> {
                 p.draw_indexed(0..counts[0], 0, 0..counts[1]);
             }
         }
-        calls
     }
 }
 

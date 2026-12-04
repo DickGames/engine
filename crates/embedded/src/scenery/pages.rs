@@ -207,6 +207,22 @@ mod tests {
         assert_eq!(scene.base_pages().collect::<Vec<_>>(), [0, 1]);
         assert!(scene.chunk(0).is_none());
         check(&mut scene, 2, 0, 1);
+        let revision = scene.revision();
+        check(&mut scene, 2, 0, 1);
+        assert_eq!(scene.cache_stats(), [1, 1, 1]);
+        assert_eq!(scene.revision(), revision);
+        #[cfg(feature = "baking")]
+        {
+            assert!(scene.plan_detail(Mat4::IDENTITY, 128).is_empty());
+            assert!(!scene.needs_detail_plan(Mat4::IDENTITY, 128));
+            assert!(scene.needs_detail_plan(Mat4::IDENTITY, 256));
+        }
+        scene.quality = 0.8;
+        check(&mut scene, 2, 0, 1);
+        assert_eq!(scene.cache_stats(), [1, 1, 2]);
+        assert_ne!(scene.revision(), revision);
+        #[cfg(feature = "baking")]
+        assert!(scene.needs_detail_plan(Mat4::IDENTITY, 128));
         scene.insert_pooled(&queue, 0, build(0, 3));
         check(&mut scene, 4, 1, 1);
         assert!(scene.remove(0));
@@ -218,6 +234,24 @@ mod tests {
         check(&mut scene, 3, 1, 1);
         assert!(scene.remove(1));
         assert_eq!(scene.pages.bytes(), 0);
+
+        let mut animated = build(1, 2);
+        animated.mark_dynamic(CellKey {
+            layer: 0,
+            x: 1,
+            z: 0,
+            always_visible: false,
+        });
+        scene.insert_base_page(&queue, 0, build(0, 1));
+        scene.insert_base_page(&queue, 1, animated);
+        for _ in 0..2 {
+            scene.select(Mat4::IDENTITY, Vec3::ZERO, 720);
+            scene.submit(&queue, None, None, Mat4::IDENTITY, Vec3::ZERO, 3);
+            assert_eq!(scene.stats[0], 1);
+            scene.submit(&queue, None, None, Mat4::IDENTITY, Vec3::ZERO, 4);
+            assert_eq!(scene.stats[0], 3);
+            queue.submit([]);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -265,7 +299,7 @@ mod tests {
             });
         }
         assert_eq!(
-            list.draw(&device, &queue, &mut Default::default(), None, None),
+            list.prepare(&device, &queue, &mut Default::default(), false),
             1
         );
         queue.submit([]);

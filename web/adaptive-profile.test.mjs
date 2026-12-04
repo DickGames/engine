@@ -214,3 +214,22 @@ test("motion counters are sampled once per window, storage failures do not stop 
   assert.equal(next(80).tier, 2);
   p.dispose();
 });
+
+test("intentional pacing reports real intervals without learning or polluting active samples", () => {
+  const saved = [];
+  const profile = createAdaptiveProfile({
+    storageKey: "test",
+    storage: { getItem: () => "3", setItem: (...args) => saved.push(args) },
+  });
+  const tier = profile.tier;
+  let sample;
+  for (let t = 0; t < 12000; t += 50)
+    sample = profile.frame(t, { paced: true }) ?? sample;
+  assert.equal(sample.avg, 50);
+  assert.equal(profile.tier, tier);
+  assert.deepEqual(saved, []);
+  for (let t = 12000; t < 13000; t += 16)
+    sample = profile.frame(t) ?? sample;
+  assert.equal(sample.p95, 16);
+  assert.equal(profile.tier, tier);
+});

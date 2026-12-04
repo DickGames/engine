@@ -3,6 +3,7 @@
 //! Visibility never depends on a previous camera image or readback. Authored
 //! blockers must be closed and permanently opaque. Exclude moving or deforming
 //! cells from static bounds tests.
+mod adaptive;
 mod compact;
 mod depth;
 mod seeds;
@@ -143,6 +144,9 @@ impl Storage {
 }
 #[derive(Default)]
 struct Sample {
+    serial: u64,
+    epoch: u64,
+    triangles: u32,
     busy: bool,
     stats: [u32; 3],
 }
@@ -165,7 +169,10 @@ pub struct HiZ {
     compact: [compact::Compact; 2],
     pack: ComputePipeline,
     sample: Arc<Mutex<Sample>>,
-    pending: Option<(Buffer, u32, u32)>,
+    pending: Option<(Buffer, u32, u32, u64)>,
+    gate: adaptive::Gate,
+    /// Opt in to bypassing unproductive views. Requires after_submit for feedback.
+    pub adaptive: bool,
     countdown: u8,
     pub enabled: bool,
     /// Allow trusted opaque volumes to supplement raster depth (default true).
@@ -248,6 +255,8 @@ impl HiZ {
             }),
             sample: Default::default(),
             pending: None,
+            gate: Default::default(),
+            adaptive: false,
             countdown: 0,
             enabled: true,
             use_solids: true,
@@ -273,6 +282,23 @@ impl HiZ {
     /// Last asynchronous sample: rejected spans, rejected triangles, candidate spans.
     pub fn sample(&self) -> [u32; 3] {
         self.sample.lock().unwrap().stats
+    }
+    /// Cumulative skipped passes and periodic probe attempts.
+    pub fn adaptive_stats(&self) -> [u32; 2] {
+        self.gate.stats
+    }
+    pub(crate) fn allow(&mut self, view: Mat4, eye: Vec3, revision: u64) -> bool {
+        if !self.enabled || !self.adaptive {
+            return self.enabled;
+        }
+        let forward = view.row(2).truncate().normalize_or_zero();
+        let allow = self
+            .gate
+            .allow(eye, forward, revision, &self.sample.lock().unwrap());
+        if allow && self.gate.probing() {
+            self.countdown = 0;
+        }
+        allow
     }
     pub(crate) fn draw_count(&self) -> u32 {
         self.bindings.len() as u32
@@ -437,7 +463,12 @@ impl HiZ {
                 .iter()
                 .map(|q| u64::from(q.args[0] / 3) * u64::from(q.args[1]))
                 .sum::<u64>();
-            self.pending = Some((staging, draws as u32, triangles.min(u32::MAX.into()) as u32));
+            self.pending = Some((
+                staging,
+                draws as u32,
+                triangles.min(u32::MAX.into()) as u32,
+                self.gate.epoch,
+            ));
             self.countdown = 30;
         }
     }
@@ -464,7 +495,7 @@ impl HiZ {
         }
     }
     pub fn after_submit(&mut self) {
-        let Some((staging, total, triangles)) = self.pending.take() else {
+        let Some((staging, total, triangles, epoch)) = self.pending.take() else {
             return;
         };
         let sample = self.sample.clone();
@@ -485,6 +516,9 @@ impl HiZ {
                 }
             }
             staging.unmap();
+            sample.serial = sample.serial.wrapping_add(1);
+            sample.triangles = triangles;
+            sample.epoch = epoch;
             sample.stats = [
                 hidden,
                 triangles.saturating_sub(visible.min(u32::MAX.into()) as u32),

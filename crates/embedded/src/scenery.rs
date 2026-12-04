@@ -757,7 +757,7 @@ impl PreparedPage {
 
 /// Perspective detail thresholds in world units and projected pixels per unit.
 /// Separate enter/exit thresholds prevent flicker while moving around a boundary.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct DetailPolicy {
     pub always_near: f32,
     pub enter_distance: f32,
@@ -810,8 +810,14 @@ enum PageId {
 }
 
 pub struct Scene {
-    streams: [Vec<batches::Streams>; 3],
-    pass_index: [usize; 3],
+    // Main, reflection, shadow, static, dynamic, Hi-Z each retain independent uploads.
+    streams: [Vec<batches::Streams>; 6],
+    pass_index: [usize; 6],
+    selection: Option<(Mat4, Vec3, u32, f32, DetailPolicy)>,
+    revision: u64,
+    cache_stats: [u32; 3],
+    #[cfg(feature = "baking")]
+    detail_plan: Option<(Mat4, u32, f32, u64, Vec<Request>)>,
     height: u32,
     base: Map,
     device: wgpu::Device,
@@ -861,6 +867,7 @@ impl Scene {
         self.mirror_enabled = mirror.is_some();
         self.mirror = mirror.unwrap_or_else(|| main.clone());
         self.main = main;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn reflection_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
@@ -902,7 +909,12 @@ impl Scene {
             scratch: Default::default(),
             shadow: Default::default(),
             streams: Default::default(),
-            pass_index: [0; 3],
+            pass_index: [0; 6],
+            selection: None,
+            revision: 0,
+            cache_stats: [0; 3],
+            #[cfg(feature = "baking")]
+            detail_plan: None,
             height: 1,
             residency_changed: true,
             near: HashSet::new(),
@@ -933,6 +945,7 @@ impl Scene {
         self.templates.refresh(Buffers::bytes);
         self.shadow = Default::default();
         self.residency_changed = true;
+        self.invalidate();
     }
 
     pub fn insert(&mut self, id: usize, builder: Builder) {
@@ -998,6 +1011,7 @@ impl Scene {
             .sort_unstable_by_key(|&id| (self.chunks[&id].slot.as_ref().map(|s| s.page), id));
         self.templates.refresh(Buffers::bytes);
         self.residency_changed = true;
+        self.invalidate();
     }
     pub fn remove(&mut self, id: usize) -> bool {
         let id = PageId::District(id);
@@ -1011,6 +1025,7 @@ impl Scene {
         self.draw_order.retain(|&key| key != id);
         self.templates.refresh(Buffers::bytes);
         self.residency_changed = true;
+        self.invalidate();
         true
     }
     pub fn chunk(&self, id: usize) -> Option<&Map> {
@@ -1059,12 +1074,46 @@ impl Scene {
                 .map(batches::Streams::cpu_bytes)
                 .sum::<u64>()
     }
+    /// Geometry, selected tiers, quality and pipeline generation after select.
+    /// Callers caching rendered pixels must also track camera and material inputs.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    /// Cumulative selection hits, draw plan hits and draw plan builds.
+    pub fn cache_stats(&self) -> [u32; 3] {
+        self.cache_stats
+    }
+    fn invalidate(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.selection = None;
+        #[cfg(feature = "baking")]
+        {
+            self.detail_plan = None;
+        }
+        for slot in self.streams.iter_mut().flatten() {
+            slot.invalidate();
+        }
+    }
     /// Call once before drawing. Returns whether camera detail or residency changed.
     /// For independent shadow selection use select_shadows to invalidate static depth.
     pub fn select(&mut self, view: Mat4, eye: Vec3, height: u32) -> bool {
-        self.pass_index = [0; 3];
+        self.pass_index = [0; 6];
+        let mut expired = false;
         for pool in &mut self.streams {
+            let n = pool.len();
             pool.retain_mut(batches::Streams::recent);
+            expired |= pool.len() != n;
+        }
+        let key = (view, eye, height, self.quality, self.policy);
+        if self.selection == Some(key) {
+            self.cache_stats[0] = self.cache_stats[0].wrapping_add(1);
+            self.stats[0] = 0;
+            self.stats[5..].fill(0);
+            if expired {
+                self.stats[2] = (self.resident_bytes() / 1024) as u32;
+            }
+            self.cluster_stats = ClusterStats::default();
+            return false;
         }
         self.height = height;
         let [mut near, mut reflected] = std::mem::take(&mut self.scratch);
@@ -1118,6 +1167,15 @@ impl Scene {
         self.stats[3] = districts;
         self.stats[4] = near.len() as u32;
         let changed = changed_maps || near != self.near;
+        if changed
+            || reflected != self.reflected
+            || self
+                .selection
+                .is_none_or(|(_, _, h, q, p)| (h, q, p) != (height, self.quality, self.policy))
+        {
+            self.invalidate();
+        }
+        self.selection = Some(key);
         self.scratch = [
             std::mem::replace(&mut self.near, near),
             std::mem::replace(&mut self.reflected, reflected),
@@ -1134,7 +1192,30 @@ impl Scene {
         eye: Vec3,
         mode: usize,
     ) {
+        assert!(mode <= 2);
         self.submit(queue, Some(pass), None, view, eye, mode);
+    }
+
+    /// Draw main cells without Builder::mark_dynamic, for a reusable opaque layer.
+    pub fn draw_static(
+        &mut self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: Mat4,
+        eye: Vec3,
+    ) {
+        self.submit(queue, Some(pass), None, view, eye, 3);
+    }
+
+    /// Draw only Builder::mark_dynamic cells over the cached layer.
+    pub fn draw_dynamic(
+        &mut self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: Mat4,
+        eye: Vec3,
+    ) {
+        self.submit(queue, Some(pass), None, view, eye, 4);
     }
 
     /// Encode current-frame GPU visibility before opening the main pass.
@@ -1148,13 +1229,16 @@ impl Scene {
         view: Mat4,
         eye: Vec3,
     ) -> bool {
+        if !hiz.allow(view, eye, self.revision) {
+            return false;
+        }
         hiz.set_depth(None);
         if !hiz.begin(view, &self.blockers) {
             return false;
         }
         let old = self.stats;
         let clusters = self.cluster_stats;
-        self.submit(queue, None, Some(hiz), view, eye, 0);
+        self.submit(queue, None, Some(hiz), view, eye, 5);
         if hiz.encode(queue, enc, view) {
             return true;
         }
@@ -1179,7 +1263,7 @@ impl Scene {
         depth: &wgpu::TextureView,
         early: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::RenderPipeline, &crate::hiz::HiZ),
     ) -> bool {
-        if !hiz.enabled
+        if !hiz.allow(view, eye, self.revision)
             || !depth
                 .texture()
                 .usage()
@@ -1193,7 +1277,7 @@ impl Scene {
         }
         let old = self.stats;
         let clusters = self.cluster_stats;
-        self.submit(queue, None, Some(hiz), view, eye, 0);
+        self.submit(queue, None, Some(hiz), view, eye, 5);
         if !hiz.prepare(queue, view) {
             self.stats = old;
             self.cluster_stats = clusters;
@@ -1213,98 +1297,120 @@ impl Scene {
         hiz: Option<&mut crate::hiz::HiZ>,
         view: Mat4,
         eye: Vec3,
-        mode: usize,
+        pool: usize,
     ) {
-        assert!(mode <= 2);
-        let mut list = batches::List::default();
-        let cut = clusters::Cut::new(view, self.height, self.quality);
-        let planes = cut.planes;
-        let (selected, proxies) = match mode {
-            1 => (&self.reflected, &self.proxies),
-            2 if self.shadow.enabled() => (&self.shadow.detail, &self.shadow.proxies),
-            _ => (&self.near, &self.proxies),
+        let mode = if pool >= 3 { 0 } else { pool };
+        let dynamic = match pool {
+            3 => Some(false),
+            4 => Some(true),
+            _ => None,
         };
-        for (streamed, map) in std::iter::once((false, &self.base)).chain(
-            self.draw_order
-                .iter()
-                .map(|id| (matches!(id, PageId::District(_)), &self.chunks[id])),
-        ) {
-            for group in &map.groups {
-                let tier = if !streamed {
-                    Tier::Resident
-                } else if group.proxy {
-                    Tier::Proxy
-                } else {
-                    Tier::Detail
-                };
-                let active = |cell: &Cell| selected_tier(cell.key, selected, proxies) == tier;
-                if !group.cells[0].key.always_visible && !group.bounds.visible(&planes) {
-                    if mode == 0 {
-                        self.stats[5] += group.cells.iter().filter(|c| active(c)).count() as u32;
-                    }
-                    continue;
-                }
-                for cell in &group.cells {
-                    if !active(cell) {
+        let index = self.pass_index[pool];
+        self.pass_index[pool] += 1;
+        let slots = &mut self.streams[pool];
+        if index == slots.len() {
+            slots.push(Default::default());
+        }
+        let slot = &mut slots[index];
+        let key = (view, eye, self.quality);
+        // Shadow selection has independent light hysteresis and already caches its depth.
+        let hit = mode != 2 && slot.plan == Some(key);
+        if hit {
+            self.cache_stats[1] = self.cache_stats[1].wrapping_add(1);
+        } else {
+            self.cache_stats[2] = self.cache_stats[2].wrapping_add(1);
+            slot.stats = [0; 14];
+            slot.clusters = ClusterStats::default();
+            let mut list = batches::List::default();
+            let cut = clusters::Cut::new(view, self.height, self.quality);
+            let planes = cut.planes;
+            let (selected, proxies) = match mode {
+                1 => (&self.reflected, &self.proxies),
+                2 if self.shadow.enabled() => (&self.shadow.detail, &self.shadow.proxies),
+                _ => (&self.near, &self.proxies),
+            };
+            for (streamed, map) in std::iter::once((false, &self.base)).chain(
+                self.draw_order
+                    .iter()
+                    .map(|id| (matches!(id, PageId::District(_)), &self.chunks[id])),
+            ) {
+                for group in &map.groups {
+                    let tier = if !streamed {
+                        Tier::Resident
+                    } else if group.proxy {
+                        Tier::Proxy
+                    } else {
+                        Tier::Detail
+                    };
+                    let active = |cell: &Cell| {
+                        selected_tier(cell.key, selected, proxies) == tier
+                            && dynamic.is_none_or(|want| map.dynamic.contains(&cell.key) == want)
+                    };
+                    if !group.cells[0].key.always_visible && !group.bounds.visible(&planes) {
+                        if mode == 0 {
+                            slot.stats[5] +=
+                                group.cells.iter().filter(|c| active(c)).count() as u32;
+                        }
                         continue;
                     }
-                    if !cell.key.always_visible {
-                        if !cell.bounds.visible(&planes) {
-                            if mode == 0 {
-                                self.stats[5] += 1
-                            }
+                    for cell in &group.cells {
+                        if !active(cell) {
                             continue;
                         }
-                        if mode == 0
-                            && hiz.is_none()
-                            && !map.dynamic.contains(&cell.key)
-                            && hidden(&self.blockers, eye, cell.bounds.lo, cell.bounds.hi)
-                        {
-                            self.stats[12] += 1;
-                            continue;
-                        }
-                    }
-                    if mode == 0 {
-                        self.stats[6] += 1
-                    }
-                    for d in &cell.draws {
-                        let g = &d.geometry;
-                        let test = !cell.key.always_visible && !map.dynamic.contains(&cell.key);
-                        let bounds = test.then_some((cell.bounds.lo, cell.bounds.hi));
-                        let count = if g.shared.is_some() {
-                            list.model(map, d, bounds);
-                            g.count
-                        } else {
-                            list.mesh(&map.local, bounds, |out| {
-                                let stats = map.append_indices(g, out, (mode == 0).then_some(&cut));
+                        if !cell.key.always_visible {
+                            if !cell.bounds.visible(&planes) {
                                 if mode == 0 {
-                                    self.cluster_stats += stats;
+                                    slot.stats[5] += 1
                                 }
-                            })
-                        };
-                        self.stats[[0, 11, 13][mode]] += count / 3 * d.count;
-                        if mode == 0 && d.count > 1 {
-                            self.stats[10] += d.count
+                                continue;
+                            }
+                            if mode == 0
+                                && hiz.is_none()
+                                && !map.dynamic.contains(&cell.key)
+                                && hidden(&self.blockers, eye, cell.bounds.lo, cell.bounds.hi)
+                            {
+                                slot.stats[12] += 1;
+                                continue;
+                            }
+                        }
+                        if mode == 0 {
+                            slot.stats[6] += 1
+                        }
+                        for d in &cell.draws {
+                            let g = &d.geometry;
+                            let test = !cell.key.always_visible && !map.dynamic.contains(&cell.key);
+                            let bounds = test.then_some((cell.bounds.lo, cell.bounds.hi));
+                            let count = if g.shared.is_some() {
+                                list.model(map, d, bounds);
+                                g.count
+                            } else {
+                                list.mesh(&map.local, bounds, |out| {
+                                    let stats =
+                                        map.append_indices(g, out, (mode == 0).then_some(&cut));
+                                    if mode == 0 {
+                                        slot.clusters += stats;
+                                    }
+                                })
+                            };
+                            slot.stats[[0, 11, 13][mode]] += count / 3 * d.count;
+                            if mode == 0 && d.count > 1 {
+                                slot.stats[10] += d.count
+                            }
                         }
                     }
                 }
             }
+            slot.stats[7 + mode] = list.prepare(&self.device, queue, slot, hiz.is_some());
+            slot.plan = Some(key);
         }
-        // Keep main, mirror and shadow allocations stable when a cached
-        // reflection or shadow skips a frame.
-        let slot = self.pass_index[mode];
-        if slot == self.streams[mode].len() {
-            self.streams[mode].push(Default::default());
+        slot.replay(pass, hiz);
+        for (total, n) in self.stats.iter_mut().zip(slot.stats) {
+            *total += n;
         }
-        self.stats[7 + mode] += list.draw(
-            &self.device,
-            queue,
-            &mut self.streams[mode][slot],
-            pass,
-            hiz,
-        );
-        self.pass_index[mode] += 1;
-        self.stats[2] = (self.resident_bytes() / 1024) as u32;
+        self.cluster_stats += slot.clusters;
+        if !hit {
+            self.stats[2] = (self.resident_bytes() / 1024) as u32;
+        }
     }
 }
 
