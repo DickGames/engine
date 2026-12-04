@@ -72,13 +72,32 @@ fn hidden(q:Query)->bool{
     let b=vec2<u32>(clamp((hi+1.+0.00001)*64.,vec2<f32>(0.),vec2<f32>(127.)));
     var l=min(a,b);
     var h=max(a,b);
+    var child_lo=l;
+    var child_hi=h;
     var w=128u;
     while(max(h.x-l.x,h.y-l.y)>7u){
+        child_lo=l;
+        child_hi=h;
         l=l/2u;h=h/2u;w=w/2u;
     }
     for(var y=l.y;y<=h.y;y++){
         for(var x=l.x;x<=h.x;x++){
-            if(pyramid[offset(w)+y*w+x]+0.00001>=nearest){return false;}
+            if(pyramid[offset(w)+y*w+x]+0.00001<nearest){continue;}
+            // A hole outside the candidate can spoil a coarse boundary tile.
+            // Refine just one level and require every overlapping child to
+            // prove occlusion. A failed interior tile already proves visibility
+            // cannot be ruled out because its maximum comes from a child.
+            if(w==128u){return false;}
+            let base=vec2<u32>(x,y)*2u;
+            let first=max(child_lo,base);
+            let last=min(child_hi,base+1u);
+            if(all(last-first==vec2<u32>(1u))){return false;}
+            let width=w*2u;
+            for(var cy=first.y;cy<=last.y;cy++){
+                for(var cx=first.x;cx<=last.x;cx++){
+                    if(!(pyramid[offset(width)+cy*width+cx]+0.00001<nearest)){return false;}
+                }
+            }
         }
     }
     return true;

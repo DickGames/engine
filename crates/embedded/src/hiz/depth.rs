@@ -188,5 +188,108 @@ fn live_triangle_depth() {
                 "samples={count} point={p:?}"
             );
         }
+        // Reuse the stored triangle. At width 16 the discarded pixel shares
+        // a coarse edge tile with both rectangles. At width 32 only the
+        // second rectangle touches that hole. The missing MSAA sample at
+        // x=74 lies inside both rectangles and must keep both visible.
+        for (left, hidden) in [(44.5, count == 1), (42.5, false)] {
+            assert!(hiz.begin(Mat4::IDENTITY, &[]));
+            let point = |x: f32| [x / 64. - 1., 1. - 41. / 113., 0.8, 0.];
+            hiz.queries.push(Query {
+                lo: point(left),
+                hi: point(80.5),
+                args: [3, 1, 1, 0],
+            });
+            hiz.countdown = 0;
+            let mut enc = device.create_command_encoder(&Default::default());
+            assert!(hiz.encode(&queue, &mut enc, Mat4::IDENTITY));
+            queue.submit([enc.finish()]);
+            hiz.after_submit();
+            device.poll(PollType::Wait).unwrap();
+            assert_eq!(
+                hiz.sample(),
+                [hidden as u32, hidden as u32, 1],
+                "samples={count} left={left}"
+            );
+        }
+        // One merged batch, no trusted blockers. The middle span must seed
+        // actual depth and reject both late neighbors. Exercise nonzero
+        // offsets for both mesh indices and instance placements.
+        use wgpu::util::DeviceExt;
+        let bytes = [0u32, 1, 2].repeat(4);
+        let data = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&bytes),
+            usage: BufferUsages::INDEX | BufferUsages::VERTEX,
+        });
+        for local in [true, false] {
+            hiz.use_solids = false;
+            assert!(hiz.begin(Mat4::IDENTITY, &[([-1., -1., 0.1], [1., 1., 0.2])]));
+            assert!(hiz.solids.is_empty());
+            let back = Some((
+                glam::Vec3::new(-0.6, 0.5, 0.8),
+                glam::Vec3::new(-0.5, 0.6, 0.9),
+            ));
+            let front = Some((glam::Vec3::new(-1., -1., 0.3), glam::Vec3::new(1., 1., 0.3)));
+            let n = if local { 3 } else { 1 };
+            hiz.push_batch(
+                local,
+                if local { [9, 1] } else { [3, 3] },
+                (&data, 0..12),
+                (&data, if local { 0..12 } else { 12..48 }),
+                (
+                    &data,
+                    if local { 12..48 } else { 0..12 },
+                    IndexFormat::Uint32,
+                ),
+                [(back, n), (front, n), (back, n)].into_iter(),
+            );
+            hiz.countdown = 0;
+            assert!(hiz.prepare(&queue, Mat4::IDENTITY));
+            assert_eq!(hiz.draw_count(), 3);
+            for (i, b) in hiz.bindings.iter().enumerate() {
+                assert_eq!(b.early, i == 1);
+                assert_eq!(b.counts, [3, 1]);
+                let start = 12 * (i as u64 + 1);
+                assert_eq!(
+                    if local { &b.indices } else { &b.instances },
+                    &(start..start + 12)
+                );
+            }
+            let mut enc = device.create_command_encoder(&Default::default());
+            for early in [true, false] {
+                if !early {
+                    hiz.encode_prepared(&mut enc);
+                }
+                let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(Operations {
+                            load: if early {
+                                LoadOp::Clear(1.)
+                            } else {
+                                LoadOp::Load
+                            },
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&pipeline);
+                if early {
+                    hiz.draw_early(&mut pass);
+                } else {
+                    hiz.draw(&mut pass);
+                }
+            }
+            queue.submit([enc.finish()]);
+            hiz.after_submit();
+            device.poll(PollType::Wait).unwrap();
+            assert_eq!(hiz.sample(), [2, 2, 3]);
+        }
     }
 }

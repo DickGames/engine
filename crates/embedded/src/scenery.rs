@@ -12,6 +12,7 @@ mod clusters;
 mod shadows;
 pub use clusters::ClusterStats;
 mod batches;
+mod pages;
 type Instance = [[f32; 4]; 5];
 
 /// Stable across detail levels. Always-visible cells (e.g. sky) bypass spatial culling.
@@ -54,6 +55,26 @@ impl Batch {
             (self.v.len() - 1) as u32
         });
         self.i.push(id);
+    }
+    fn packed(&self, kind: Primitive) -> Vec<crate::packed::PackedVertex> {
+        if kind == Primitive::Mesh {
+            return self.v.iter().map(|v| v.pack()).collect();
+        }
+        // Generated templates can differ only by the sign of a rounded zero
+        // or by a material already supplied by every placement. Keep the
+        // original material if even one placement uses the negative sentinel.
+        let overridden = self.instances.iter().all(|m| m[4][3] >= 0.);
+        self.v
+            .iter()
+            .map(|&mut_v| {
+                let mut v = mut_v;
+                v.pos = v.pos.map(|x| if x == 0. { 0. } else { x });
+                if overridden {
+                    v.surface = 0.;
+                }
+                v.pack()
+            })
+            .collect()
     }
     fn add(&mut self, kind: Primitive, src: &[Vertex]) {
         if kind == Primitive::Mesh {
@@ -322,6 +343,7 @@ impl<T> Templates<T> {
 pub struct Map {
     dynamic: HashSet<CellKey>,
     local: wgpu::Buffer,
+    slot: Option<pages::Slot>,
     clusters: Vec<clusters::Tree>,
     instances: Vec<u8>,
     groups: Vec<Group>,
@@ -329,13 +351,20 @@ pub struct Map {
     template_bytes: u64,
 }
 impl Map {
+    fn vertex_bytes(&self) -> u64 {
+        self.slot
+            .as_ref()
+            .map_or_else(|| self.local.size(), |s| s.range.end - s.range.start)
+    }
     fn local_bytes(&self) -> u64 {
-        self.local.size()
+        self.vertex_bytes()
             + self.instances.capacity() as u64
+            + (self.clusters.capacity() * std::mem::size_of::<clusters::Tree>()) as u64
             + self.clusters.iter().map(clusters::Tree::bytes).sum::<u64>()
     }
-    /// Standalone cost for conservative paging budgets. Includes each referenced
-    /// template once. Scene::resident_bytes deduplicates across maps.
+    /// Per-map payload including each referenced template once. Pooled maps
+    /// count occupied vertex bytes. Scene::geometry_gpu_bytes counts the full
+    /// page capacity once, including unused slots and shared templates.
     pub fn bytes(&self) -> u64 {
         self.local_bytes() + self.template_bytes
     }
@@ -395,7 +424,9 @@ impl Builder {
     }
 
     /// Supply triangle lists in world coordinates. Box and card instances share
-    /// one template per batch, including normals and material attributes.
+    /// one template per batch, including normals and finish. For both kinds
+    /// shaders must use the instance tint's fourth component as the surface
+    /// whenever it is nonnegative, falling back to the vertex surface otherwise.
     pub fn add(&mut self, key: CellKey, kind: Primitive, src: &[Vertex]) {
         self.append(key, kind, src, false);
     }
@@ -452,8 +483,26 @@ impl Builder {
         Ok(())
     }
 
-    fn upload(self, device: &wgpu::Device, templates: &mut Templates<Buffers>) -> Map {
-        let mut vertices = Vec::<u8>::new();
+    fn upload(
+        self,
+        device: &wgpu::Device,
+        templates: &mut Templates<Buffers>,
+        pool: Option<(&mut pages::Pool, &wgpu::Queue)>,
+    ) -> Map {
+        let stride = std::mem::size_of::<crate::packed::PackedVertex>() as u64;
+        let bytes = self
+            .cells
+            .values()
+            .filter_map(|c| c.primitives.get(&Primitive::Mesh))
+            .map(|b| b.v.len() as u64 * stride)
+            .sum::<u64>();
+        let allocation = pool.and_then(|(pages, queue)| {
+            pages
+                .reserve(device, bytes)
+                .map(|(slot, buffer)| (slot, buffer, queue))
+        });
+        let offset = allocation.as_ref().map_or(0, |(s, _, _)| s.range.start);
+        let mut vertices = Vec::<u8>::with_capacity(bytes as usize);
         let mut clusters = Vec::new();
         let mut instances = Vec::<u8>::new();
         let mut groups = BTreeMap::new();
@@ -474,7 +523,7 @@ impl Builder {
                 if b.i.is_empty() {
                     continue;
                 }
-                let packed: Vec<_> = b.v.iter().map(|v| v.pack()).collect();
+                let packed = b.packed(kind);
                 let bytes: &[u8] = bytemuck::cast_slice(&packed);
                 if kind != Primitive::Mesh {
                     models
@@ -493,7 +542,7 @@ impl Builder {
                     format: wgpu::IndexFormat::Uint32,
                     count: b.i.len() as u32,
                 };
-                let base = start / std::mem::size_of::<crate::packed::PackedVertex>() as u64;
+                let base = (offset + start) / stride;
                 clusters.push(clusters::Tree::build(
                     &b.v,
                     b.i,
@@ -557,14 +606,25 @@ impl Builder {
             group.bounds.include(bounds.hi);
             group.cells.push(Cell { key, bounds, draws });
         }
+        debug_assert_eq!(vertices.len() as u64, bytes);
+        let (local, slot) = if let Some((slot, page, queue)) = allocation {
+            queue.write_buffer(&page, offset, &vertices);
+            (page, Some(slot))
+        } else {
+            (
+                buffer(
+                    device,
+                    "Static vertices",
+                    &vertices,
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                None,
+            )
+        };
         Map {
             dynamic: self.dynamic,
-            local: buffer(
-                device,
-                "Static vertices",
-                &vertices,
-                wgpu::BufferUsages::VERTEX,
-            ),
+            local,
+            slot,
             clusters,
             instances,
             template_bytes,
@@ -628,6 +688,8 @@ pub struct Scene {
     device: wgpu::Device,
     templates: Templates<Buffers>,
     chunks: BTreeMap<usize, Map>,
+    pages: pages::Pool,
+    draw_order: Vec<usize>,
     scratch: [HashSet<CellKey>; 2],
     shadow: shadows::Selection,
     residency_changed: bool,
@@ -655,7 +717,7 @@ impl Scene {
         blockers: Vec<Blocker>,
     ) -> Self {
         let mut templates = Templates::new();
-        let base = base.upload(device, &mut templates);
+        let base = base.upload(device, &mut templates, None);
         templates.refresh(Buffers::bytes);
         Self {
             device: device.clone(),
@@ -665,6 +727,8 @@ impl Scene {
             mirror,
             blockers,
             chunks: BTreeMap::new(),
+            pages: Default::default(),
+            draw_order: vec![],
             scratch: Default::default(),
             shadow: Default::default(),
             streams: Default::default(),
@@ -681,11 +745,35 @@ impl Scene {
         }
     }
     pub fn insert(&mut self, id: usize, builder: Builder) {
-        let map = builder.upload(&self.device, &mut self.templates);
+        let map = builder.upload(&self.device, &mut self.templates, None);
+        self.replace(id, map);
+    }
+    /// Insert between submitted frames. Small streamed meshes share 2 MiB
+    /// vertex pages and one draw per visible page before any Hi-Z split.
+    /// Submit commands using an evicted map before reusing its slot, since
+    /// queue writes execute ahead of commands in the next submission.
+    pub fn insert_pooled(&mut self, queue: &wgpu::Queue, id: usize, builder: Builder) {
+        let map = builder.upload(
+            &self.device,
+            &mut self.templates,
+            Some((&mut self.pages, queue)),
+        );
+        self.replace(id, map);
+    }
+    fn replace(&mut self, id: usize, map: Map) {
         self.shadow.changed(&map.groups);
         if let Some(previous) = self.chunks.insert(id, map) {
             self.shadow.changed(&previous.groups);
+            if let Some(slot) = previous.slot {
+                self.pages.release(slot);
+            }
         }
+        // Keep maps sharing a vertex buffer adjacent. The pass builder joins
+        // their indices but preserves cell boundaries for GPU occlusion tests.
+        self.draw_order.clear();
+        self.draw_order.extend(self.chunks.keys().copied());
+        self.draw_order
+            .sort_unstable_by_key(|&id| (self.chunks[&id].slot.as_ref().map(|s| s.page), id));
         self.templates.refresh(Buffers::bytes);
         self.residency_changed = true;
     }
@@ -694,6 +782,10 @@ impl Scene {
             return false;
         };
         self.shadow.changed(&previous.groups);
+        if let Some(slot) = previous.slot {
+            self.pages.release(slot);
+        }
+        self.draw_order.retain(|&key| key != id);
         self.templates.refresh(Buffers::bytes);
         self.residency_changed = true;
         true
@@ -710,7 +802,13 @@ impl Scene {
     pub fn geometry_gpu_bytes(&self) -> u64 {
         self.templates.bytes
             + self.base.local.size()
-            + self.chunks.values().map(|m| m.local.size()).sum::<u64>()
+            + self.pages.bytes()
+            + self
+                .chunks
+                .values()
+                .filter(|m| m.slot.is_none())
+                .map(|m| m.local.size())
+                .sum::<u64>()
             + self
                 .streams
                 .iter()
@@ -723,7 +821,7 @@ impl Scene {
     pub fn geometry_cpu_bytes(&self) -> u64 {
         std::iter::once(&self.base)
             .chain(self.chunks.values())
-            .map(|m| m.local_bytes() - m.local.size())
+            .map(|m| m.local_bytes() - m.vertex_bytes())
             .sum::<u64>()
             + self
                 .templates
@@ -873,6 +971,8 @@ impl Scene {
             self.cluster_stats = clusters;
             return false;
         }
+        // One large batch may have been divided into foreground and late ranges.
+        self.stats[7] = old[7] + hiz.draw_count();
         early(enc, &self.main, hiz);
         hiz.encode_prepared(enc);
         true
@@ -896,8 +996,8 @@ impl Scene {
             2 if self.shadow.enabled() => (&self.shadow.detail, &self.shadow.proxies),
             _ => (&self.near, &self.proxies),
         };
-        for (streamed, map) in
-            std::iter::once((false, &self.base)).chain(self.chunks.values().map(|m| (true, m)))
+        for (streamed, map) in std::iter::once((false, &self.base))
+            .chain(self.draw_order.iter().map(|id| (true, &self.chunks[id])))
         {
             for group in &map.groups {
                 let tier = if !streamed {

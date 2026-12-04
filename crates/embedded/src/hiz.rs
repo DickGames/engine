@@ -1,9 +1,11 @@
-//! Current-frame hierarchical Z from live depth and authored opaque volumes. Requires compute
-//! and indexed indirect draws. No previous camera image or readback is used to
-//! decide visibility. The caller must supply only closed, permanently opaque
-//! blockers and opt moving or deforming cells out of static bounds tests.
+//! Current-frame hierarchical Z from arbitrary raster depth and optional
+//! authored opaque volumes. Requires compute and indexed indirect draws.
+//! Visibility never depends on a previous camera image or readback. Authored
+//! blockers must be closed and permanently opaque. Exclude moving or deforming
+//! cells from static bounds tests.
 mod compact;
 mod depth;
+mod seeds;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use std::{
@@ -70,6 +72,7 @@ fn project(inverse_transpose: Mat4, lo: Vec3, hi: Vec3) -> Option<Solid> {
     Some(planes)
 }
 
+#[derive(Clone)]
 struct Binding {
     local: bool,
     counts: [u32; 2],
@@ -165,6 +168,10 @@ pub struct HiZ {
     pending: Option<(Buffer, u32, u32)>,
     countdown: u8,
     pub enabled: bool,
+    /// Allow trusted opaque volumes to supplement raster depth (default true).
+    /// Set false for live geometry alone. Without a depth attachment this
+    /// causes the caller to fall back to normal drawing.
+    pub use_solids: bool,
 }
 impl HiZ {
     pub fn new(adapter: &Adapter, d: &Device) -> Option<Self> {
@@ -243,6 +250,7 @@ impl HiZ {
             pending: None,
             countdown: 0,
             enabled: true,
+            use_solids: true,
         })
     }
 
@@ -266,6 +274,9 @@ impl HiZ {
     pub fn sample(&self) -> [u32; 3] {
         self.sample.lock().unwrap().stats
     }
+    pub(crate) fn draw_count(&self) -> u32 {
+        self.bindings.len() as u32
+    }
     pub(crate) fn set_depth(&mut self, view: Option<&TextureView>) {
         if self.depth.as_ref().map(|d| &d.view) != view {
             self.depth = view.map(|v| depth::Depth::new(&self.device, v, &self.pyramid));
@@ -278,6 +289,9 @@ impl HiZ {
         self.solids.clear();
         if !self.enabled || !view.is_finite() {
             return false;
+        }
+        if !self.use_solids || blockers.is_empty() {
+            return self.depth.is_some();
         }
         let inv = view.as_dmat4().inverse().transpose().as_mat4();
         if !inv.is_finite() {
@@ -351,20 +365,8 @@ impl HiZ {
                 draws.next_power_of_two(),
             );
         }
-        // Seed depth from the largest local mesh batch. If the scene is
-        // entirely instanced use its largest template batch instead. These
-        // ranges have already contributed color and must bypass rejection.
         if self.depth.is_some() {
-            if let Some(b) = self
-                .bindings
-                .iter_mut()
-                .max_by_key(|b| (b.local, u64::from(b.counts[0]) * u64::from(b.counts[1])))
-            {
-                b.early = true;
-                for q in &mut self.queries[b.queries.start as usize..b.queries.end as usize] {
-                    q.args[2] = 0;
-                }
-            }
+            seeds::select(view, &mut self.bindings, &mut self.queries);
         }
         let inputs = compact::Inputs {
             device: &self.device,

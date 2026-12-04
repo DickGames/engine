@@ -5,6 +5,9 @@ use super::{Bounds, Geometry, Map, Vertex};
 use glam::{Mat4, Vec3, Vec4};
 use std::ops::Range;
 
+mod pages;
+use pages::Pages;
+
 const LEAF: usize = 64;
 const LIMIT: usize = 128;
 
@@ -21,6 +24,12 @@ pub struct ClusterStats {
     pub selected_triangles: u32,
     /// Reduction from accepted replacements alone, excluding frustum rejection.
     pub simplified_away: u32,
+    /// Accesses to packed index pages (a page may serve several ranges).
+    pub index_page_reads: u32,
+    /// Encoded index payload read by the CPU, excluding headers and GPU writes.
+    pub index_bytes: u32,
+    /// Accepted nodes using a deeper replacement than the first available cut.
+    pub progressive: u32,
 }
 impl std::ops::AddAssign for ClusterStats {
     fn add_assign(&mut self, rhs: Self) {
@@ -31,6 +40,32 @@ impl std::ops::AddAssign for ClusterStats {
         self.full_triangles += rhs.full_triangles;
         self.selected_triangles += rhs.selected_triangles;
         self.simplified_away += rhs.simplified_away;
+        self.index_page_reads += rhs.index_page_reads;
+        self.index_bytes += rhs.index_bytes;
+        self.progressive += rhs.progressive;
+    }
+}
+
+// Geometric displacement and interpolation changes accumulate across passes.
+// On a patch with identical attributes, changing its triangulation adds no
+// interpolation error. Keep a single proximity guard for its longest collapse
+// instead of charging the same flat patch again at each ancestor.
+#[derive(Default, Clone, Copy)]
+struct Error {
+    cumulative: f32,
+    uniform_edge: f32,
+}
+impl Error {
+    fn total(self) -> f32 {
+        self.cumulative + self.uniform_edge
+    }
+    fn parallel(&mut self, other: Self) {
+        self.cumulative = self.cumulative.max(other.cumulative);
+        self.uniform_edge = self.uniform_edge.max(other.uniform_edge);
+    }
+    fn then(&mut self, other: Self) {
+        self.cumulative += other.cumulative;
+        self.uniform_edge = self.uniform_edge.max(other.uniform_edge);
     }
 }
 
@@ -38,19 +73,28 @@ struct Node {
     bounds: Bounds,
     full: Range<usize>,
     children: Option<[usize; 2]>,
-    replacement: Option<(Range<usize>, f32)>,
+    levels: Range<usize>,
 }
 #[derive(Default)]
 pub(super) struct Tree {
+    indices: Pages,
+    nodes: Box<[Node]>,
+    levels: Box<[(Range<usize>, Error)]>,
+}
+#[derive(Default)]
+struct Builder {
     indices: Vec<u32>,
     nodes: Vec<Node>,
+    levels: Vec<(Range<usize>, Error)>,
 }
 impl Tree {
     pub(super) fn bytes(&self) -> u64 {
-        (self.indices.capacity() * 4 + self.nodes.capacity() * std::mem::size_of::<Node>()) as u64
+        (self.indices.bytes()
+            + std::mem::size_of_val(&*self.nodes)
+            + std::mem::size_of_val(&*self.levels)) as u64
     }
     pub(super) fn build(v: &[Vertex], mut indices: Vec<u32>, base: u32, spatial: bool) -> Self {
-        let mut tree = Self::default();
+        let mut tree = Builder::default();
         if spatial && indices.len() >= 3 * 16 {
             let faces: &mut [[u32; 3]] = bytemuck::cast_slice_mut(&mut indices);
             let mut scratch = Scratch {
@@ -62,11 +106,33 @@ impl Tree {
         } else {
             tree.indices = indices;
         }
-        for i in &mut tree.indices {
-            *i += base
+        Self {
+            indices: Pages::pack(&tree.indices, base),
+            nodes: tree.nodes.into_boxed_slice(),
+            levels: tree.levels.into_boxed_slice(),
         }
-        tree.indices.shrink_to_fit();
-        tree
+    }
+}
+
+impl Builder {
+    // Carry the coarsest valid cut through internal nodes even when they
+    // have no replacement of their own. Rejoining siblings unlocks interior
+    // edges that had to stay fixed while those siblings were independent.
+    fn gather(&self, id: usize, out: &mut Vec<u32>, error: &mut Error) -> bool {
+        let node = &self.nodes[id];
+        let range = if let Some((range, e)) = self.levels[node.levels.clone()].last() {
+            error.parallel(*e);
+            range
+        } else if let Some([a, b]) = node.children {
+            return self.gather(a, out, error) && self.gather(b, out, error);
+        } else {
+            &node.full
+        };
+        if out.len() + range.len() > 6 * LIMIT {
+            return false;
+        }
+        out.extend_from_slice(&self.indices[range.clone()]);
+        true
     }
 
     fn build_node(
@@ -85,7 +151,7 @@ impl Tree {
         }
         let full = start..start + 3 * faces.len();
         source.clear();
-        let mut inherited = 0f32;
+        let mut inherited = Error::default();
         let children = if faces.len() > LEAF {
             let extent = bounds.hi - bounds.lo;
             let axis = if extent.x >= extent.y && extent.x >= extent.z {
@@ -104,16 +170,11 @@ impl Tree {
                 self.build_node(v, b, start + 3 * mid, scratch, source),
             ];
             source.clear();
-            let cuts = pair.map(|i| {
-                let n = &self.nodes[i];
-                n.replacement.clone().unwrap_or((n.full.clone(), 0.))
-            });
-            // Nodes with no small representation remain pure traversal nodes.
-            if cuts.iter().map(|(r, _)| r.len()).sum::<usize>() <= 6 * LIMIT {
-                for (r, e) in cuts {
-                    inherited = inherited.max(e);
-                    source.extend_from_slice(&self.indices[r]);
-                }
+            if !pair
+                .into_iter()
+                .all(|id| self.gather(id, source, &mut inherited))
+            {
+                source.clear();
             }
             Some(pair)
         } else {
@@ -122,28 +183,42 @@ impl Tree {
             source.extend_from_slice(data);
             None
         };
-        let replacement = if !source.is_empty() {
-            let old = source.len();
-            let error = scratch.reduce(v, source);
-            if source.len() < old && source.len() <= 3 * LIMIT {
-                let first = self.indices.len();
-                self.indices.extend_from_slice(source);
-                Some((first..self.indices.len(), inherited + error))
-            } else {
-                None
+        // A pass only touches disjoint fans. Rebuild adjacency between
+        // passes and add their error bounds. Retain intermediate cuts when
+        // each saves >=20% over the last, bounding duplicate index storage.
+        let first_level = self.levels.len();
+        let mut previous = source.len();
+        for _ in 0..5 {
+            if source.len() < 9 {
+                break;
             }
-        } else {
-            None
-        };
+            let old = source.len();
+            inherited.then(scratch.reduce(v, source));
+            if source.len() == old {
+                break;
+            }
+            if source.len() > 3 * LIMIT {
+                continue;
+            }
+            if self.levels.len() > first_level && source.len() * 5 > previous * 4 {
+                continue;
+            }
+            previous = source.len();
+            let first = self.indices.len();
+            self.indices.extend_from_slice(source);
+            self.levels.push((first..self.indices.len(), inherited));
+        }
         self.nodes.push(Node {
             bounds,
             full,
             children,
-            replacement,
+            levels: first_level..self.levels.len(),
         });
         self.nodes.len() - 1
     }
+}
 
+impl Tree {
     fn emit(&self, id: usize, view: &Cut, out: &mut Vec<u32>, stats: &mut ClusterStats) {
         let n = &self.nodes[id];
         stats.visited += 1;
@@ -151,12 +226,18 @@ impl Tree {
             stats.culled += 1;
             return;
         }
-        if let Some((range, error)) = &n.replacement {
+        if !n.levels.is_empty() {
             let mid = (n.bounds.lo + n.bounds.hi) * 0.5;
             let half = (n.bounds.hi - n.bounds.lo) * 0.5;
             let nearest = view.w.dot(mid.extend(1.)) - view.w.truncate().abs().dot(half);
-            if nearest > 0. && error * view.scale <= nearest {
-                out.extend_from_slice(&self.indices[range.clone()]);
+            if let Some((level, (range, _))) = self.levels[n.levels.clone()]
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, (_, error))| nearest > 0. && error.total() * view.scale <= nearest)
+            {
+                self.indices.append(range.clone(), out, stats);
+                stats.progressive += u32::from(level > 0);
                 stats.selected += 1;
                 stats.simplified += 1;
                 stats.simplified_away += ((n.full.len() - range.len()) / 3) as u32;
@@ -168,7 +249,7 @@ impl Tree {
                 self.emit(child, view, out, stats)
             }
         } else {
-            out.extend_from_slice(&self.indices[n.full.clone()]);
+            self.indices.append(n.full.clone(), out, stats);
             stats.selected += 1;
         }
     }
@@ -201,7 +282,8 @@ impl Map {
         let tree = &self.clusters[geometry.cluster_id.expect("local mesh")];
         let mut stats = ClusterStats::default();
         let Some(cut) = cut.filter(|_| !tree.nodes.is_empty()) else {
-            out.extend_from_slice(&tree.indices[..geometry.count as usize]);
+            tree.indices
+                .append(0..geometry.count as usize, out, &mut stats);
             return stats;
         };
         let start = out.len();
@@ -224,7 +306,7 @@ struct Scratch {
     changed: Vec<bool>,
 }
 impl Scratch {
-    fn reduce(&mut self, v: &[Vertex], idx: &mut Vec<u32>) -> f32 {
+    fn reduce(&mut self, v: &[Vertex], idx: &mut Vec<u32>) -> Error {
         self.touched.clear();
         self.changed.clear();
         self.changed.resize(idx.len() / 3, false);
@@ -237,7 +319,7 @@ impl Scratch {
             self.next.push(*head);
             *head = j;
         }
-        let mut error = 0f32;
+        let mut error = Error::default();
         for &i in &self.touched {
             let mut j = std::mem::replace(&mut self.heads[i as usize], usize::MAX);
             let mut fan = [(0usize, 0u32, 0u32); 16];
@@ -255,7 +337,7 @@ impl Scratch {
             let Some((target, e)) = collapse(v, i, fan) else {
                 continue;
             };
-            error = error.max(e);
+            error.parallel(e);
             for &(j, _, _) in fan.iter() {
                 self.changed[j / 3] = true;
                 idx[j] = target;
@@ -275,7 +357,7 @@ impl Scratch {
     }
 }
 
-fn collapse(v: &[Vertex], i: u32, fan: &mut [(usize, u32, u32)]) -> Option<(u32, f32)> {
+fn collapse(v: &[Vertex], i: u32, fan: &mut [(usize, u32, u32)]) -> Option<(u32, Error)> {
     for k in 0..fan.len() {
         let end = fan[k].2;
         if fan[..=k].iter().any(|&(_, a, _)| a == end) {
@@ -289,6 +371,7 @@ fn collapse(v: &[Vertex], i: u32, fan: &mut [(usize, u32, u32)]) -> Option<(u32,
     }
     let center = v[i as usize];
     let pos = |j: u32| Vec3::from(v[j as usize].pos) - Vec3::from(center.pos);
+    let mut uniform = true;
     let mut normal = Vec3::ZERO;
     for &(_, a, b) in fan.iter() {
         let p = v[a as usize];
@@ -299,6 +382,7 @@ fn collapse(v: &[Vertex], i: u32, fan: &mut [(usize, u32, u32)]) -> Option<(u32,
         {
             return None;
         }
+        uniform &= p.color == center.color && p.normal == center.normal;
         normal += pos(a).cross(pos(b));
     }
     let normal = normal.try_normalize()?;
@@ -315,16 +399,30 @@ fn collapse(v: &[Vertex], i: u32, fan: &mut [(usize, u32, u32)]) -> Option<(u32,
     // Both triangulations cover the same projected polygon. Its thickness
     // bounds geometric deviation. Charge a small edge term even on flat
     // patches to delay changes to interpolated paint and normals close up.
-    let mut best = None;
+    let mut best: Option<(u32, Error)> = None;
     for &(_, target, _) in fan.iter() {
         let p = pos(target);
         if fan.iter().any(|&(_, a, b)| {
-            a != target && b != target && normal.dot((pos(a) - p).cross(pos(b) - p)) <= 1e-12
+            if a == target || b == target {
+                return false;
+            }
+            let old = pos(a).cross(pos(b));
+            let new = (pos(a) - p).cross(pos(b) - p);
+            // Multiple collapses can rotate a narrow face past the original
+            // surface even while its projection on the fan plane stays positive.
+            let reference = Vec3::from(center.normal);
+            normal.dot(new) <= 1e-12
+                || old.dot(new) <= 0.
+                || old.dot(reference) * new.dot(reference) <= 0.
         }) {
             continue;
         }
-        let e = high - low + 0.025 * p.length();
-        if best.is_none_or(|(_, old)| e < old) {
+        let edge = 0.025 * p.length();
+        let e = Error {
+            cumulative: high - low + if uniform { 0. } else { edge },
+            uniform_edge: if uniform { edge } else { 0. },
+        };
+        if best.is_none_or(|(_, old)| e.total() < old.total()) {
             best = Some((target, e))
         }
     }
@@ -369,6 +467,12 @@ mod tests {
         edges.retain(|_, n| *n != 0);
         edges
     }
+    fn decoded(tree: &Tree, range: Range<usize>) -> Vec<u32> {
+        let mut out = vec![];
+        tree.indices
+            .append(range, &mut out, &mut ClusterStats::default());
+        out
+    }
     fn cut(tree: &Tree, view: Mat4, height: u32) -> (Vec<u32>, ClusterStats) {
         let mut out = vec![];
         let mut stats = ClusterStats::default();
@@ -399,14 +503,67 @@ mod tests {
             if node.children.is_none() {
                 assert!(node.full.len() <= 3 * LEAF)
             }
-            if let Some((range, _)) = &node.replacement {
+            for (range, _) in &tree.levels[node.levels.clone()] {
                 assert!(range.len() <= 3 * LIMIT);
                 assert_eq!(
-                    boundary(&tree.indices[range.clone()]),
-                    boundary(&tree.indices[node.full.clone()])
+                    boundary(&decoded(&tree, range.clone())),
+                    boundary(&decoded(&tree, node.full.clone()))
                 );
             }
         }
+    }
+
+    #[test]
+    fn progressive_cuts_refine_monotonically_and_only_decode_selected_ranges() {
+        let (v, idx) = grid(32);
+        let tree = Tree::build(&v, idx.clone(), 0, true);
+        assert!(tree.nodes.iter().any(|n| n.levels.len() > 1));
+        for n in &tree.nodes {
+            for pair in tree.levels[n.levels.clone()].windows(2) {
+                assert!(pair[0].0.len() > pair[1].0.len());
+                assert!(pair[0].1.total() <= pair[1].1.total());
+            }
+        }
+        let mut sizes = vec![];
+        let mut progressive = 0;
+        for height in [8, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192] {
+            let (out, stats) = cut(&tree, Mat4::IDENTITY, height);
+            assert_eq!(boundary(&out), boundary(&idx));
+            assert!(stats.index_page_reads > 0);
+            assert!(stats.index_bytes as usize <= out.len() * 2);
+            assert_eq!(stats.simplified_away as usize, (idx.len() - out.len()) / 3);
+            progressive += stats.progressive;
+            sizes.push(out.len() / 3);
+        }
+        let bytes = tree.bytes() + std::mem::size_of::<Tree>() as u64;
+        println!("32x32 grid, tree bytes {bytes}, selected triangles {sizes:?}");
+        // Crossing former sibling boundaries must unlock interior reductions.
+        assert!(sizes[0] < idx.len() / 3 / 4);
+        assert!(progressive > 0);
+        assert!(sizes.is_sorted());
+        assert_eq!(sizes.last().copied(), Some(idx.len() / 3));
+        sizes.dedup();
+        assert!(sizes.len() >= 4);
+    }
+
+    #[test]
+    fn mixed_cuts_preserve_seams_on_a_curved_surface() {
+        let (mut v, idx) = grid(24);
+        for p in &mut v {
+            p.pos[2] = 0.5 + 0.07 * (p.pos[0] * 9.).sin() * (p.pos[1] * 6.).cos();
+        }
+        let tree = Tree::build(&v, idx.clone(), 0, true);
+        let mut mixed = false;
+        for height in [32, 64, 128, 256, 512, 1024] {
+            let (out, s) = cut(&tree, Mat4::IDENTITY, height);
+            assert_eq!(boundary(&out), boundary(&idx));
+            mixed |= s.simplified > 0 && s.simplified < s.selected;
+            for f in out.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(v[f[i] as usize].pos));
+                assert!((b - a).cross(c - a).z > 0.);
+            }
+        }
+        assert!(mixed);
     }
 
     #[test]
@@ -418,6 +575,7 @@ mod tests {
         let (outside, s) = cut(&tree, Mat4::from_translation(Vec3::Y * 2.), 900);
         assert!(outside.is_empty());
         assert_eq!((s.visited, s.culled), (1, 1));
+        assert_eq!((s.index_page_reads, s.index_bytes), (0, 0));
     }
 
     #[test]
@@ -430,7 +588,7 @@ mod tests {
         assert_eq!(cut(&tree, Mat4::IDENTITY, 1).0.len(), idx.len());
         let tree = Tree::build(&v, idx.clone(), 0, false);
         assert!(tree.nodes.is_empty());
-        assert_eq!(tree.indices, idx);
+        assert_eq!(decoded(&tree, 0..idx.len()), idx);
     }
 
     #[test]
