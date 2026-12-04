@@ -1,0 +1,249 @@
+//! Each encoded pass owns its streams until submission. Queue writes happen
+//! before the entire command buffer, including both independent reflections.
+use super::*;
+use wgpu::{Buffer, BufferUsages as Usage};
+
+#[derive(Default)]
+struct Stream {
+    gpu: Option<Buffer>,
+    previous: Vec<u8>,
+}
+impl Stream {
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        data: &[u8],
+        usage: Usage,
+        compute: bool,
+    ) -> &Buffer {
+        let usage = usage
+            | Usage::COPY_DST
+            | if compute {
+                Usage::STORAGE
+            } else {
+                Usage::empty()
+            };
+        let len = data.len().max(4) as u64;
+        if self.gpu.as_ref().is_none_or(|b| {
+            b.size() < len || b.usage() != usage || b.size() > len.saturating_mul(4).max(256 * 1024)
+        }) {
+            self.gpu = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Visible scenery"),
+                size: len.next_multiple_of(65536),
+                usage,
+                mapped_at_creation: false,
+            }));
+            self.previous.clear();
+        }
+        let gpu = self.gpu.as_ref().unwrap();
+        if data != self.previous {
+            if let Some(range) = changed_range(&self.previous, data) {
+                queue.write_buffer(gpu, range.start as u64, &data[range.clone()]);
+                self.previous.resize(data.len(), 0);
+                self.previous[range.clone()].copy_from_slice(&data[range]);
+            }
+            self.previous.truncate(data.len());
+            if self.previous.capacity() > data.len().saturating_mul(4).max(262144) {
+                self.previous.shrink_to_fit();
+            }
+        }
+        gpu
+    }
+}
+
+// One aligned queue write. Skip unchanged pages at either end, including
+// frames that simply drop a suffix of the previous visible list.
+fn changed_range(old: &[u8], new: &[u8]) -> Option<Range<usize>> {
+    const PAGE: usize = 4096;
+    let mut pages = new.chunks(PAGE).enumerate().filter(|(i, page)| {
+        let start = i * PAGE;
+        old.get(start..start + page.len()) != Some(*page)
+    });
+    let start = pages.next()?.0 * PAGE;
+    let end = pages
+        .next_back()
+        .map_or(start + PAGE, |(i, _)| (i + 1) * PAGE);
+    Some(start..end.min(new.len()))
+}
+
+#[derive(Default)]
+pub(super) struct Streams {
+    idle: u8,
+    indices: Stream,
+    instances: Stream,
+}
+impl Streams {
+    pub(super) fn recent(&mut self) -> bool {
+        self.idle += 1;
+        self.idle <= 120
+    }
+    pub(super) fn cpu_bytes(&self) -> u64 {
+        (self.indices.previous.capacity() + self.instances.previous.capacity()) as u64
+    }
+    pub(super) fn gpu_bytes(&self) -> u64 {
+        [&self.indices, &self.instances]
+            .into_iter()
+            .map(|s| s.gpu.as_ref().map_or(0, Buffer::size))
+            .sum()
+    }
+}
+
+struct Span {
+    bounds: Option<(Vec3, Vec3)>,
+    count: u32,
+}
+struct ModelDraw<'a> {
+    geometry: &'a Geometry,
+    parts: Vec<(Span, &'a [u8])>,
+}
+enum Source<'a> {
+    Local(&'a Buffer, Range<u64>),
+    Shared(&'a Geometry, Range<u64>),
+}
+#[derive(Default)]
+pub(super) struct List<'a> {
+    indices: Vec<u32>,
+    local: Vec<(Source<'a>, Vec<Span>)>,
+    models: Vec<ModelDraw<'a>>,
+    lookup: HashMap<*const Buffers, usize>,
+}
+impl<'a> List<'a> {
+    pub(super) fn mesh(
+        &mut self,
+        vertex: &'a Buffer,
+        bounds: Option<(Vec3, Vec3)>,
+        append: impl FnOnce(&mut Vec<u32>),
+    ) -> u32 {
+        let start = self.indices.len();
+        append(&mut self.indices);
+        let count = (self.indices.len() - start) as u32;
+        if count == 0 {
+            return 0;
+        }
+        if !matches!(self.local.last(), Some((Source::Local(v, _), _)) if *v == vertex) {
+            self.local
+                .push((Source::Local(vertex, start as u64 * 4..0), vec![]));
+        }
+        let (Source::Local(_, range), spans) = self.local.last_mut().unwrap() else {
+            unreachable!()
+        };
+        range.end = self.indices.len() as u64 * 4;
+        spans.push(Span { bounds, count });
+        count
+    }
+    pub(super) fn model(&mut self, map: &'a Map, d: &'a Draw, bounds: Option<(Vec3, Vec3)>) {
+        let geometry = &d.geometry;
+        let id = Arc::as_ptr(geometry.shared.as_ref().unwrap());
+        let i = *self.lookup.entry(id).or_insert_with(|| {
+            self.models.push(ModelDraw {
+                geometry,
+                parts: vec![],
+            });
+            self.models.len() - 1
+        });
+        self.models[i].parts.push((
+            Span {
+                bounds,
+                count: d.count,
+            },
+            &map.instances[d.instances.start as usize..d.instances.end as usize],
+        ));
+    }
+    pub(super) fn draw(
+        mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        streams: &mut Streams,
+        mut pass: Option<&mut wgpu::RenderPass<'_>>,
+        mut hiz: Option<&mut crate::hiz::HiZ>,
+    ) -> u32 {
+        streams.idle = 0;
+        let mut placements = bytemuck::bytes_of(&pack_instance(UNIT)).to_vec();
+        let unit = 0..placements.len() as u64;
+        for model in self.models {
+            let start = placements.len() as u64;
+            let spans = model
+                .parts
+                .into_iter()
+                .map(|(span, data)| {
+                    placements.extend_from_slice(data);
+                    span
+                })
+                .collect();
+            self.local.push((
+                Source::Shared(model.geometry, start..placements.len() as u64),
+                spans,
+            ));
+        }
+        let indices = streams.indices.upload(
+            device,
+            queue,
+            bytemuck::cast_slice(&self.indices),
+            Usage::INDEX,
+            hiz.is_some(),
+        );
+        let instances =
+            streams
+                .instances
+                .upload(device, queue, &placements, Usage::VERTEX, hiz.is_some());
+        let calls = self.local.len() as u32;
+        for (source, spans) in self.local {
+            let (local, vertex, index, instance, counts) = match source {
+                Source::Local(v, r) => {
+                    let n = ((r.end - r.start) / 4) as u32;
+                    (
+                        true,
+                        (v, 0..v.size()),
+                        (indices, r, wgpu::IndexFormat::Uint32),
+                        (instances, unit.clone()),
+                        [n, 1],
+                    )
+                }
+                Source::Shared(g, r) => {
+                    let b = g.shared.as_ref().unwrap();
+                    let n = ((r.end - r.start) / unit.end) as u32;
+                    (
+                        false,
+                        (&b.vertices, g.vertices.clone()),
+                        (&b.indices, g.indices.clone(), g.format),
+                        (instances, r),
+                        [g.count, n],
+                    )
+                }
+            };
+            if let Some(h) = hiz.as_deref_mut() {
+                h.push_batch(
+                    local,
+                    counts,
+                    vertex,
+                    instance,
+                    index,
+                    spans.into_iter().map(|s| (s.bounds, s.count)),
+                );
+            } else if let Some(p) = pass.as_deref_mut() {
+                p.set_vertex_buffer(0, vertex.0.slice(vertex.1));
+                p.set_vertex_buffer(1, instance.0.slice(instance.1));
+                p.set_index_buffer(index.0.slice(index.1), index.2);
+                p.draw_indexed(0..counts[0], 0, 0..counts[1]);
+            }
+        }
+        calls
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn updates_only_changed_pages_and_truncates_without_upload() {
+        let old = vec![0; 16384];
+        assert_eq!(changed_range(&old, &old[..1024]), None);
+        let mut new = old.clone();
+        new[5000] = 1;
+        assert_eq!(changed_range(&old, &new), Some(4096..8192));
+        new[12288] = 2;
+        assert_eq!(changed_range(&old, &new[..12292]), Some(4096..12292));
+        assert_eq!(changed_range(&old[..8192], &old), Some(8192..16384));
+    }
+}

@@ -19,3 +19,30 @@ test('equal hashes, cancellation during decode, stale errors and bounded uploads
   assert.equal(loader.pending.size,0)
   delete globalThis.document
 })
+test('preview stays visible through failed refinement and is removed on eviction',async t=>{
+  const scripts=[],ops=[1],installed=[],retry=[]
+  globalThis.document={createElement:()=>({dataset:{},remove(){}}),head:{append:s=>scripts.push(s)}}
+  t.after(()=>delete globalThis.document)
+  const loader=regionLoader({regions:[{sha:'full',coarse:{sha:'small'}}],url:r=>r.sha,
+    decode:async x=>x,next:()=>ops.shift(),retry:id=>retry.push(id),
+    preview:()=>!loader.loaded.size,installPreview:(id,x)=>installed.push(x),install:(id,x)=>installed.push(x)})
+  async function deliver(hash){
+    document.currentScript=scripts.at(-1)
+    assert.equal(document.currentScript.src,hash)
+    await loader.receive(hash,hash)
+    loader.pump()
+  }
+  loader.pump()
+  await deliver('small')
+  assert(loader.previews.has(0))
+  ops.push(1);loader.pump()
+  scripts.at(-1).onerror()
+  assert.deepEqual(retry,[0])
+  assert(loader.loaded.has(0)&&loader.previews.has(0))
+  ops.push(1);loader.pump()
+  await deliver('full')
+  assert.deepEqual(installed,['small','full'])
+  assert.equal(loader.previews.size+loader.failed.size,0)
+  ops.push(-1);loader.pump()
+  assert.equal(loader.loaded.size,0)
+})

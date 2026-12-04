@@ -1,7 +1,9 @@
-//! Current-frame hierarchical Z for authored opaque volumes. Requires compute
+//! Current-frame hierarchical Z from live depth and authored opaque volumes. Requires compute
 //! and indexed indirect draws. No previous camera image or readback is used to
 //! decide visibility. The caller must supply only closed, permanently opaque
 //! blockers and opt moving or deforming cells out of static bounds tests.
+mod compact;
+mod depth;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use std::{
@@ -69,6 +71,11 @@ fn project(inverse_transpose: Mat4, lo: Vec3, hi: Vec3) -> Option<Solid> {
 }
 
 struct Binding {
+    local: bool,
+    counts: [u32; 2],
+    queries: Range<u32>,
+    early: bool,
+    indirect: Option<(Buffer, u64)>,
     vertex: Buffer,
     vertices: Range<u64>,
     instance: Buffer,
@@ -140,6 +147,7 @@ struct Sample {
 /// One instance per view. Encode, draw and submit before preparing another view.
 /// Call after_submit after submitting to enable occasional asynchronous telemetry.
 pub struct HiZ {
+    depth: Option<depth::Depth>,
     device: Device,
     layout: BindGroupLayout,
     cover: ComputePipeline,
@@ -151,6 +159,8 @@ pub struct HiZ {
     solids: Vec<Solid>,
     queries: Vec<Query>,
     bindings: Vec<Binding>,
+    compact: [compact::Compact; 2],
+    pack: ComputePipeline,
     sample: Arc<Mutex<Sample>>,
     pending: Option<(Buffer, u32, u32)>,
     countdown: u8,
@@ -208,6 +218,7 @@ impl HiZ {
         let pyramid = buffer(d, "Hi-Z max depth", 21845 * 4, BufferUsages::STORAGE);
         let storage = Storage::new(d, &layout, &frame, &pyramid, 64, 512);
         Some(Self {
+            depth: None,
             device: d.clone(),
             layout,
             cover: make("cover"),
@@ -219,6 +230,15 @@ impl HiZ {
             solids: vec![],
             queries: vec![],
             bindings: vec![],
+            compact: Default::default(),
+            pack: d.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("Compact visible scenery"),
+                layout: None,
+                module: &d.create_shader_module(include_wgsl!("hiz/compact.wgsl")),
+                entry_point: Some("compact"),
+                compilation_options: Default::default(),
+                cache: None,
+            }),
             sample: Default::default(),
             pending: None,
             countdown: 0,
@@ -226,12 +246,34 @@ impl HiZ {
         })
     }
 
-    /// Last asynchronous sample: rejected draws, rejected triangles, tested draws.
+    /// Persistent GPU buffer capacity in bytes, including both compaction
+    /// streams. Excludes the caller's depth attachment and geometry, transient
+    /// telemetry readbacks, and driver allocations.
+    pub fn scratch_bytes(&self) -> u64 {
+        self.frame.size()
+            + self.pyramid.size()
+            + self.storage.solids.size()
+            + self.storage.queries.size()
+            + self.storage.commands.size()
+            + self
+                .compact
+                .iter()
+                .map(compact::Compact::scratch_bytes)
+                .sum::<u64>()
+    }
+
+    /// Last asynchronous sample: rejected spans, rejected triangles, candidate spans.
     pub fn sample(&self) -> [u32; 3] {
         self.sample.lock().unwrap().stats
     }
+    pub(crate) fn set_depth(&mut self, view: Option<&TextureView>) {
+        if self.depth.as_ref().map(|d| &d.view) != view {
+            self.depth = view.map(|v| depth::Depth::new(&self.device, v, &self.pyramid));
+        }
+    }
     pub(crate) fn begin(&mut self, view: Mat4, blockers: &[([f32; 3], [f32; 3])]) -> bool {
         self.bindings.clear();
+        self.compact.iter_mut().for_each(compact::Compact::clear);
         self.queries.clear();
         self.solids.clear();
         if !self.enabled || !view.is_finite() {
@@ -246,23 +288,34 @@ impl HiZ {
                 .iter()
                 .filter_map(|&(a, b)| project(inv, a.into(), b.into())),
         );
-        !self.solids.is_empty()
+        self.depth.is_some() || !self.solids.is_empty()
     }
-    pub(crate) fn push(
+    pub(crate) fn push_batch(
         &mut self,
-        bounds: Option<(Vec3, Vec3)>,
+        local: bool,
         counts: [u32; 2],
         vertex: (&Buffer, Range<u64>),
         instance: (&Buffer, Range<u64>),
         index: (&Buffer, Range<u64>, IndexFormat),
+        spans: impl Iterator<Item = (Option<(Vec3, Vec3)>, u32)>,
     ) {
-        let (lo, hi) = bounds.unwrap_or_default();
-        self.queries.push(Query {
-            lo: lo.extend(0.).to_array(),
-            hi: hi.extend(0.).to_array(),
-            args: [counts[0], counts[1], bounds.is_some() as u32, 0],
-        });
+        let start = self.queries.len() as u32;
+        for (bounds, count) in spans {
+            let (lo, hi) = bounds.unwrap_or_default();
+            let mut args = [counts[0], counts[1], bounds.is_some() as u32, 0];
+            args[usize::from(!local)] = count;
+            self.queries.push(Query {
+                lo: lo.extend(0.).to_array(),
+                hi: hi.extend(0.).to_array(),
+                args,
+            });
+        }
         self.bindings.push(Binding {
+            local,
+            counts,
+            queries: start..self.queries.len() as u32,
+            early: false,
+            indirect: None,
             vertex: vertex.0.clone(),
             vertices: vertex.1,
             instance: instance.0.clone(),
@@ -273,6 +326,13 @@ impl HiZ {
         });
     }
     pub(crate) fn encode(&mut self, queue: &Queue, enc: &mut CommandEncoder, view: Mat4) -> bool {
+        if !self.prepare(queue, view) {
+            return false;
+        }
+        self.encode_prepared(enc);
+        true
+    }
+    pub(crate) fn prepare(&mut self, queue: &Queue, view: Mat4) -> bool {
         let boxes = self.solids.len() as u64;
         let draws = self.queries.len() as u64;
         if draws == 0
@@ -291,6 +351,33 @@ impl HiZ {
                 draws.next_power_of_two(),
             );
         }
+        // Seed depth from the largest local mesh batch. If the scene is
+        // entirely instanced use its largest template batch instead. These
+        // ranges have already contributed color and must bypass rejection.
+        if self.depth.is_some() {
+            if let Some(b) = self
+                .bindings
+                .iter_mut()
+                .max_by_key(|b| (b.local, u64::from(b.counts[0]) * u64::from(b.counts[1])))
+            {
+                b.early = true;
+                for q in &mut self.queries[b.queries.start as usize..b.queries.end as usize] {
+                    q.args[2] = 0;
+                }
+            }
+        }
+        let inputs = compact::Inputs {
+            device: &self.device,
+            queue,
+            pipeline: &self.pack,
+            visibility: &self.storage.commands,
+            queries: &self.queries,
+        };
+        for (i, stream) in self.compact.iter_mut().enumerate() {
+            if !stream.prepare(&inputs, &mut self.bindings, i == 0) {
+                return false;
+            }
+        }
         queue.write_buffer(
             &self.frame,
             0,
@@ -299,12 +386,18 @@ impl HiZ {
                 counts: [boxes as u32, draws as u32, 0, 0],
             }),
         );
-        queue.write_buffer(&self.storage.solids, 0, bytemuck::cast_slice(&self.solids));
+        if boxes > 0 {
+            queue.write_buffer(&self.storage.solids, 0, bytemuck::cast_slice(&self.solids));
+        }
         queue.write_buffer(
             &self.storage.queries,
             0,
             bytemuck::cast_slice(&self.queries),
         );
+        true
+    }
+    pub(crate) fn encode_prepared(&mut self, enc: &mut CommandEncoder) {
+        let draws = self.queries.len() as u64;
         {
             let mut p = enc.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("Conservative Hi-Z"),
@@ -313,12 +406,20 @@ impl HiZ {
             p.set_bind_group(0, &self.storage.group, &[]);
             p.set_pipeline(&self.cover);
             p.dispatch_workgroups(16, 16, 1);
+            if let Some(depth) = &self.depth {
+                depth.merge(&mut p);
+                p.set_bind_group(0, &self.storage.group, &[]);
+            }
             p.set_pipeline(&self.reduce);
             for w in [64, 32, 16, 8, 4, 2, 1] {
                 p.dispatch_workgroups(w, 1, 1);
             }
             p.set_pipeline(&self.classify);
             p.dispatch_workgroups((draws as u32).div_ceil(64), 1, 1);
+            p.set_pipeline(&self.pack);
+            for stream in &self.compact {
+                stream.encode(&mut p);
+            }
         }
         self.countdown = self.countdown.saturating_sub(1);
         if self.countdown == 0 && self.pending.is_none() && !self.sample.lock().unwrap().busy {
@@ -337,14 +438,27 @@ impl HiZ {
             self.pending = Some((staging, draws as u32, triangles.min(u32::MAX.into()) as u32));
             self.countdown = 30;
         }
-        true
+    }
+    /// Render the depth seed once using the normal opaque pipeline.
+    pub fn draw_early(&self, pass: &mut RenderPass<'_>) {
+        self.render(pass, true)
     }
     pub fn draw(&self, pass: &mut RenderPass<'_>) {
-        for (i, b) in self.bindings.iter().enumerate() {
+        self.render(pass, false)
+    }
+    fn render(&self, pass: &mut RenderPass<'_>, early: bool) {
+        for b in self.bindings.iter().filter(|b| b.early == early) {
             pass.set_vertex_buffer(0, b.vertex.slice(b.vertices.clone()));
             pass.set_vertex_buffer(1, b.instance.slice(b.instances.clone()));
             pass.set_index_buffer(b.index.slice(b.indices.clone()), b.format);
-            pass.draw_indexed_indirect(&self.storage.commands, i as u64 * 20);
+            if early {
+                pass.draw_indexed(0..b.counts[0], 0, 0..b.counts[1]);
+            } else if let Some((commands, offset)) = &b.indirect {
+                pass.draw_indexed_indirect(commands, *offset);
+            } else {
+                debug_assert_eq!(b.queries.len(), 1);
+                pass.draw_indexed_indirect(&self.storage.commands, u64::from(b.queries.start) * 20);
+            }
         }
     }
     pub fn after_submit(&mut self) {

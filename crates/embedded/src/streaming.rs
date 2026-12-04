@@ -23,6 +23,8 @@ struct Region {
     bounds: [f32; 4],
     state: State,
     bytes: u64,
+    preview: bool,
+    refine_after: f32,
 }
 impl Region {
     // Test the district volume against the six WebGPU clip planes. Extra space
@@ -58,6 +60,7 @@ pub struct Paging {
     regions: Vec<Region>,
     clock: f32,
     budget: Option<(u64, f32)>,
+    detail_radius: f32,
     ranked: Vec<(usize, f32)>,
     pub blocked: bool,
 }
@@ -68,6 +71,7 @@ impl Paging {
             regions: Vec::new(),
             clock: 0.,
             budget: None,
+            detail_radius: f32::INFINITY,
             ranked: Vec::new(),
             blocked: false,
         }
@@ -83,6 +87,8 @@ impl Paging {
                 bounds,
                 state: State::Absent,
                 bytes: 0,
+                preview: false,
+                refine_after: 0.,
             })
             .collect();
         if regions.is_empty()
@@ -112,7 +118,7 @@ impl Paging {
     fn missing_at(&self, p: Vec2) -> bool {
         self.regions
             .iter()
-            .any(|r| r.state != State::Resident && r.distance(p) == 0.)
+            .any(|r| (r.preview || r.state != State::Resident) && r.distance(p) == 0.)
     }
     pub fn allow(&mut self, p: Vec2) -> bool {
         let missing = self.missing_at(p);
@@ -125,6 +131,27 @@ impl Paging {
     pub fn set_budget(&mut self, bytes: u64, protected_radius: f32) {
         self.budget = Some((bytes, protected_radius.max(0.).powi(2)));
     }
+    /// Beyond this distance the host may satisfy requests with a visual
+    /// preview. Keep it visible during refinement, including transient failures.
+    /// Once upgraded, retain full geometry until ordinary eviction.
+    pub fn set_detail_radius(&mut self, radius: f32) {
+        self.detail_radius = radius.max(0.).powi(2);
+    }
+
+    pub fn wants_preview(&self, id: usize, p: Vec2) -> bool {
+        self.regions.get(id).is_some_and(|r| {
+            r.state == State::Pending && !r.preview && r.distance(p) > self.detail_radius
+        })
+    }
+
+    pub fn finish_preview(&mut self, id: usize, bytes: u64) {
+        if self.pending(id) {
+            self.finish_sized(id, bytes);
+            self.regions[id].preview = true;
+            self.regions[id].refine_after = 0.;
+        }
+    }
+
     pub fn finish_sized(&mut self, id: usize, bytes: u64) {
         if self.pending(id) {
             self.regions[id].bytes = bytes;
@@ -149,6 +176,7 @@ impl Paging {
                     )
                 })
         }) {
+            r.preview = false;
             r.state = State::Absent;
             return -(i as i32 + 1);
         }
@@ -169,8 +197,10 @@ impl Paging {
                         self.policy.vertical_bounds,
                     )
                 });
+            let refine = r.preview && distance <= self.detail_radius;
             match r.state {
                 State::Retry(at) if at > self.clock => continue,
+                State::Resident if refine => (),
                 State::Resident | State::Pending if self.budget.is_some() => (),
                 State::Resident | State::Pending => continue,
                 _ if !wanted => continue,
@@ -191,6 +221,7 @@ impl Paging {
                 && (remaining == 0 || r.bytes > remaining)
             {
                 if matches!(r.state, State::Resident | State::Pending) {
+                    r.preview = false;
                     r.state = State::Absent;
                     return -(i as i32 + 1);
                 }
@@ -199,8 +230,10 @@ impl Paging {
             remaining = remaining.saturating_sub(r.bytes);
             if !full
                 && closest.is_none()
+                && (!r.preview || self.clock >= r.refine_after)
                 && distance.is_finite()
-                && matches!(r.state, State::Absent | State::Retry(_))
+                && (matches!(r.state, State::Absent | State::Retry(_))
+                    || (r.state == State::Resident && r.preview && distance <= self.detail_radius))
             {
                 closest = Some((i, distance));
             }
@@ -219,6 +252,10 @@ impl Paging {
     pub fn finish(&mut self, id: usize, ok: bool) {
         if self.pending(id) {
             self.regions[id].state = if ok {
+                self.regions[id].preview = false;
+                State::Resident
+            } else if self.regions[id].preview {
+                self.regions[id].refine_after = self.clock + self.policy.retry_seconds;
                 State::Resident
             } else {
                 State::Retry(self.clock + self.policy.retry_seconds)
@@ -265,6 +302,34 @@ mod tests {
         });
         assert!(p.enable([[0., 0., 10., 10.], [10., 0., 20., 10.], [20., 0., 30., 10.]]));
         p
+    }
+    #[test]
+    fn preview_never_unlocks_motion_and_retries_upgrade() {
+        let mut p = paging();
+        let a = Vec2::splat(5.);
+        let b = Vec2::new(15., 5.);
+        p.set_detail_radius(3.);
+        assert_eq!(p.next(a, None), 1);
+        p.finish_sized(0, 100);
+        assert_eq!(p.next(a, None), 2);
+        assert!(p.wants_preview(1, a));
+        p.finish_preview(1, 20);
+        assert_eq!(p.next(a, None), 3);
+        p.finish_preview(2, 20);
+        assert_eq!(p.next(a, None), 0);
+        assert!(!p.allow(b));
+        assert_eq!(p.next(b, None), 2);
+        assert!(!p.wants_preview(1, b));
+        p.finish(1, false);
+        assert_eq!(p.next(b, None), 0);
+        p.tick(2., b, true);
+        assert_eq!(p.next(b, None), 2);
+        p.finish_sized(1, 100);
+        assert!(p.allow(b));
+        assert_eq!(p.next(a, None), 0);
+        assert_eq!(p.next(Vec2::splat(200.), None), -1);
+        assert_eq!(p.next(Vec2::splat(200.), None), -2);
+        assert_eq!(p.next(Vec2::splat(200.), None), -3);
     }
     #[test]
     fn remembers_cost_without_churn_and_protects_crossings() {

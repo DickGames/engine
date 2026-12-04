@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Weak};
 use wgpu::util::DeviceExt;
+mod clusters;
 mod shadows;
+pub use clusters::ClusterStats;
+mod batches;
 type Instance = [[f32; 4]; 5];
 
 /// Stable across detail levels. Always-visible cells (e.g. sky) bypass spatial culling.
@@ -175,6 +178,7 @@ impl Bounds {
 
 #[derive(Clone)]
 struct Geometry {
+    cluster_id: Option<usize>,
     shared: Option<Arc<Buffers>>,
     vertices: Range<u64>,
     indices: Range<u64>,
@@ -317,15 +321,18 @@ impl<T> Templates<T> {
 }
 pub struct Map {
     dynamic: HashSet<CellKey>,
-    local: Buffers,
-    instances: wgpu::Buffer,
+    local: wgpu::Buffer,
+    clusters: Vec<clusters::Tree>,
+    instances: Vec<u8>,
     groups: Vec<Group>,
     triangles: u32,
     template_bytes: u64,
 }
 impl Map {
     fn local_bytes(&self) -> u64 {
-        self.local.bytes() + self.instances.size()
+        self.local.size()
+            + self.instances.capacity() as u64
+            + self.clusters.iter().map(clusters::Tree::bytes).sum::<u64>()
     }
     /// Standalone cost for conservative paging budgets. Includes each referenced
     /// template once. Scene::resident_bytes deduplicates across maps.
@@ -447,7 +454,7 @@ impl Builder {
 
     fn upload(self, device: &wgpu::Device, templates: &mut Templates<Buffers>) -> Map {
         let mut vertices = Vec::<u8>::new();
-        let mut indices = Vec::new();
+        let mut clusters = Vec::new();
         let mut instances = Vec::<u8>::new();
         let mut groups = BTreeMap::new();
         let mut referenced = HashSet::new();
@@ -478,14 +485,21 @@ impl Builder {
                 }
                 let start = vertices.len() as u64;
                 vertices.extend_from_slice(bytes);
-                let (range, format) = append_indices(&mut indices, &b.i);
                 let geometry = Geometry {
+                    cluster_id: Some(clusters.len()),
                     shared: None,
                     vertices: start..vertices.len() as u64,
-                    indices: range,
-                    format,
+                    indices: 0..0,
+                    format: wgpu::IndexFormat::Uint32,
                     count: b.i.len() as u32,
                 };
+                let base = start / std::mem::size_of::<crate::packed::PackedVertex>() as u64;
+                clusters.push(clusters::Tree::build(
+                    &b.v,
+                    b.i,
+                    base as u32,
+                    !key.always_visible && !self.dynamic.contains(&key),
+                ));
                 append_draw(
                     &mut draws,
                     &mut instances,
@@ -510,6 +524,7 @@ impl Builder {
                     wgpu::IndexFormat::Uint32
                 };
                 let geometry = Geometry {
+                    cluster_id: None,
                     shared: Some(shared),
                     vertices: 0..key.0.len() as u64,
                     indices: 0..u64::from(count) * format.byte_size() as u64,
@@ -544,13 +559,14 @@ impl Builder {
         }
         Map {
             dynamic: self.dynamic,
-            local: Buffers::new(device, &vertices, &indices),
-            instances: buffer(
+            local: buffer(
                 device,
-                "Static instances",
-                &instances,
+                "Static vertices",
+                &vertices,
                 wgpu::BufferUsages::VERTEX,
             ),
+            clusters,
+            instances,
             template_bytes,
             groups: groups.into_values().collect(),
             triangles,
@@ -594,6 +610,9 @@ impl DetailPolicy {
 }
 
 pub struct Scene {
+    streams: [Vec<batches::Streams>; 3],
+    pass_index: [usize; 3],
+    height: u32,
     base: Map,
     device: wgpu::Device,
     templates: Templates<Buffers>,
@@ -608,10 +627,11 @@ pub struct Scene {
     pub policy: DetailPolicy,
     pub quality: f32,
     /// Per-frame counters in order: main triangles, resident expanded triangles,
-    /// resident KiB, detail maps, near cells, frustum rejects, main cells,
+    /// resident GPU geometry KiB, detail maps, near cells, frustum rejects, main cells,
     /// main/reflection/shadow draws, repeated instances, reflected triangles,
     /// occlusion rejects, shadow triangles. Counts exclude external passes.
     pub stats: [u32; 14],
+    pub cluster_stats: ClusterStats,
     pub main: wgpu::RenderPipeline,
     pub mirror: wgpu::RenderPipeline,
 }
@@ -636,6 +656,9 @@ impl Scene {
             chunks: BTreeMap::new(),
             scratch: Default::default(),
             shadow: Default::default(),
+            streams: Default::default(),
+            pass_index: [0; 3],
+            height: 1,
             residency_changed: true,
             near: HashSet::new(),
             reflected: HashSet::new(),
@@ -643,6 +666,7 @@ impl Scene {
             quality: 1.,
             policy: DetailPolicy::default(),
             stats: [0; 14],
+            cluster_stats: ClusterStats::default(),
         }
     }
     pub fn insert(&mut self, id: usize, builder: Builder) {
@@ -666,15 +690,51 @@ impl Scene {
     pub fn chunk(&self, id: usize) -> Option<&Map> {
         self.chunks.get(&id)
     }
-    /// Resident geometry buffers, counting shared templates once across the scene.
+    /// Resident GPU geometry. Kept for existing paging clients.
     pub fn resident_bytes(&self) -> u64 {
-        self.base.local_bytes()
-            + self.templates.bytes
-            + self.chunks.values().map(Map::local_bytes).sum::<u64>()
+        self.geometry_gpu_bytes()
+    }
+    /// GPU geometry buffer sizes, counting shared templates once. Includes
+    /// pass streams, excludes external Hi-Z scratch and driver overhead.
+    pub fn geometry_gpu_bytes(&self) -> u64 {
+        self.templates.bytes
+            + self.base.local.size()
+            + self.chunks.values().map(|m| m.local.size()).sum::<u64>()
+            + self
+                .streams
+                .iter()
+                .flatten()
+                .map(batches::Streams::gpu_bytes)
+                .sum::<u64>()
+    }
+    /// Retained CPU geometry payloads (cluster trees, placements, template
+    /// keys and cached uploads). Excludes container overhead and frame scratch.
+    pub fn geometry_cpu_bytes(&self) -> u64 {
+        std::iter::once(&self.base)
+            .chain(self.chunks.values())
+            .map(|m| m.local_bytes() - m.local.size())
+            .sum::<u64>()
+            + self
+                .templates
+                .entries
+                .keys()
+                .map(|key| (key.0.capacity() + 4 * key.1.capacity()) as u64)
+                .sum::<u64>()
+            + self
+                .streams
+                .iter()
+                .flatten()
+                .map(batches::Streams::cpu_bytes)
+                .sum::<u64>()
     }
     /// Call once before drawing. Returns whether camera detail or residency changed.
     /// For independent shadow selection use select_shadows to invalidate static depth.
     pub fn select(&mut self, view: Mat4, eye: Vec3, height: u32) -> bool {
+        self.pass_index = [0; 3];
+        for pool in &mut self.streams {
+            pool.retain_mut(batches::Streams::recent);
+        }
+        self.height = height;
         let [mut near, mut reflected] = std::mem::take(&mut self.scratch);
         near.clear();
         reflected.clear();
@@ -721,6 +781,7 @@ impl Scene {
             }
         }
         self.stats = [0; 14];
+        self.cluster_stats = ClusterStats::default();
         self.stats[1] = tri;
         self.stats[2] = (bytes / 1024) as u32;
         self.stats[3] = self.chunks.len() as u32;
@@ -734,8 +795,15 @@ impl Scene {
     }
 
     /// Draw mode 0 (main), 1 (reflection) or 2 (shadow) after binding the pipeline.
-    pub fn draw(&mut self, pass: &mut wgpu::RenderPass<'_>, view: Mat4, eye: Vec3, mode: usize) {
-        self.submit(Some(pass), None, view, eye, mode);
+    pub fn draw(
+        &mut self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: Mat4,
+        eye: Vec3,
+        mode: usize,
+    ) {
+        self.submit(queue, Some(pass), None, view, eye, mode);
     }
 
     /// Encode current-frame GPU visibility before opening the main pass.
@@ -749,29 +817,75 @@ impl Scene {
         view: Mat4,
         eye: Vec3,
     ) -> bool {
+        hiz.set_depth(None);
         if !hiz.begin(view, &self.blockers) {
             return false;
         }
         let old = self.stats;
-        self.submit(None, Some(hiz), view, eye, 0);
+        let clusters = self.cluster_stats;
+        self.submit(queue, None, Some(hiz), view, eye, 0);
         if hiz.encode(queue, enc, view) {
             return true;
         }
         self.stats = old;
+        self.cluster_stats = clusters;
         false
+    }
+
+    /// Split an opaque frame without drawing geometry twice. The callback must
+    /// clear standard depth to 1, call HiZ::draw_early with the supplied main
+    /// pipeline, and store both color and depth. Use a full-viewport sampleable
+    /// depth attachment. On success load those attachments and call HiZ::draw
+    /// for the remainder. On failure the callback never runs, so draw normally.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_hiz_with_depth(
+        &mut self,
+        hiz: &mut crate::hiz::HiZ,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        view: Mat4,
+        eye: Vec3,
+        depth: &wgpu::TextureView,
+        early: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::RenderPipeline, &crate::hiz::HiZ),
+    ) -> bool {
+        if !hiz.enabled
+            || !depth
+                .texture()
+                .usage()
+                .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+        {
+            return false;
+        }
+        hiz.set_depth(Some(depth));
+        if !hiz.begin(view, &self.blockers) {
+            return false;
+        }
+        let old = self.stats;
+        let clusters = self.cluster_stats;
+        self.submit(queue, None, Some(hiz), view, eye, 0);
+        if !hiz.prepare(queue, view) {
+            self.stats = old;
+            self.cluster_stats = clusters;
+            return false;
+        }
+        early(enc, &self.main, hiz);
+        hiz.encode_prepared(enc);
+        true
     }
 
     fn submit(
         &mut self,
-        mut pass: Option<&mut wgpu::RenderPass<'_>>,
-        mut hiz: Option<&mut crate::hiz::HiZ>,
+        queue: &wgpu::Queue,
+        pass: Option<&mut wgpu::RenderPass<'_>>,
+        hiz: Option<&mut crate::hiz::HiZ>,
         view: Mat4,
         eye: Vec3,
         mode: usize,
     ) {
         assert!(mode <= 2);
-        let [x, y, z, w] = [0, 1, 2, 3].map(|i| view.row(i));
-        let planes = [w + x, w - x, w + y, w - y, z, w - z];
+        let mut list = batches::List::default();
+        let cut = clusters::Cut::new(view, self.height, self.quality);
+        let planes = cut.planes;
         let (selected, proxies) = match mode {
             1 => (&self.reflected, &self.proxies),
             2 if self.shadow.enabled() => (&self.shadow.detail, &self.shadow.proxies),
@@ -820,27 +934,20 @@ impl Scene {
                     }
                     for d in &cell.draws {
                         let g = &d.geometry;
-                        let buffers = g.shared.as_deref().unwrap_or(&map.local);
-                        if let Some(hiz) = hiz.as_deref_mut() {
-                            let test = !cell.key.always_visible && !map.dynamic.contains(&cell.key);
-                            hiz.push(
-                                test.then_some((cell.bounds.lo, cell.bounds.hi)),
-                                [g.count, d.count],
-                                (&buffers.vertices, g.vertices.clone()),
-                                (&map.instances, d.instances.clone()),
-                                (&buffers.indices, g.indices.clone(), g.format),
-                            );
-                        } else if let Some(pass) = pass.as_deref_mut() {
-                            pass.set_vertex_buffer(0, buffers.vertices.slice(g.vertices.clone()));
-                            pass.set_vertex_buffer(1, map.instances.slice(d.instances.clone()));
-                            pass.set_index_buffer(
-                                buffers.indices.slice(g.indices.clone()),
-                                g.format,
-                            );
-                            pass.draw_indexed(0..g.count, 0, 0..d.count);
-                        }
-                        self.stats[7 + mode] += 1;
-                        self.stats[[0, 11, 13][mode]] += g.count / 3 * d.count;
+                        let test = !cell.key.always_visible && !map.dynamic.contains(&cell.key);
+                        let bounds = test.then_some((cell.bounds.lo, cell.bounds.hi));
+                        let count = if g.shared.is_some() {
+                            list.model(map, d, bounds);
+                            g.count
+                        } else {
+                            list.mesh(&map.local, bounds, |out| {
+                                let stats = map.append_indices(g, out, (mode == 0).then_some(&cut));
+                                if mode == 0 {
+                                    self.cluster_stats += stats;
+                                }
+                            })
+                        };
+                        self.stats[[0, 11, 13][mode]] += count / 3 * d.count;
                         if mode == 0 && d.count > 1 {
                             self.stats[10] += d.count
                         }
@@ -848,6 +955,21 @@ impl Scene {
                 }
             }
         }
+        // Keep main, mirror and shadow allocations stable when a cached
+        // reflection or shadow skips a frame.
+        let slot = self.pass_index[mode];
+        if slot == self.streams[mode].len() {
+            self.streams[mode].push(Default::default());
+        }
+        self.stats[7 + mode] += list.draw(
+            &self.device,
+            queue,
+            &mut self.streams[mode][slot],
+            pass,
+            hiz,
+        );
+        self.pass_index[mode] += 1;
+        self.stats[2] = (self.resident_bytes() / 1024) as u32;
     }
 }
 
