@@ -706,7 +706,10 @@ pub struct Scene {
     pub stats: [u32; 14],
     pub cluster_stats: ClusterStats,
     pub main: wgpu::RenderPipeline,
+    /// Existing always-reflecting clients may bind this directly. With optional
+    /// passes use reflection_pipeline(), since this aliases main when disabled.
     pub mirror: wgpu::RenderPipeline,
+    mirror_enabled: bool,
 }
 impl Scene {
     pub fn new(
@@ -716,6 +719,33 @@ impl Scene {
         mirror: wgpu::RenderPipeline,
         blockers: Vec<Blocker>,
     ) -> Self {
+        Self::with_optional_mirror(device, base, main, Some(mirror), blockers)
+    }
+
+    /// Switch material pipelines between frames without invalidating geometry,
+    /// cluster cuts or streamed maps. None disables the reflection pass.
+    pub fn set_pipelines(
+        &mut self,
+        main: wgpu::RenderPipeline,
+        mirror: Option<wgpu::RenderPipeline>,
+    ) {
+        self.mirror_enabled = mirror.is_some();
+        self.mirror = mirror.unwrap_or_else(|| main.clone());
+        self.main = main;
+    }
+
+    pub fn reflection_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
+        self.mirror_enabled.then_some(&self.mirror)
+    }
+
+    /// Construct a scene without compiling a disabled reflection pipeline.
+    pub fn with_optional_mirror(
+        device: &wgpu::Device,
+        base: Builder,
+        main: wgpu::RenderPipeline,
+        mirror: Option<wgpu::RenderPipeline>,
+        blockers: Vec<Blocker>,
+    ) -> Self {
         let mut templates = Templates::new();
         let base = base.upload(device, &mut templates, None);
         templates.refresh(Buffers::bytes);
@@ -723,8 +753,9 @@ impl Scene {
             device: device.clone(),
             templates,
             base,
+            mirror_enabled: mirror.is_some(),
+            mirror: mirror.unwrap_or_else(|| main.clone()),
             main,
-            mirror,
             blockers,
             chunks: BTreeMap::new(),
             pages: Default::default(),

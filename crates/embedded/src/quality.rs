@@ -133,6 +133,71 @@ impl DeviceProfile {
     }
 }
 
+/// Shading cost is independent of resolution and MSAA. A reflection pass
+/// can have its own layout, sample count and target format.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PipelineVariant {
+    Compact,
+    Full,
+    Reflection,
+}
+
+impl DeviceProfile {
+    /// Only compact devices at the two lowest geometry budgets simplify
+    /// materials. Preserve desktop shading even when resolution drops.
+    pub fn main_variant(self) -> PipelineVariant {
+        if self.compact
+            && self.initial.geometry <= RenderProfile::for_tier(1).geometry
+            && self.initial.reflections.is_none()
+        {
+            PipelineVariant::Compact
+        } else {
+            PipelineVariant::Full
+        }
+    }
+}
+
+/// Cache one value per pass variant for a compatible device, layout and
+/// target configuration. T can hold a pipeline or a set of pipelines for
+/// different vertex layouts. Recreate the cache if compatibility changes.
+pub struct PipelineVariants<T> {
+    slots: [Option<T>; 3],
+}
+
+impl<T> Default for PipelineVariants<T> {
+    fn default() -> Self {
+        Self {
+            slots: [None, None, None],
+        }
+    }
+}
+
+impl<T> PipelineVariants<T> {
+    /// Includes inactive variants retained for reuse after a tier change.
+    pub fn get(&self, variant: PipelineVariant) -> Option<&T> {
+        self.slots[variant as usize].as_ref()
+    }
+
+    /// Build only missing variants. The second result is absent while
+    /// reflections are disabled even if their pipelines remain cached.
+    pub fn select(
+        &mut self,
+        profile: DeviceProfile,
+        mut build: impl FnMut(PipelineVariant) -> T,
+    ) -> (&T, Option<&T>) {
+        let main = profile.main_variant();
+        self.slots[main as usize].get_or_insert_with(|| build(main));
+        let mirror = profile
+            .initial
+            .reflections
+            .map(|_| PipelineVariant::Reflection);
+        if let Some(v) = mirror {
+            self.slots[v as usize].get_or_insert_with(|| build(v));
+        }
+        (self.get(main).unwrap(), mirror.and_then(|v| self.get(v)))
+    }
+}
+
 /// Counts changed camera frames between quality samples. Games can also
 /// supply a moving-object or input signal instead of comparing camera views.
 #[derive(Default)]
@@ -164,6 +229,51 @@ mod tests {
         assert_eq!(DeviceProfile::new(true).initial, levels[1]);
         assert_eq!(DeviceProfile::new(false).initial, levels[3]);
         assert_eq!(DeviceProfile::new(true).with_tier(4).initial, levels[4]);
+    }
+
+    #[test]
+    fn lazy_variants_survive_reversible_quality_changes() {
+        use PipelineVariant::*;
+        let mut cache = PipelineVariants::default();
+        let mut built = vec![];
+        for (tier, main, mirror) in [
+            (1, Compact, false),
+            (0, Compact, false),
+            (2, Full, false),
+            (3, Full, true),
+            (4, Full, true),
+            (1, Compact, false),
+            (3, Full, true),
+        ] {
+            let (active, reflected) = cache.select(DeviceProfile::new(true).with_tier(tier), |v| {
+                built.push(v);
+                v
+            });
+            assert_eq!(*active, main);
+            assert_eq!(reflected.copied(), mirror.then_some(Reflection));
+            if built.len() == 1 {
+                assert!(cache.get(Full).is_none());
+            }
+            if built.len() < 3 {
+                assert!(cache.get(Reflection).is_none());
+            }
+        }
+        assert_eq!(built, [Compact, Full, Reflection]);
+    }
+
+    #[test]
+    fn desktop_keeps_materials_and_saved_high_mobile_starts_at_full_quality() {
+        use PipelineVariant::*;
+        for tier in 0..=4 {
+            assert_eq!(
+                DeviceProfile::new(false).with_tier(tier).main_variant(),
+                Full
+            );
+        }
+        let mut cache = PipelineVariants::default();
+        let (main, mirror) = cache.select(DeviceProfile::new(true).with_tier(4), |v| v);
+        assert_eq!((*main, mirror.copied()), (Full, Some(Reflection)));
+        assert!(cache.get(Compact).is_none());
     }
 
     #[test]
