@@ -22,6 +22,7 @@ enum State {
 struct Region {
     bounds: [f32; 4],
     state: State,
+    bytes: u64,
 }
 impl Region {
     // Test the district volume against the six WebGPU clip planes. Extra space
@@ -56,6 +57,8 @@ pub struct Paging {
     policy: StreamingPolicy,
     regions: Vec<Region>,
     clock: f32,
+    budget: Option<(u64, f32)>,
+    ranked: Vec<(usize, f32)>,
     pub blocked: bool,
 }
 impl Paging {
@@ -64,6 +67,8 @@ impl Paging {
             policy,
             regions: Vec::new(),
             clock: 0.,
+            budget: None,
+            ranked: Vec::new(),
             blocked: false,
         }
     }
@@ -77,6 +82,7 @@ impl Paging {
             .map(|bounds| Region {
                 bounds,
                 state: State::Absent,
+                bytes: 0,
             })
             .collect();
         if regions.is_empty()
@@ -113,6 +119,19 @@ impl Paging {
         self.blocked |= missing;
         !missing
     }
+    /// Soft limit for streamed buffers. Always admit regions touching the
+    /// protected radius, so a small budget cannot block movement at a seam.
+    /// First loads have unknown cost. Remember sizes across eviction.
+    pub fn set_budget(&mut self, bytes: u64, protected_radius: f32) {
+        self.budget = Some((bytes, protected_radius.max(0.).powi(2)));
+    }
+    pub fn finish_sized(&mut self, id: usize, bytes: u64) {
+        if self.pending(id) {
+            self.regions[id].bytes = bytes;
+            self.finish(id, true);
+        }
+    }
+
     // Positive actions request index+1, negative actions cancel or evict it.
     pub fn next(&mut self, p: Vec2, view: Option<Mat4>) -> i32 {
         let planes = view.map(|view| {
@@ -133,36 +152,59 @@ impl Paging {
             r.state = State::Absent;
             return -(i as i32 + 1);
         }
-        if self
+        let full = self
             .regions
             .iter()
             .filter(|r| r.state == State::Pending)
             .count()
-            >= self.policy.max_pending
-        {
-            return 0;
+            >= self.policy.max_pending;
+        self.ranked.clear();
+        for (i, r) in self.regions.iter().enumerate() {
+            let distance = r.distance(p);
+            let wanted = distance <= self.policy.prefetch.powi(2)
+                || planes.as_ref().is_some_and(|v| {
+                    r.in_view(
+                        v,
+                        self.policy.view_prefetch_margin,
+                        self.policy.vertical_bounds,
+                    )
+                });
+            match r.state {
+                State::Retry(at) if at > self.clock => continue,
+                State::Resident | State::Pending if self.budget.is_some() => (),
+                State::Resident | State::Pending => continue,
+                _ if !wanted => continue,
+                _ => (),
+            }
+            // Retained regions outside the request volume lose priority first.
+            self.ranked
+                .push((i, if wanted { distance } else { f32::INFINITY }));
         }
-        let closest = self
-            .regions
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| {
-                if r.state != State::Absent && !matches!(r.state,State::Retry(at) if at<=self.clock)
-                {
-                    return None;
+        self.ranked
+            .sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let (mut remaining, protected) = self.budget.unwrap_or((u64::MAX, 0.));
+        let mut closest = None;
+        for &(i, distance) in &self.ranked {
+            let r = &mut self.regions[i];
+            if self.budget.is_some()
+                && r.distance(p) > protected
+                && (remaining == 0 || r.bytes > remaining)
+            {
+                if matches!(r.state, State::Resident | State::Pending) {
+                    r.state = State::Absent;
+                    return -(i as i32 + 1);
                 }
-                let distance = r.distance(p);
-                (distance <= self.policy.prefetch.powi(2)
-                    || planes.as_ref().is_some_and(|v| {
-                        r.in_view(
-                            v,
-                            self.policy.view_prefetch_margin,
-                            self.policy.vertical_bounds,
-                        )
-                    }))
-                .then_some((i, distance))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
+                continue;
+            }
+            remaining = remaining.saturating_sub(r.bytes);
+            if !full
+                && closest.is_none()
+                && distance.is_finite()
+                && matches!(r.state, State::Absent | State::Retry(_))
+            {
+                closest = Some((i, distance));
+            }
+        }
         if let Some((i, _)) = closest {
             self.regions[i].state = State::Pending;
             return i as i32 + 1;
@@ -183,4 +225,127 @@ impl Paging {
             };
         }
     }
+}
+
+/// Limit prefetch depth for a conventional perspective view (clip w is
+/// forward distance). Preserve the original near plane and orthographic views.
+pub fn limited_view(mut view: Mat4, depth: f32) -> Mat4 {
+    let w = view.row(3);
+    if w.truncate().length() > 0.5 && depth.is_finite() && depth > 0. {
+        // Preserve the near plane by scaling its entire equation so that
+        // z=w at depth. For oblique projections leave the matrix alone.
+        let z = view.row(2);
+        let axis = w.truncate();
+        let a = z.truncate().dot(axis) / axis.length_squared();
+        let b = z.w - a * w.w;
+        let denom = a * depth + b;
+        if (z.truncate() - axis * a).length() < 1e-5 && b < 0. && denom > 0. && denom < depth {
+            let row = z * (depth / denom);
+            view.x_axis.z = row.x;
+            view.y_axis.z = row.y;
+            view.z_axis.z = row.z;
+            view.w_axis.z = row.w;
+        }
+    }
+    view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn paging() -> Paging {
+        let mut p = Paging::new(StreamingPolicy {
+            prefetch: 40.,
+            retain: 45.,
+            max_pending: 2,
+            vertical_bounds: [0., 4.],
+            view_prefetch_margin: 0.,
+            view_retain_margin: 0.,
+            retry_seconds: 1.,
+        });
+        assert!(p.enable([[0., 0., 10., 10.], [10., 0., 20., 10.], [20., 0., 30., 10.]]));
+        p
+    }
+    #[test]
+    fn remembers_cost_without_churn_and_protects_crossings() {
+        let mut p = paging();
+        p.set_budget(10, 1.);
+        let a = Vec2::splat(5.);
+        assert_eq!(p.next(a, None), 1);
+        p.finish_sized(0, 6);
+        assert_eq!(p.next(a, None), 2);
+        p.finish_sized(1, 6);
+        assert_eq!(p.next(a, None), -2);
+        assert_eq!(p.next(a, None), 3);
+        p.finish_sized(2, 5);
+        assert_eq!(p.next(a, None), -3);
+        assert_eq!(p.next(a, None), 0);
+        let edge = Vec2::new(10., 5.);
+        assert_eq!(p.next(edge, None), 2);
+        p.finish_sized(1, 6);
+        assert_eq!(p.next(edge, None), 0);
+        assert!(p.allow(edge));
+        assert_eq!(p.next(Vec2::new(16., 5.), None), -1);
+    }
+    #[test]
+    fn cap_projection_preserves_near_and_never_extends_far() {
+        let v = Mat4::perspective_rh(1., 1., 0.2, 500.);
+        let short = limited_view(v, 55.);
+        assert!(short.project_point3(Vec3::NEG_Z * 0.2).z.abs() < 1e-5);
+        assert!((short.project_point3(Vec3::NEG_Z * 55.).z - 1.).abs() < 1e-5);
+        assert_eq!(limited_view(v, 900.), v);
+        assert_eq!(limited_view(Mat4::IDENTITY, 5.), Mat4::IDENTITY);
+    }
+}
+
+/// Three quality tiers. Feed one mean frame time per sampling window
+/// (roughly half a second). Require sustained headroom before increasing.
+#[derive(Default)]
+pub struct AdaptiveQuality {
+    slow: u8,
+    fast: u8,
+}
+impl AdaptiveQuality {
+    pub fn sample(&mut self, level: u8, ms: f32, stable: bool) -> u8 {
+        let level = level.min(2);
+        if !stable || !ms.is_finite() || ms <= 0. {
+            *self = Self::default();
+            return level;
+        }
+        self.slow = if ms > 35. {
+            self.slow.saturating_add(1)
+        } else {
+            0
+        };
+        self.fast = if ms < 19. {
+            self.fast.saturating_add(1)
+        } else {
+            0
+        };
+        if self.slow >= 5 {
+            self.slow = 0;
+            level.saturating_sub(1)
+        } else if self.fast >= 16 {
+            self.fast = 0;
+            (level + 1).min(2)
+        } else {
+            level
+        }
+    }
+}
+#[test]
+fn quality_recovers_more_slowly_and_ignores_loading() {
+    let mut q = AdaptiveQuality::default();
+    for _ in 0..4 {
+        assert_eq!(q.sample(1, 40., true), 1);
+    }
+    assert_eq!(q.sample(1, 40., false), 1);
+    for _ in 0..4 {
+        assert_eq!(q.sample(1, 40., true), 1);
+    }
+    assert_eq!(q.sample(1, 40., true), 0);
+    for _ in 0..15 {
+        assert_eq!(q.sample(0, 16., true), 0);
+    }
+    assert_eq!(q.sample(0, 16., true), 1);
 }

@@ -1,0 +1,731 @@
+//! Indexed, spatially grouped static geometry for custom render passes.
+//! Upload a resident map with distant proxies, then insert and remove detail maps
+//! using Scene::insert and Scene::remove. Matching cell keys replace proxies atomically.
+//! Pipelines consume the vertex and instance layouts in crate::packed.
+use crate::packed::{pack_instance, Vertex};
+use glam::{Mat4, Vec3};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
+use std::sync::{Arc, Weak};
+use wgpu::util::DeviceExt;
+type Instance = [[f32; 4]; 5];
+
+/// Stable across detail levels. Always-visible cells (e.g. sky) bypass spatial culling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct CellKey {
+    pub layer: i32,
+    pub x: i32,
+    pub z: i32,
+    pub always_visible: bool,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Primitive {
+    Mesh,
+    /// Groups of 36 vertices with the same topology. First triangle defines the local X/Y axes.
+    Box,
+    /// Groups of six vertices. RG encode card coordinates, B varies per instance.
+    Card,
+}
+pub type Blocker = ([f32; 3], [f32; 3]);
+
+const UNIT: Instance = [
+    [1., 0., 0., 0.],
+    [0., 1., 0., 0.],
+    [0., 0., 1., 0.],
+    [0.; 4],
+    [1., 1., 1., -1.],
+];
+#[derive(Default)]
+struct Batch {
+    v: Vec<Vertex>,
+    i: Vec<u32>,
+    instances: Vec<Instance>,
+    lookup: HashMap<[u32; 12], u32>,
+}
+impl Batch {
+    fn push(&mut self, v: Vertex) {
+        let key = bytemuck::cast(v);
+        let id = *self.lookup.entry(key).or_insert_with(|| {
+            self.v.push(v);
+            (self.v.len() - 1) as u32
+        });
+        self.i.push(id);
+    }
+    fn add(&mut self, kind: Primitive, src: &[Vertex]) {
+        if kind == Primitive::Mesh {
+            if self.instances.is_empty() {
+                self.instances.push(UNIT)
+            }
+            for &v in src {
+                self.push(v)
+            }
+            return;
+        }
+        let card = kind == Primitive::Card;
+        for tri in src.chunks_exact(if card { 6 } else { 36 }) {
+            let origin = Vec3::from(tri[0].pos);
+            let x = Vec3::from(tri[1].pos) - origin;
+            let y = Vec3::from(tri[2].pos) - origin;
+            let axis = x.cross(y).normalize_or_zero();
+            let depth = if card {
+                1.
+            } else {
+                tri.iter()
+                    .map(|v| (Vec3::from(v.pos) - origin).dot(axis).abs())
+                    .fold(0f32, f32::max)
+            };
+            let z = axis * depth;
+            if x.length_squared() * y.length_squared() * z.length_squared() < 1e-22 {
+                continue;
+            }
+            let tint = if card {
+                [1., 1., tri[0].color[2]]
+            } else {
+                tri[0].color
+            };
+            self.instances.push([
+                x.extend(0.).to_array(),
+                y.extend(0.).to_array(),
+                z.extend(0.).to_array(),
+                origin.extend(1.).to_array(),
+                [tint[0], tint[1], tint[2], tri[0].surface],
+            ]);
+            if !self.v.is_empty() {
+                continue;
+            }
+            for &mut_v in tri {
+                let mut v = mut_v;
+                let p = Vec3::from(v.pos) - origin;
+                let n = Vec3::from(v.normal);
+                v.pos = [x, y, z].map(|a| (p.dot(a) / a.length_squared()).round());
+                v.normal = [x, y, z].map(|a| n.dot(a.normalize()).round());
+                v.color = if card {
+                    [v.color[0], v.color[1], 1.]
+                } else {
+                    [1.; 3]
+                };
+                self.push(v)
+            }
+        }
+    }
+}
+// Only solid, closed volumes may occlude. The same convex blocker
+// must cover all eight rays, strictly in front of the entire target box.
+pub fn hidden(blockers: &[Blocker], eye: Vec3, lo: Vec3, hi: Vec3) -> bool {
+    blockers.iter().any(|&(l, h)| {
+        let a = Vec3::from(l);
+        let b = Vec3::from(h);
+        if eye.clamp(a, b) == eye || (lo.cmple(b).all() && hi.cmpge(a).all()) {
+            return false;
+        }
+        [lo.x, hi.x].iter().all(|&x| {
+            [lo.y, hi.y].iter().all(|&y| {
+                [lo.z, hi.z].iter().all(|&z| {
+                    let d = Vec3::new(x, y, z) - eye;
+                    let (mut enter, mut exit) = (0f32, 1f32);
+                    for i in 0..3 {
+                        if d[i].abs() < 1e-6 {
+                            if eye[i] < a[i] || eye[i] > b[i] {
+                                return false;
+                            }
+                        } else {
+                            let t = (a[i] - eye[i]) / d[i];
+                            let u = (b[i] - eye[i]) / d[i];
+                            enter = enter.max(t.min(u));
+                            exit = exit.min(t.max(u));
+                        }
+                    }
+                    enter < exit
+                })
+            })
+        })
+    })
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    lo: Vec3,
+    hi: Vec3,
+}
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            lo: Vec3::splat(f32::INFINITY),
+            hi: Vec3::splat(f32::NEG_INFINITY),
+        }
+    }
+}
+impl Bounds {
+    fn include(&mut self, p: Vec3) {
+        self.lo = self.lo.min(p);
+        self.hi = self.hi.max(p)
+    }
+    fn visible(self, planes: &[glam::Vec4; 6]) -> bool {
+        let mid = (self.lo + self.hi) * 0.5;
+        let half = (self.hi - self.lo) * 0.5;
+        !planes
+            .iter()
+            .any(|p| p.dot(mid.extend(1.)) + p.truncate().abs().dot(half) < -0.01)
+    }
+    fn distance(self, eye: Vec3) -> f32 {
+        eye.distance(eye.clamp(self.lo, self.hi)).max(0.1)
+    }
+}
+
+#[derive(Clone)]
+struct Geometry {
+    shared: Option<Arc<Buffers>>,
+    vertices: Range<u64>,
+    indices: Range<u64>,
+    format: wgpu::IndexFormat,
+    count: u32,
+}
+fn append_indices(out: &mut Vec<u8>, indices: &[u32]) -> (Range<u64>, wgpu::IndexFormat) {
+    // WebGL has no base-vertex draw. Rebind the vertex slice and keep indices local.
+    out.resize(out.len().next_multiple_of(4), 0);
+    let start = out.len() as u64;
+    let format = if indices.iter().all(|&i| i < u16::MAX as u32) {
+        for &i in indices {
+            out.extend_from_slice(&(i as u16).to_ne_bytes());
+        }
+        wgpu::IndexFormat::Uint16
+    } else {
+        out.extend_from_slice(bytemuck::cast_slice(indices));
+        wgpu::IndexFormat::Uint32
+    };
+    (start..out.len() as u64, format)
+}
+struct Draw {
+    geometry: Geometry,
+    instances: Range<u64>,
+    count: u32,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Tier {
+    Resident,
+    Proxy,
+    Detail,
+}
+fn selected_tier(key: CellKey, near: &HashSet<CellKey>, proxies: &HashSet<CellKey>) -> Tier {
+    if near.contains(&key) {
+        Tier::Detail
+    } else if proxies.contains(&key) {
+        Tier::Proxy
+    } else {
+        Tier::Resident
+    }
+}
+struct Cell {
+    key: CellKey,
+    bounds: Bounds,
+    draws: Vec<Draw>,
+}
+#[derive(Default)]
+struct Group {
+    proxy: bool,
+    bounds: Bounds,
+    cells: Vec<Cell>,
+}
+
+fn buffer(
+    device: &wgpu::Device,
+    label: &str,
+    data: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: if data.is_empty() { &[0; 4] } else { data },
+        usage,
+    })
+}
+struct Buffers {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+}
+impl Buffers {
+    fn new(device: &wgpu::Device, vertices: &[u8], indices: &[u8]) -> Self {
+        Self {
+            vertices: buffer(
+                device,
+                "Static vertices",
+                vertices,
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(device, "Static indices", indices, wgpu::BufferUsages::INDEX),
+        }
+    }
+    fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
+    }
+}
+
+// The scene owns the lookup table. Only active draws retain GPU buffers.
+// Prune on residency changes so neither keys nor GPU allocations accumulate.
+type TemplateKey = (Vec<u8>, Vec<u32>);
+struct Templates<T> {
+    entries: HashMap<TemplateKey, Weak<T>>,
+    bytes: u64,
+}
+impl<T> Templates<T> {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            bytes: 0,
+        }
+    }
+    fn get(&mut self, key: TemplateKey, create: impl FnOnce() -> T) -> Arc<T> {
+        let entry = self.entries.entry(key).or_default();
+        if let Some(found) = entry.upgrade() {
+            return found;
+        }
+        let value = Arc::new(create());
+        *entry = Arc::downgrade(&value);
+        value
+    }
+    fn refresh(&mut self, size: impl Fn(&T) -> u64) {
+        self.bytes = 0;
+        self.entries.retain(|_, entry| {
+            if let Some(value) = entry.upgrade() {
+                self.bytes += size(&value);
+                true
+            } else {
+                false
+            }
+        });
+    }
+}
+pub struct Map {
+    local: Buffers,
+    instances: wgpu::Buffer,
+    groups: Vec<Group>,
+    triangles: u32,
+    template_bytes: u64,
+}
+impl Map {
+    fn local_bytes(&self) -> u64 {
+        self.local.bytes() + self.instances.size()
+    }
+    /// Standalone cost for conservative paging budgets. Includes each referenced
+    /// template once. Scene::resident_bytes deduplicates across maps.
+    pub fn bytes(&self) -> u64 {
+        self.local_bytes() + self.template_bytes
+    }
+}
+#[derive(Default)]
+pub struct Builder {
+    cells: BTreeMap<(CellKey, bool), (Bounds, BTreeMap<Primitive, Batch>)>,
+}
+impl Builder {
+    /// Supply triangle lists in world coordinates. Box and card instances share
+    /// one template per batch, including normals and material attributes.
+    pub fn add(&mut self, key: CellKey, kind: Primitive, src: &[Vertex]) {
+        self.append(key, kind, src, false);
+    }
+
+    /// Optional intermediate geometry for a streamed cell. While this chunk is
+    /// resident it replaces the coarse base representation outside the detail
+    /// range. Removing the chunk automatically restores the base next frame.
+    pub fn add_proxy(&mut self, key: CellKey, kind: Primitive, src: &[Vertex]) {
+        self.append(key, kind, src, true);
+    }
+
+    fn append(&mut self, key: CellKey, kind: Primitive, src: &[Vertex], proxy: bool) {
+        if src.is_empty() {
+            return;
+        }
+        let (bounds, batches) = self.cells.entry((key, proxy)).or_default();
+        for v in src {
+            bounds.include(v.pos.into());
+        }
+        batches.entry(kind).or_default().add(kind, src);
+    }
+
+    fn upload(self, device: &wgpu::Device, templates: &mut Templates<Buffers>) -> Map {
+        let mut vertices = Vec::<u8>::new();
+        let mut indices = Vec::new();
+        let mut instances = Vec::<u8>::new();
+        let mut groups = BTreeMap::new();
+        let mut referenced = HashSet::new();
+        let mut template_bytes = 0;
+        let mut triangles = 0;
+        for ((key, proxy), (bounds, batches)) in self.cells {
+            let mut draws = vec![];
+            for (kind, b) in batches {
+                if b.i.is_empty() {
+                    continue;
+                }
+                let packed: Vec<_> = b.v.iter().map(|v| v.pack()).collect();
+                let bytes: &[u8] = bytemuck::cast_slice(&packed);
+                let geometry = if kind == Primitive::Mesh {
+                    let start = vertices.len() as u64;
+                    vertices.extend_from_slice(bytes);
+                    let (indices, format) = append_indices(&mut indices, &b.i);
+                    Geometry {
+                        shared: None,
+                        vertices: start..vertices.len() as u64,
+                        indices,
+                        format,
+                        count: b.i.len() as u32,
+                    }
+                } else {
+                    // Compare all packed attributes and topology. Distinct card UVs,
+                    // normals or winding must never alias the same template.
+                    let mut encoded = Vec::new();
+                    let (indices, format) = append_indices(&mut encoded, &b.i);
+                    let count = b.i.len() as u32;
+                    let shared = templates.get((bytes.to_vec(), b.i), || {
+                        Buffers::new(device, bytes, &encoded)
+                    });
+                    if referenced.insert(Arc::as_ptr(&shared)) {
+                        template_bytes += shared.bytes()
+                    }
+                    Geometry {
+                        shared: Some(shared),
+                        vertices: 0..bytes.len() as u64,
+                        indices,
+                        format,
+                        count,
+                    }
+                };
+                let start = instances.len() as u64;
+                let count = b.instances.len() as u32;
+                for instance in b.instances {
+                    instances.extend_from_slice(bytemuck::bytes_of(&pack_instance(instance)));
+                }
+                triangles += geometry.count / 3 * count;
+                draws.push(Draw {
+                    geometry,
+                    instances: start..instances.len() as u64,
+                    count,
+                });
+            }
+            if draws.is_empty() {
+                continue;
+            }
+            let group = groups
+                .entry((
+                    key.x.div_euclid(4),
+                    key.z.div_euclid(4),
+                    key.always_visible,
+                    proxy,
+                ))
+                .or_insert_with(|| Group {
+                    proxy,
+                    ..Group::default()
+                });
+            group.bounds.include(bounds.lo);
+            group.bounds.include(bounds.hi);
+            group.cells.push(Cell { key, bounds, draws });
+        }
+        Map {
+            local: Buffers::new(device, &vertices, &indices),
+            instances: buffer(
+                device,
+                "Static instances",
+                &instances,
+                wgpu::BufferUsages::VERTEX,
+            ),
+            template_bytes,
+            groups: groups.into_values().collect(),
+            triangles,
+        }
+    }
+}
+
+/// Perspective detail thresholds in world units and projected pixels per unit.
+/// Separate enter/exit thresholds prevent flicker while moving around a boundary.
+#[derive(Clone, Copy)]
+pub struct DetailPolicy {
+    pub always_near: f32,
+    pub enter_distance: f32,
+    pub exit_distance: f32,
+    pub enter_pixels: f32,
+    pub exit_pixels: f32,
+    pub reflection_scale: f32,
+}
+impl Default for DetailPolicy {
+    fn default() -> Self {
+        Self {
+            always_near: 12.,
+            enter_distance: 43.,
+            exit_distance: 49.,
+            enter_pixels: 11.,
+            exit_pixels: 9.,
+            reflection_scale: 0.45,
+        }
+    }
+}
+impl DetailPolicy {
+    fn detailed(self, distance: f32, focal: f32, quality: f32, keep: bool) -> bool {
+        let (limit, pixels) = if keep {
+            (self.exit_distance, self.exit_pixels)
+        } else {
+            (self.enter_distance, self.enter_pixels)
+        };
+        distance < self.always_near
+            || (distance < quality * limit && focal * quality > pixels * distance)
+    }
+}
+
+pub struct Scene {
+    base: Map,
+    device: wgpu::Device,
+    templates: Templates<Buffers>,
+    chunks: BTreeMap<usize, Map>,
+    near: HashSet<CellKey>,
+    reflected: HashSet<CellKey>,
+    proxies: HashSet<CellKey>,
+    blockers: Vec<Blocker>,
+    pub policy: DetailPolicy,
+    pub quality: f32,
+    /// Per-frame counters in order: main triangles, resident expanded triangles,
+    /// resident KiB, detail maps, near cells, frustum rejects, main cells,
+    /// main/reflection/shadow draws, repeated instances, reflected triangles,
+    /// occlusion rejects, shadow triangles. Counts exclude external passes.
+    pub stats: [u32; 14],
+    pub main: wgpu::RenderPipeline,
+    pub mirror: wgpu::RenderPipeline,
+}
+impl Scene {
+    pub fn new(
+        device: &wgpu::Device,
+        base: Builder,
+        main: wgpu::RenderPipeline,
+        mirror: wgpu::RenderPipeline,
+        blockers: Vec<Blocker>,
+    ) -> Self {
+        let mut templates = Templates::new();
+        let base = base.upload(device, &mut templates);
+        templates.refresh(Buffers::bytes);
+        Self {
+            device: device.clone(),
+            templates,
+            base,
+            main,
+            mirror,
+            blockers,
+            chunks: BTreeMap::new(),
+            near: HashSet::new(),
+            reflected: HashSet::new(),
+            proxies: HashSet::new(),
+            quality: 1.,
+            policy: DetailPolicy::default(),
+            stats: [0; 14],
+        }
+    }
+    pub fn insert(&mut self, id: usize, builder: Builder) {
+        let map = builder.upload(&self.device, &mut self.templates);
+        self.chunks.insert(id, map);
+        self.templates.refresh(Buffers::bytes);
+    }
+    pub fn remove(&mut self, id: usize) -> bool {
+        if self.chunks.remove(&id).is_none() {
+            return false;
+        }
+        self.templates.refresh(Buffers::bytes);
+        true
+    }
+    pub fn chunk(&self, id: usize) -> Option<&Map> {
+        self.chunks.get(&id)
+    }
+    /// Resident geometry buffers, counting shared templates once across the scene.
+    pub fn resident_bytes(&self) -> u64 {
+        self.base.local_bytes()
+            + self.templates.bytes
+            + self.chunks.values().map(Map::local_bytes).sum::<u64>()
+    }
+    /// Call once before drawing. Returns whether the main/shadow detail selection changed.
+    pub fn select(&mut self, view: Mat4, eye: Vec3, height: u32) -> bool {
+        let mut near = HashSet::with_capacity(self.near.len());
+        let mut reflected = HashSet::with_capacity(self.reflected.len());
+        let mut proxies = HashSet::with_capacity(self.proxies.len());
+        let bytes = self.resident_bytes();
+        let mut tri = self.base.triangles;
+        let focal = view.row(1).truncate().length() * height as f32 * 0.5;
+        for map in self.chunks.values() {
+            tri = tri.saturating_add(map.triangles);
+            for group in &map.groups {
+                if group.proxy {
+                    proxies.extend(group.cells.iter().map(|c| c.key));
+                    continue;
+                }
+                if !self
+                    .policy
+                    .detailed(group.bounds.distance(eye), focal, self.quality, true)
+                {
+                    continue;
+                }
+                for cell in &group.cells {
+                    let distance = cell.bounds.distance(eye);
+                    let key = cell.key;
+                    if self
+                        .policy
+                        .detailed(distance, focal, self.quality, self.near.contains(&key))
+                    {
+                        near.insert(key);
+                        if self.policy.detailed(
+                            distance,
+                            focal,
+                            self.quality * self.policy.reflection_scale,
+                            self.reflected.contains(&key),
+                        ) {
+                            reflected.insert(key);
+                        }
+                    }
+                }
+            }
+        }
+        self.stats = [0; 14];
+        self.stats[1] = tri;
+        self.stats[2] = (bytes / 1024) as u32;
+        self.stats[3] = self.chunks.len() as u32;
+        self.stats[4] = near.len() as u32;
+        let changed = near != self.near || proxies != self.proxies;
+        self.proxies = proxies;
+        self.near = near;
+        self.reflected = reflected;
+        changed
+    }
+
+    /// Draw mode 0 (main), 1 (reflection) or 2 (shadow) after binding the pipeline.
+    pub fn draw(&mut self, pass: &mut wgpu::RenderPass<'_>, view: Mat4, eye: Vec3, mode: usize) {
+        assert!(mode <= 2);
+        let [x, y, z, w] = [0, 1, 2, 3].map(|i| view.row(i));
+        let planes = [w + x, w - x, w + y, w - y, z, w - z];
+        let selected = if mode == 1 {
+            &self.reflected
+        } else {
+            &self.near
+        };
+        for (streamed, map) in
+            std::iter::once((false, &self.base)).chain(self.chunks.values().map(|m| (true, m)))
+        {
+            for group in &map.groups {
+                let tier = if !streamed {
+                    Tier::Resident
+                } else if group.proxy {
+                    Tier::Proxy
+                } else {
+                    Tier::Detail
+                };
+                let active = |cell: &Cell| selected_tier(cell.key, selected, &self.proxies) == tier;
+                if !group.cells[0].key.always_visible && !group.bounds.visible(&planes) {
+                    if mode == 0 {
+                        self.stats[5] += group.cells.iter().filter(|c| active(c)).count() as u32;
+                    }
+                    continue;
+                }
+                for cell in &group.cells {
+                    if !active(cell) {
+                        continue;
+                    }
+                    if !cell.key.always_visible {
+                        if !cell.bounds.visible(&planes) {
+                            if mode == 0 {
+                                self.stats[5] += 1
+                            }
+                            continue;
+                        }
+                        if mode == 0 && hidden(&self.blockers, eye, cell.bounds.lo, cell.bounds.hi)
+                        {
+                            self.stats[12] += 1;
+                            continue;
+                        }
+                    }
+                    if mode == 0 {
+                        self.stats[6] += 1
+                    }
+                    for d in &cell.draws {
+                        let g = &d.geometry;
+                        let buffers = g.shared.as_deref().unwrap_or(&map.local);
+                        pass.set_vertex_buffer(0, buffers.vertices.slice(g.vertices.clone()));
+                        pass.set_vertex_buffer(1, map.instances.slice(d.instances.clone()));
+                        pass.set_index_buffer(buffers.indices.slice(g.indices.clone()), g.format);
+                        pass.draw_indexed(0..g.count, 0, 0..d.count);
+                        self.stats[7 + mode] += 1;
+                        self.stats[[0, 11, 13][mode]] += g.count / 3 * d.count;
+                        if mode == 0 && d.count > 1 {
+                            self.stats[10] += d.count
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn template_residency_counts_shared_geometry_once_and_releases_last_owner() {
+        let mut templates = Templates::new();
+        let key = (vec![1, 2], vec![0, 1, 2]);
+        let a = templates.get(key.clone(), || 64u64);
+        let b = templates.get(key.clone(), || panic!("identical template uploaded twice"));
+        assert!(Arc::ptr_eq(&a, &b));
+        let different = templates.get((key.0, vec![0, 2, 1]), || 64);
+        templates.refresh(|n| *n);
+        assert_eq!(templates.bytes, 128);
+        drop((a, different));
+        templates.refresh(|n| *n);
+        assert_eq!(templates.bytes, 64);
+        drop(b);
+        templates.refresh(|n| *n);
+        assert_eq!(templates.bytes, 0);
+        assert!(templates.entries.is_empty());
+    }
+    #[test]
+    fn loaded_proxies_replace_only_matching_cells_until_unloaded() {
+        let key = CellKey {
+            layer: 7,
+            x: 1,
+            z: 3,
+            always_visible: false,
+        };
+        let legacy = CellKey { layer: 8, ..key };
+        let mut proxies = HashSet::from([key]);
+        let near = HashSet::from([key, legacy]);
+        let far = HashSet::new();
+        assert_eq!(selected_tier(key, &far, &proxies), Tier::Proxy);
+        assert_eq!(selected_tier(key, &near, &proxies), Tier::Detail);
+        assert_eq!(selected_tier(legacy, &far, &proxies), Tier::Resident);
+        assert_eq!(selected_tier(legacy, &near, &proxies), Tier::Detail);
+        proxies.clear();
+        assert_eq!(selected_tier(key, &far, &proxies), Tier::Resident);
+    }
+
+    #[test]
+    fn small_batches_use_aligned_short_indices_and_large_batches_keep_all_bits() {
+        let mut data = vec![];
+        assert_eq!(
+            append_indices(&mut data, &[0, 1, 2]),
+            (0..6, wgpu::IndexFormat::Uint16)
+        );
+        assert_eq!(
+            append_indices(&mut data, &[0, 1, 70000]),
+            (8..20, wgpu::IndexFormat::Uint32)
+        );
+        assert_eq!(u32::from_ne_bytes(data[16..20].try_into().unwrap()), 70000);
+    }
+    #[test]
+    fn detail_has_hysteresis_and_reflection_falls_back_earlier() {
+        let p = DetailPolicy::default();
+        assert!(!p.detailed(45., 700., 1., false));
+        assert!(p.detailed(45., 700., 1., true));
+        assert!(p.detailed(30., 700., 1., false));
+        assert!(!p.detailed(30., 700., p.reflection_scale, true));
+        assert!(p.detailed(10., 20., p.reflection_scale, false));
+    }
+    #[test]
+    fn occlusion_requires_complete_coverage_without_intersection() {
+        let blockers = [([-1., -1., 2.], [1., 1., 3.])];
+        let lo = Vec3::new(-1., -1., 5.);
+        let hi = Vec3::new(1., 1., 6.);
+        assert!(hidden(&blockers, Vec3::ZERO, lo, hi));
+        assert!(!hidden(&blockers, Vec3::ZERO, lo, Vec3::new(5., 1., 6.)));
+        assert!(!hidden(&blockers, Vec3::ZERO, Vec3::new(0., 0., 2.5), hi));
+        assert!(!hidden(&blockers, Vec3::new(0., 0., 2.5), lo, hi));
+    }
+}

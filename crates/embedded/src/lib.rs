@@ -34,3 +34,12 @@ impl FixedClock {
 
 #[cfg(feature = "streaming")]
 pub mod streaming;
+
+#[cfg(feature = "gpu")]
+pub mod packed;
+#[cfg(feature = "gpu")]
+pub mod planar;
+#[cfg(feature = "gpu")]
+pub mod scenery;
+#[cfg(feature = "gpu")]
+pub mod sunlight;

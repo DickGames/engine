@@ -602,7 +602,9 @@ dependencies = [
 name = "engine-embedded"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "glam",
+ "half",
  "rapier3d",
  "serde",
  "wgpu",
