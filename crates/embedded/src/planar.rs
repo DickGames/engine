@@ -3,6 +3,9 @@
 //! for pixels. CPU culling uses a narrower projection covering the same pixels.
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
+mod reflections;
+pub use reflections::Reflections;
+
 pub const MIRROR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// One filtered color texture per plane. Depth and optional MSAA storage are
@@ -23,18 +26,7 @@ impl Targets {
         )
     }
     pub fn samples(adapter: &wgpu::Adapter) -> u32 {
-        let color = adapter.get_texture_format_features(MIRROR_FORMAT).flags;
-        let depth = adapter
-            .get_texture_format_features(wgpu::TextureFormat::Depth24Plus)
-            .flags;
-        if color.sample_count_supported(4)
-            && color.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-            && depth.sample_count_supported(4)
-        {
-            4
-        } else {
-            1
-        }
+        crate::quality::DeviceProfile::new(false).samples(adapter, MIRROR_FORMAT)
     }
     /// Bind the first texture at 0, linear sampler at 1, further textures at 2 onwards.
     pub fn layout(device: &wgpu::Device, count: usize) -> wgpu::BindGroupLayout {

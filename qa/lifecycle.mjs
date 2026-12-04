@@ -106,11 +106,22 @@ try {
         return {series,rollback,continued:e.state().tick===tick+1};
       });
       const baseline=churn.series[1], loaded=churn.series[0];
+      // Compare resident resources separately from cumulative traffic and
+      // per-frame incremental writes, which depend on the preceding frame.
+      function resident(graphics){
+        const {assetInputBytesTotal,assetGeometryTextureBytesTotal,instanceUploadBytes,...live}=graphics;
+        assert(instanceUploadBytes>=0 && instanceUploadBytes<=live.instanceBufferBytes);
+        return live;
+      }
       for(const [i,point] of churn.series.entries()){
         const expected=i%2?baseline:loaded;
         assert.equal(point.pending,0);
         assert.equal(point.assets,i%2?0:1);
-        assert.deepEqual(point.graphics,expected.graphics);
+        assert.deepEqual(resident(point.graphics),resident(expected.graphics));
+        for(const key of ['assetInputBytesTotal','assetGeometryTextureBytesTotal']){
+          assert(loaded.graphics[key]>0);
+          assert.equal(point.graphics[key],loaded.graphics[key]*(1+Math.floor(i/2)));
+        }
         assert.equal(point.entities,expected.entities);
         if(i>=2)assert.deepEqual(point.pages,churn.series[2].pages,'WASM page growth after warm-up');
       }
@@ -123,7 +134,7 @@ try {
         assert.ok(fail.error && fail.sameState);
         assert.equal(fail.resources.assets,0);
         assert.equal(fail.resources.pending,0);
-        assert.deepEqual(fail.resources.graphics,baseline.graphics);
+        assert.deepEqual(resident(fail.resources.graphics),resident(baseline.graphics));
       }
       assert.ok(churn.continued);
       await page.evaluate(()=>window.engine.dispose());

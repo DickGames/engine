@@ -13,6 +13,12 @@ cargo test --locked --workspace
 
 Explore [examples](examples), [headless integration tests](crates/core/tests/hosted.rs), the [full development guide in Russian](GUIDE.ru.md) and [feature coverage](docs/feature-parity.md).
 
+## Adaptive rendering
+
+The web player adapts resolution and screen-space LOD by default. See
+[adaptive profiles](docs/adaptive-profiles.md) for the standalone browser
+controller and the Rust settings for embedded renderers.
+
 ## Multiplayer
 
 [Arena](https://github.com/DickGames/arena) owns the rules ABI and generates a tutorial replay. Run its `scripts/check-engine.sh /path/to/engine` to verify that the engine consumes the same views after a checkpoint restore. The replay example uses schema v1 and projects map coordinates onto XZ. Individual games define their own view payloads.

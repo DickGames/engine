@@ -6,6 +6,8 @@ pub mod gpu;
 #[cfg(feature = "walk")]
 pub mod walk;
 
+pub mod quality;
+
 pub const FIXED_SECONDS: f64 = 1. / 60.;
 
 #[derive(Default)]

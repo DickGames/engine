@@ -98,6 +98,24 @@ impl ShadowMaps {
         }
     }
 
+    /// Reallocate only when dimensions change. Replacing either depth target
+    /// invalidates both the static layer and the moving caster cache.
+    pub fn set_resolution(
+        &mut self,
+        device: &wgpu::Device,
+        static_side: Option<u32>,
+        dynamic_side: u32,
+        cache: &mut CasterCache,
+    ) {
+        if self.view.texture().width() == static_side.unwrap_or(1).max(1)
+            && self.actors.texture().width() == dynamic_side.max(1)
+        {
+            return;
+        }
+        *self = Self::new(device, static_side, dynamic_side);
+        cache.invalidate();
+    }
+
     pub fn track(&mut self, center: Vec3) {
         self.dirty |= self.center != Some(center);
         self.center = Some(center);

@@ -57,7 +57,8 @@
           paused: query.has("paused"),
           physicsDebug: query.has("physicsDebug"),
           profileFrames: query.has("profileFrames"),
-          forceWebGL: query.get("renderer") === "webgl2",
+          forceWebGL: query.has("renderer") ? query.get("renderer") === "webgl2" : undefined,
+          quality: query.get("quality") || "auto",
         },
       );
       document.title = window.engine.state()?.hud?.title || document.title;

@@ -41,7 +41,7 @@ def verify(out, game, temp, play):
                 require("engine-sdk/" + entry in paths, f"Missing SDK entry {entry}")
             return {"archive": name, "files": len(paths)}
         for entry in ("LICENSE.engine-sdk.txt", "THIRD-PARTY-NOTICES.txt", "licenses/rust/COPYRIGHT-library.html",
-                      "scene.json", "index.html", "game.js", "game_viewer.js", "player.js", "diagnostics.js", "player-ui.js", "player-audio.mjs", "input-bindings.mjs"):
+                      "scene.json", "index.html", "game.js", "game_viewer.js", "player.js", "diagnostics.js", "player-ui.js", "player-audio.mjs", "input-bindings.mjs", "adaptive-profile.mjs"):
             require(entry in paths, f"Missing {entry} in {name}")
         for wasm in ("game_bg.wasm", "game_viewer_bg.wasm"):
             require(z.read(wasm)[:8] == b"\0asm\x01\0\0\0", f"Unexpected Wasm header in {wasm}")

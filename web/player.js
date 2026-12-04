@@ -1,3 +1,4 @@
+import { createAdaptiveProfile } from "./adaptive-profile.mjs";
 import { createDiagnostics } from "./diagnostics.js";
 import { decode } from "./msgpack/decode.mjs";
 import initViewer, { Viewer } from "./game_viewer.js";
@@ -30,7 +31,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   ]);
   await gameModule.default();
   let game = new gameModule.Game(source);
-  let viewer,
+  let profile, viewer,
     ui,
     observer,
     raf = 0,
@@ -92,6 +93,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     events = new AbortController();
   function pause(value = true) {
     paused = value;
+    profile?.pause();
     ui?.setPaused?.(value);
     previous = null;
     input.clear();
@@ -331,6 +333,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     } finally {
       nextGame?.free();
       changing = false;
+      profile?.pause();
     }
     audio.update(frame);
     ui?.update(frame);
@@ -508,19 +511,30 @@ export async function startGame(canvas, sceneURL, options = {}) {
       gamepadsAvailable = false;
     }
   }
+  let lastCamera;
   function loop(now) {
     if (stopped) return;
     if (!paused && !document.hidden) {
       step(previous === null ? 0 : Math.min(0.1, (now - previous) / 1000), input.sample(activeGamepad()), true);
+      if (profile && !changing) {
+        const camera = frame.camera;
+        const moving = lastUpdates > 0 || lastPoses > 0 ||
+          camera.eye.some((v, i) => v !== lastCamera?.eye[i]) ||
+          camera.target.some((v, i) => v !== lastCamera?.target[i]);
+        lastCamera = camera;
+        profile.frame(now, { loading: requests.size > 0, moving });
+      }
       previous = now;
     } else previous = null;
     raf = requestAnimationFrame(loop);
   }
   function resize() {
-    const rect = canvas.getBoundingClientRect(),
-      dpr = Math.min(devicePixelRatio || 1, options.maxPixelRatio || 2);
-    const w = Math.max(1, Math.round(rect.width * dpr)),
-      h = Math.max(1, Math.round(rect.height * dpr));
+    const rect = canvas.getBoundingClientRect();
+    const maxDpr = options.maxPixelRatio || 2;
+    const dpr = devicePixelRatio || 1;
+    const [w, h] = profile
+      ? profile.dimensions(rect.width, rect.height, dpr, { maxDpr })
+      : [rect.width, rect.height].map(n => Math.max(1, Math.round(n * Math.min(dpr, maxDpr))));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -535,6 +549,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     stopped = true;
     cancelAnimationFrame(raf);
     observer?.disconnect();
+    profile?.dispose();
     events.abort();
     debugPanel?.remove();
     debugPacket = undefined;
@@ -548,7 +563,14 @@ export async function startGame(canvas, sceneURL, options = {}) {
     loaded.clear();
   }
   try {
-    if (!options.forceWebGL && navigator.gpu) {
+    if (options.adaptiveQuality !== false) {
+      profile = createAdaptiveProfile({
+        storageKey: "engine.quality.v1." + saveKey,
+        onTier: () => { if (viewer && !stopped) resize(); },
+      });
+      profile.setMode(options.quality ?? "auto");
+    }
+    if (!(options.forceWebGL ?? profile?.forceWebGL) && navigator.gpu) {
       try {
         viewer = await Viewer.create(canvas, false);
       } catch {
@@ -601,6 +623,10 @@ export async function startGame(canvas, sceneURL, options = {}) {
       setPhysicsDebug,
       physicsDebug: () => debugPacket ? decode(debugPacket) : null,
       setMuted: value => audio.setMuted(value),
+      setQuality(mode) {
+        if (stopped || !profile) throw Error("Adaptive quality unavailable");
+        profile.setMode(mode);
+      },
       setLodMode(mode) {
         if (changing || stopped) throw Error("LOD mode unavailable during scene change or after dispose");
         lodMode = checkedLodMode(mode);
@@ -624,6 +650,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
           assetInstalls,
           assetEvictions,
           lowDetailInstances: lowInstances,
+          qualityTier: profile?.tier ?? null,
           lodMode,
           frameCpuMs: frameCpu && { ...frameCpu },
           frameEntitiesExamined: game.frame_entities_examined?.() ?? null,

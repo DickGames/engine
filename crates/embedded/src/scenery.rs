@@ -598,14 +598,25 @@ impl Default for DetailPolicy {
     }
 }
 impl DetailPolicy {
-    fn detailed(self, distance: f32, focal: f32, quality: f32, keep: bool) -> bool {
+    /// Distance at which the main view can first select detailed cells.
+    /// Hosts can add a camera offset or collision margin when prefetching.
+    pub fn detail_radius(self, view: Mat4, height: u32, quality: f32) -> f32 {
+        let focal = view.row(1).truncate().length() * height as f32 * 0.5;
+        self.radius(focal, quality, false)
+    }
+
+    fn radius(self, focal: f32, quality: f32, keep: bool) -> f32 {
         let (limit, pixels) = if keep {
             (self.exit_distance, self.exit_pixels)
         } else {
             (self.enter_distance, self.enter_pixels)
         };
-        distance < self.always_near
-            || (distance < quality * limit && focal * quality > pixels * distance)
+        let screen_limit = if pixels > 0. {
+            focal * quality / pixels
+        } else {
+            f32::INFINITY
+        };
+        self.always_near.max((quality * limit).min(screen_limit))
     }
 }
 
@@ -745,6 +756,11 @@ impl Scene {
         let bytes = self.resident_bytes();
         let mut tri = self.base.triangles;
         let focal = view.row(1).truncate().length() * height as f32 * 0.5;
+        // Compute enter/retain thresholds once for the frame, including
+        // the lower-detail reflection cut.
+        let radii = |q| [false, true].map(|keep| self.policy.radius(focal, q, keep));
+        let main = radii(self.quality);
+        let mirror = radii(self.quality * self.policy.reflection_scale);
         for map in self.chunks.values() {
             tri = tri.saturating_add(map.triangles);
             for group in &map.groups {
@@ -754,26 +770,15 @@ impl Scene {
                     }
                     continue;
                 }
-                if !self
-                    .policy
-                    .detailed(group.bounds.distance(eye), focal, self.quality, true)
-                {
+                if group.bounds.distance(eye) >= main[1] {
                     continue;
                 }
                 for cell in &group.cells {
                     let distance = cell.bounds.distance(eye);
                     let key = cell.key;
-                    if self
-                        .policy
-                        .detailed(distance, focal, self.quality, self.near.contains(&key))
-                    {
+                    if distance < main[self.near.contains(&key) as usize] {
                         near.insert(key);
-                        if self.policy.detailed(
-                            distance,
-                            focal,
-                            self.quality * self.policy.reflection_scale,
-                            self.reflected.contains(&key),
-                        ) {
+                        if distance < mirror[self.reflected.contains(&key) as usize] {
                             reflected.insert(key);
                         }
                     }
@@ -1081,11 +1086,11 @@ mod tests {
     #[test]
     fn detail_has_hysteresis_and_reflection_falls_back_earlier() {
         let p = DetailPolicy::default();
-        assert!(!p.detailed(45., 700., 1., false));
-        assert!(p.detailed(45., 700., 1., true));
-        assert!(p.detailed(30., 700., 1., false));
-        assert!(!p.detailed(30., 700., p.reflection_scale, true));
-        assert!(p.detailed(10., 20., p.reflection_scale, false));
+        assert!(45. >= p.detail_radius(Mat4::IDENTITY, 1400, 1.));
+        assert!(45. < p.radius(700., 1., true));
+        assert!(30. < p.detail_radius(Mat4::IDENTITY, 1400, 1.));
+        assert!(30. >= p.radius(700., p.reflection_scale, true));
+        assert!(10. < p.detail_radius(Mat4::IDENTITY, 40, p.reflection_scale));
     }
     #[test]
     fn occlusion_requires_complete_coverage_without_intersection() {
