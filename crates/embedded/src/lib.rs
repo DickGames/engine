@@ -1,10 +1,21 @@
 //! SDK services for applications with an existing window and game-specific GPU passes.
+#[cfg(feature = "baking")]
+pub mod baking;
+#[cfg(feature = "physics")]
+pub mod camera;
 #[cfg(feature = "physics")]
 pub mod collision;
+#[cfg(feature = "gpu")]
+pub mod frame;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 #[cfg(feature = "walk")]
 pub mod walk;
+
+#[cfg(feature = "animation")]
+pub mod animation;
+#[cfg(feature = "animation")]
+pub mod crowd;
 
 pub mod quality;
 pub mod texture;

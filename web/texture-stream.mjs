@@ -1,3 +1,5 @@
+import {retryAsset} from './compressed-assets.mjs'
+
 // Stream complete rows into a staging texture with bounded JS/Wasm copies.
 // Hold the final block until EOF verifies the gzip trailer and exact byte count.
 export async function streamRows(body, rowBytes, height, write, {
@@ -35,5 +37,37 @@ export async function streamRows(body, rowBytes, height, write, {
     throw error
   } finally {
     reader.releaseLock()
+  }
+}
+
+// Upgrade previews sequentially so only one full-size staging texture is live.
+// Completed sources leave the queue immediately, including inline payloads.
+// Calling resume again retries only the remaining upgrades.
+export function textureUpgrades(entries, {open, write, cancel, onError, delays, upload}) {
+  const pending = new Set(entries)
+  let running
+  async function drain() {
+    for (const entry of pending) {
+      try {
+        await retryAsset(async () => {
+          try {
+            const body = await open(entry)
+            await streamRows(body, entry.rowBytes, entry.height,
+              (offset, bytes) => write(entry, offset, bytes), upload)
+          } catch (error) {
+            await cancel(entry)
+            throw error
+          }
+        }, delays)
+        pending.delete(entry)
+      } catch (error) {
+        onError?.(entry, error)
+      }
+    }
+    return pending.size === 0
+  }
+  return function resume() {
+    running ??= drain().finally(() => { running = undefined })
+    return running
   }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {pageLoader} from './page-loader.mjs'
+import {pageLoader,uploadTurns} from './page-loader.mjs'
 
 const pages = [0,10,100,110].map(x => ({bounds:[x,0,x+10,10]}))
 const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -102,4 +102,20 @@ test('empty manifests finish immediately and malformed bounds are rejected',()=>
   assert.equal(pageLoader({pages:[]}).stats.total,0)
   assert.throws(()=>pageLoader({pages:[{bounds:[1,0,0,0]}]}),/bounds/)
   assert.throws(()=>pageLoader({pages,limit:0}),/concurrency/)
+})
+
+test('shared uploads rotate and a cancelled lane cannot block later frames',()=>{
+  const turns=uploadTurns(),base=turns.lane(),region=turns.lane(),detail=turns.lane()
+  turns.begin()
+  assert(base())
+  assert(!region())
+  assert(!detail())
+  turns.begin()
+  assert(!base())
+  assert(region())
+  assert(!detail())
+  turns.begin()
+  assert(!base())
+  turns.begin()
+  assert(base())
 })

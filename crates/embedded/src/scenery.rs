@@ -9,6 +9,10 @@ use std::ops::Range;
 use std::sync::{Arc, Weak};
 use wgpu::util::DeviceExt;
 mod clusters;
+#[cfg(feature = "baking")]
+mod refinement;
+#[cfg(feature = "baking")]
+pub use refinement::Request;
 mod shadows;
 pub use clusters::ClusterStats;
 mod batches;
@@ -17,6 +21,7 @@ type Instance = [[f32; 4]; 5];
 
 /// Stable across detail levels. Always-visible cells (e.g. sky) bypass spatial culling.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 pub struct CellKey {
     pub layer: i32,
     pub x: i32,
@@ -168,6 +173,7 @@ pub fn hidden(blockers: &[Blocker], eye: Vec3, lo: Vec3, hi: Vec3) -> bool {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 struct Bounds {
     lo: Vec3,
     hi: Vec3,
@@ -345,6 +351,8 @@ pub struct Map {
     local: wgpu::Buffer,
     slot: Option<pages::Slot>,
     clusters: Vec<clusters::Tree>,
+    #[cfg(feature = "baking")]
+    refinement: Option<refinement::Residency>,
     instances: Vec<u8>,
     groups: Vec<Group>,
     triangles: u32,
@@ -357,7 +365,15 @@ impl Map {
             .map_or_else(|| self.local.size(), |s| s.range.end - s.range.start)
     }
     fn local_bytes(&self) -> u64 {
-        self.vertex_bytes()
+        #[cfg(feature = "baking")]
+        let retained = self
+            .refinement
+            .as_ref()
+            .map_or(0, refinement::Residency::retained);
+        #[cfg(not(feature = "baking"))]
+        let retained = 0;
+        retained
+            + self.vertex_bytes()
             + self.instances.capacity() as u64
             + (self.clusters.capacity() * std::mem::size_of::<clusters::Tree>()) as u64
             + self.clusters.iter().map(clusters::Tree::bytes).sum::<u64>()
@@ -489,6 +505,11 @@ impl Builder {
         templates: &mut Templates<Buffers>,
         pool: Option<(&mut pages::Pool, &wgpu::Queue)>,
     ) -> Map {
+        self.prepare().upload(device, templates, pool)
+    }
+
+    /// CPU-only. Run in a build tool or on a loading thread, before GPU allocation.
+    pub fn prepare(self) -> PreparedPage {
         let stride = std::mem::size_of::<crate::packed::PackedVertex>() as u64;
         let bytes = self
             .cells
@@ -496,19 +517,10 @@ impl Builder {
             .filter_map(|c| c.primitives.get(&Primitive::Mesh))
             .map(|b| b.v.len() as u64 * stride)
             .sum::<u64>();
-        let allocation = pool.and_then(|(pages, queue)| {
-            pages
-                .reserve(device, bytes)
-                .map(|(slot, buffer)| (slot, buffer, queue))
-        });
-        let offset = allocation.as_ref().map_or(0, |(s, _, _)| s.range.start);
         let mut vertices = Vec::<u8>::with_capacity(bytes as usize);
         let mut clusters = Vec::new();
-        let mut instances = Vec::<u8>::new();
-        let mut groups = BTreeMap::new();
-        let mut referenced = HashSet::new();
-        let mut template_bytes = 0;
-        let mut triangles = 0;
+        let mut templates = BTreeMap::new();
+        let mut cells = Vec::new();
         for (
             (key, proxy),
             CellBatches {
@@ -518,7 +530,7 @@ impl Builder {
             },
         ) in self.cells
         {
-            let mut draws = vec![];
+            let mut mesh = None;
             for (kind, b) in batches {
                 if b.i.is_empty() {
                     continue;
@@ -534,30 +546,132 @@ impl Builder {
                 }
                 let start = vertices.len() as u64;
                 vertices.extend_from_slice(bytes);
-                let geometry = Geometry {
-                    cluster_id: Some(clusters.len()),
-                    shared: None,
-                    vertices: start..vertices.len() as u64,
-                    indices: 0..0,
-                    format: wgpu::IndexFormat::Uint32,
-                    count: b.i.len() as u32,
-                };
-                let base = (offset + start) / stride;
+                let count = b.i.len() as u32;
+                let base = start / stride;
                 clusters.push(clusters::Tree::build(
                     &b.v,
                     b.i,
                     base as u32,
                     !key.always_visible && !self.dynamic.contains(&key),
                 ));
+                mesh = Some((
+                    start..vertices.len() as u64,
+                    clusters.len() - 1,
+                    count,
+                    b.instances,
+                ));
+            }
+            let models = models
+                .into_iter()
+                .map(|(key, placements)| {
+                    let next = templates.len();
+                    (*templates.entry(key).or_insert(next), placements)
+                })
+                .collect();
+            cells.push(PreparedCell {
+                key,
+                proxy,
+                bounds,
+                mesh,
+                models,
+            });
+        }
+        let mut ordered: Vec<_> = templates.into_iter().collect();
+        ordered.sort_unstable_by_key(|(_, id)| *id);
+        let templates = ordered
+            .into_iter()
+            .map(|(key, _)| Arc::unwrap_or_clone(key))
+            .collect();
+        PreparedPage {
+            #[cfg(feature = "baking")]
+            detail: None,
+            dynamic: self.dynamic.into_iter().collect(),
+            vertices,
+            clusters,
+            cells,
+            templates,
+        }
+    }
+}
+
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
+struct PreparedCell {
+    key: CellKey,
+    proxy: bool,
+    bounds: Bounds,
+    mesh: Option<(Range<u64>, usize, u32, Vec<Instance>)>,
+    models: Vec<(usize, Vec<Instance>)>,
+}
+
+/// Relocatable packed vertices, cluster cuts and a deduplicated template table.
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
+pub struct PreparedPage {
+    dynamic: std::collections::BTreeSet<CellKey>,
+    #[cfg(feature = "baking")]
+    detail: Option<refinement::Descriptor>,
+    #[cfg_attr(feature = "baking", serde(with = "serde_bytes"))]
+    vertices: Vec<u8>,
+    clusters: Vec<clusters::Tree>,
+    cells: Vec<PreparedCell>,
+    templates: Vec<TemplateKey>,
+}
+
+impl PreparedPage {
+    fn upload(
+        self,
+        device: &wgpu::Device,
+        templates: &mut Templates<Buffers>,
+        pool: Option<(&mut pages::Pool, &wgpu::Queue)>,
+    ) -> Map {
+        let vertices = self.vertices;
+        let bytes = vertices.len() as u64;
+        let allocation = pool.and_then(|(pages, queue)| {
+            pages
+                .reserve(device, bytes)
+                .map(|(slot, buffer)| (slot, buffer, queue))
+        });
+        let offset = allocation.as_ref().map_or(0, |(s, _, _)| s.range.start);
+        let mut clusters = self.clusters;
+        if offset != 0 {
+            let base = (offset / std::mem::size_of::<crate::packed::PackedVertex>() as u64) as u32;
+            for tree in &mut clusters {
+                tree.relocate(base);
+            }
+        }
+        let keys: Vec<_> = self.templates.into_iter().map(Arc::new).collect();
+        let mut instances = Vec::<u8>::new();
+        let mut groups = BTreeMap::new();
+        let mut referenced = HashSet::new();
+        let mut template_bytes = 0;
+        let mut triangles = 0;
+        for PreparedCell {
+            key,
+            proxy,
+            bounds,
+            mesh,
+            models,
+        } in self.cells
+        {
+            let mut draws = Vec::new();
+            if let Some((range, id, count, placements)) = mesh {
+                let geometry = Geometry {
+                    cluster_id: Some(id),
+                    shared: None,
+                    vertices: range,
+                    indices: 0..0,
+                    format: wgpu::IndexFormat::Uint32,
+                    count,
+                };
                 append_draw(
                     &mut draws,
                     &mut instances,
                     &mut triangles,
                     geometry,
-                    b.instances,
+                    placements,
                 );
             }
-            for (key, placements) in models {
+            for (index, placements) in models {
+                let key = &keys[index];
                 let count = key.1.len() as u32;
                 let shared = templates.get(key.clone(), || {
                     let mut encoded = Vec::new();
@@ -622,10 +736,12 @@ impl Builder {
             )
         };
         Map {
-            dynamic: self.dynamic,
+            dynamic: self.dynamic.into_iter().collect(),
             local,
             slot,
             clusters,
+            #[cfg(feature = "baking")]
+            refinement: self.detail.map(Into::into),
             instances,
             template_bytes,
             groups: groups.into_values().collect(),
@@ -754,6 +870,16 @@ impl Scene {
         mirror: Option<wgpu::RenderPipeline>,
         blockers: Vec<Blocker>,
     ) -> Self {
+        Self::from_prepared(device, base.prepare(), main, mirror, blockers)
+    }
+    /// Start directly from a complete root prepared by the asset compiler.
+    pub fn from_prepared(
+        device: &wgpu::Device,
+        base: PreparedPage,
+        main: wgpu::RenderPipeline,
+        mirror: Option<wgpu::RenderPipeline>,
+        blockers: Vec<Blocker>,
+    ) -> Self {
         let mut templates = Templates::new();
         let base = base.upload(device, &mut templates, None);
         templates.refresh(Buffers::bytes);
@@ -813,7 +939,7 @@ impl Scene {
     /// Submit commands using an evicted map before reusing its slot, since
     /// queue writes execute ahead of commands in the next submission.
     pub fn insert_pooled(&mut self, queue: &wgpu::Queue, id: usize, builder: Builder) {
-        self.upload_page(queue, PageId::District(id), builder);
+        self.insert_prepared(queue, id, builder.prepare());
     }
 
     /// Add or replace part of the permanent base between submitted frames.
@@ -821,7 +947,7 @@ impl Scene {
     /// but never participates in distance selection as a detail or proxy map.
     /// A district with the same numeric ID can be evicted independently.
     pub fn insert_base_page(&mut self, queue: &wgpu::Queue, id: usize, builder: Builder) {
-        self.upload_page(queue, PageId::Base(id), builder);
+        self.insert_prepared_base(queue, id, builder.prepare());
     }
 
     /// Installed permanent pages, for synchronizing client-side data when
@@ -833,7 +959,13 @@ impl Scene {
         })
     }
 
-    fn upload_page(&mut self, queue: &wgpu::Queue, id: PageId, builder: Builder) {
+    pub fn insert_prepared(&mut self, queue: &wgpu::Queue, id: usize, page: PreparedPage) {
+        self.upload_page(queue, PageId::District(id), page);
+    }
+    pub fn insert_prepared_base(&mut self, queue: &wgpu::Queue, id: usize, page: PreparedPage) {
+        self.upload_page(queue, PageId::Base(id), page);
+    }
+    fn upload_page(&mut self, queue: &wgpu::Queue, id: PageId, builder: PreparedPage) {
         let map = builder.upload(
             &self.device,
             &mut self.templates,

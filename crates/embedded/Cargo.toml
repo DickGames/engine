@@ -7,12 +7,18 @@ description = "Fixed-step timing, walk surfaces, static collision queries and GP
 
 [features]
 default = []
+baking = ["gpu", "physics", "dep:serde_bytes", "dep:sha2", "dep:bincode", "dep:serde", "glam/serde", "rapier3d/serde-serialize"]
 gpu = ["dep:wgpu", "dep:glam", "dep:bytemuck", "dep:half"]
-physics = ["dep:rapier3d"]
+physics = ["dep:rapier3d", "dep:glam"]
 walk = ["dep:serde"]
 streaming = ["dep:glam"]
+animation = ["dep:glam", "dep:gltf", "dep:bytemuck"]
 
 [dependencies]
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"], optional = true }
+serde_bytes = { version = "0.11", optional = true }
+sha2 = { version = "0.10", optional = true }
+bincode = { version = "1.3", optional = true }
 bytemuck = { version = "1.16", features = ["derive"], optional = true }
 half = { version = "2", optional = true }
 glam = { version = "0.27", optional = true }

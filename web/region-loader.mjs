@@ -1,13 +1,14 @@
 // Adapter for content-addressed script bundles. The host supplies decoding,
 // transport URL and the four operations of its Paging bridge.
-export function regionLoader({regions, url, decode, next, install, retry, preview, installPreview, timeout=60000}) {
+export function regionLoader({regions, url, decode, load, claim, next, install, retry, preview, installPreview, timeout=60000}) {
   const pending=new Map(), loaded=new Set(), failed=new Set(), ready=[]
   const previews=new Set(), unavailable=new Set()
   function clear(id){
     const p=pending.get(id)
     if(!p)return
     clearTimeout(p.timer)
-    p.script.remove()
+    p.script?.remove()
+    p.controller?.abort()
     pending.delete(id)
   }
   function fail(id,p){
@@ -31,8 +32,10 @@ export function regionLoader({regions, url, decode, next, install, retry, previe
     // Limit synchronous GPU uploads. Discard cancelled work even if the same
     // region was requested again while its previous payload was decoding.
     while(ready.length){
-      const {id,p,bytes}=ready.shift()
-      if(pending.get(id)!==p)continue
+      const {id,p,bytes}=ready[0]
+      if(pending.get(id)!==p){ready.shift();continue}
+      if(claim&&!claim())break
+      ready.shift()
       clear(id)
       const ok=p.preview?installPreview(id,bytes):install(id,bytes)
       if(ok){
@@ -50,12 +53,20 @@ export function regionLoader({regions, url, decode, next, install, retry, previe
       if(op<0){clear(id);previews.delete(id);loaded.delete(id);failed.delete(id);continue}
       const coarse=regions[id].coarse&&!unavailable.has(id)&&preview?.(id)
       const asset=coarse?regions[id].coarse:regions[id]
-      const script=document.createElement('script'),p={script,asset,preview:coarse}
+      const p={asset,preview:coarse}
       pending.set(id,p)
+      p.timer=setTimeout(()=>fail(id,p),timeout)
+      if(load && asset.url){
+        p.controller=new AbortController()
+        Promise.resolve().then(()=>load(asset,p.controller.signal)).then(bytes=>{
+          if(pending.get(id)===p)ready.push({id,p,bytes})
+        },()=>fail(id,p))
+        continue
+      }
+      const script=p.script=document.createElement('script')
       script.dataset.region=String(id)
       script.src=url(asset)
       script.onerror=()=>fail(id,p)
-      p.timer=setTimeout(()=>fail(id,p),timeout)
       document.head.append(script)
     }
   }

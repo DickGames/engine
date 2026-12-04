@@ -1,0 +1,217 @@
+//! Collision-aware camera arm and independent visibility groups for streamed scenes.
+use crate::collision::TrianglePage;
+use glam::Vec3;
+use std::collections::BTreeMap;
+
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
+pub struct Obstacles {
+    permanent: Option<TrianglePage>,
+    conditional: Option<TrianglePage>,
+}
+impl Obstacles {
+    pub fn build(triangles: impl IntoIterator<Item = (bool, [[f32; 3]; 3])>) -> Self {
+        let mut groups = [Vec::new(), Vec::new()];
+        for (conditional, triangle) in triangles {
+            groups[conditional as usize].push(triangle);
+        }
+        let [permanent, conditional] = groups.map(TrianglePage::build);
+        Self {
+            permanent,
+            conditional,
+        }
+    }
+}
+#[derive(Default)]
+pub struct CameraCollision {
+    meshes: BTreeMap<Option<usize>, TrianglePage>,
+    interiors: BTreeMap<Option<usize>, TrianglePage>,
+    indoor: bool,
+    compression: f32,
+    lift: f32,
+    last_frame: Option<f64>,
+    release_hold: f32,
+}
+
+impl CameraCollision {
+    pub fn reset(&mut self) {
+        self.compression = 0.;
+        self.lift = 0.;
+        self.release_hold = 0.;
+        self.last_frame = None;
+    }
+
+    pub fn insert(&mut self, key: Option<usize>, page: Obstacles) {
+        for (mesh, store) in [
+            (page.permanent, &mut self.meshes),
+            (page.conditional, &mut self.interiors),
+        ] {
+            if let Some(mesh) = mesh {
+                store.insert(key, mesh);
+            } else {
+                store.remove(&key);
+            }
+        }
+    }
+    pub fn evict(&mut self, key: usize) {
+        self.meshes.remove(&Some(key));
+        self.interiors.remove(&Some(key));
+    }
+    pub fn enable_conditional(&mut self, indoor: bool) {
+        if indoor != self.indoor {
+            self.reset();
+            self.indoor = indoor;
+        }
+    }
+    fn obstacles(&self) -> impl Iterator<Item = &TrianglePage> {
+        self.meshes
+            .values()
+            .chain(self.interiors.values().filter(|_| self.indoor))
+    }
+    pub fn visible(&self, start: Vec3, end: Vec3) -> bool {
+        let delta = end - start;
+        let length = delta.length();
+        if length < 0.05 {
+            return true;
+        }
+        let direction = (delta / length).to_array();
+        self.obstacles()
+            .all(|page| !page.blocks(start.to_array(), direction, length - 0.05))
+    }
+    pub fn clearance(&self, start: Vec3, direction: Vec3, length: f32, radius: f32) -> f32 {
+        self.obstacles().fold(length, |limit, page| {
+            page.clearance(start.to_array(), direction.to_array(), limit, radius)
+        })
+    }
+    pub fn camera_lift(&mut self, start: Vec3, horizontal: f32, distance: f32, dt: f32) -> f32 {
+        // atan has slope at most one: bounding rise/run in radians limits
+        // the pitch change even when the boom collapses in a single frame.
+        let limit = (horizontal * 3_f32.to_radians()).min(0.12);
+        let desired = (1.8 - distance).clamp(0., limit);
+        let eased = self.lift + (desired - self.lift) * (1. - (-6. * dt.clamp(0., 0.1)).exp());
+        let lift = eased.min(limit);
+        if lift < 0.001 {
+            self.lift = 0.;
+            return 0.;
+        }
+        self.lift = (self.clearance(start, Vec3::Y, lift + 0.05, 0.10) - 0.05).max(0.);
+        self.lift
+    }
+
+    pub fn fraction(&mut self, start: Vec3, end: Vec3, now: f64) -> f32 {
+        let delta = end - start;
+        let length = delta.length().max(0.001);
+        let direction = delta / length;
+        let soft = self.clearance(start, direction, length, 0.42);
+        let hard = if soft < length {
+            self.clearance(start, direction, length, 0.15)
+        } else {
+            length
+        };
+        let desired = if soft < length {
+            (soft - 0.10).max(0.) / length
+        } else {
+            1.
+        };
+        let dt = self
+            .last_frame
+            .replace(now)
+            .map_or(1., |t| (now - t).clamp(0., 0.1) as f32);
+        let previous = 1. - self.compression;
+        // Hold a retraction briefly when a sweep grazes a doorway or wall edge.
+        self.release_hold = if desired <= previous + 0.001 && desired < 1. {
+            0.12
+        } else {
+            (self.release_hold - dt).max(0.)
+        };
+        let desired = if self.release_hold > 0. {
+            desired.min(previous)
+        } else {
+            desired
+        };
+        let speed = if desired < previous { 14. } else { 3.8 };
+        let eased = desired + (previous - desired) * (-speed * dt).exp();
+        let fraction = eased.min(hard / length).clamp(0.0001, 1.);
+        self.compression = 1. - fraction;
+        fraction
+    }
+}
+
+#[derive(Default)]
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
+pub struct VisibilityPage(BTreeMap<u32, TrianglePage>);
+impl VisibilityPage {
+    /// Group zero is always visible. Groups 1..31 map directly to mask bits.
+    pub fn build(triangles: impl IntoIterator<Item = (u32, [[f32; 3]; 3])>) -> Self {
+        let mut groups = BTreeMap::<u32, Vec<_>>::new();
+        for (id, triangle) in triangles {
+            if (1..32).contains(&id) {
+                groups.entry(id).or_default().push(triangle);
+            }
+        }
+        Self(
+            groups
+                .into_iter()
+                .filter_map(|(id, tris)| Some((id, TrianglePage::build(tris)?)))
+                .collect(),
+        )
+    }
+}
+#[derive(Default)]
+pub struct VisibilityGroups(BTreeMap<Option<usize>, VisibilityPage>);
+impl VisibilityGroups {
+    pub fn insert(&mut self, key: Option<usize>, page: VisibilityPage) {
+        self.0.insert(key, page);
+    }
+    pub fn remove(&mut self, key: Option<usize>) {
+        self.0.remove(&key);
+    }
+    pub fn blockers(&self, start: Vec3, end: Vec3, skip: f32) -> u32 {
+        let delta = end - start;
+        let distance = delta.length();
+        let skip = skip.max(0.);
+        if distance <= skip {
+            return 0;
+        }
+        let dir = delta / distance;
+        let origin = (start + skip * dir).to_array();
+        self.mask(|mesh| mesh.blocks(origin, dir.to_array(), distance - skip))
+    }
+    pub fn containing_bounds(&self, eye: Vec3) -> u32 {
+        self.mask(|mesh| mesh.contains_bounds(eye.to_array()))
+    }
+    fn mask(&self, hit: impl Fn(&TrianglePage) -> bool) -> u32 {
+        let mut mask = 0;
+        for page in self.0.values() {
+            for (&id, mesh) in &page.0 {
+                if mask & (1 << id) == 0 && hit(mesh) {
+                    mask |= 1 << id;
+                }
+            }
+        }
+        mask
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn removal_restores_sight_and_arm() {
+        let wall = [[-2., -2., 1.], [2., -2., 1.], [0., 2., 1.]];
+        let mut groups = VisibilityGroups::default();
+        let mut arm = CameraCollision::default();
+        groups.insert(Some(0), VisibilityPage::build([(31, wall)]));
+        arm.insert(Some(0), Obstacles::build([(true, wall)]));
+        let end = Vec3::Z * 3.;
+        assert_eq!(groups.blockers(Vec3::ZERO, end, 0.), 1 << 31);
+        assert!(arm.visible(Vec3::ZERO, end));
+        arm.enable_conditional(true);
+        assert!(arm.fraction(Vec3::ZERO, end, 0.) < 0.34);
+        arm.evict(0);
+        groups.remove(Some(0));
+        assert_eq!(groups.blockers(Vec3::ZERO, end, 0.), 0);
+        for i in 1..121 {
+            arm.fraction(Vec3::ZERO, end, i as f64 / 60.);
+        }
+        assert!(arm.fraction(Vec3::ZERO, end, 3.) > 0.99);
+    }
+}

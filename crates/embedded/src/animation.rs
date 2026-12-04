@@ -1,0 +1,495 @@
+//! Rigid glTF node animation. Vertices are in bind space. Each palette
+//! entry includes all its animated ancestors. Biped parts are numbered
+//! head (0), torso/arms (1) and legs (2). Games supply names and clip timing.
+use glam::{Mat4, Quat, Vec2, Vec3};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Default)]
+pub enum Bone {
+    #[default]
+    Other,
+    Head,
+    Hip,
+    Knee,
+    Elbow,
+}
+
+#[derive(Clone, Copy)]
+pub struct Clips<'a> {
+    pub walk: &'a str,
+    pub overlay: &'a str,
+    pub overlay_seconds: f32,
+    pub fade_seconds: f32,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Gait {
+    pub phase: f32,
+    pub stride_yaw: f32,
+    pub weight: f32,
+    pub run: f32,
+    speed: f32,
+}
+impl Gait {
+    pub fn stride(run: f32) -> f32 {
+        1. + 0.36 * run
+    }
+    pub fn lowering(run: f32) -> f32 {
+        0.085 + 0.045 * run
+    }
+
+    pub fn is_warp(travel: Vec2) -> bool {
+        travel.length_squared() > 1.
+    }
+    pub fn advance(&mut self, travel: Vec2, yaw: f32, dt: f32) -> f32 {
+        let meters = travel.length();
+        let (sin, cos) = yaw.sin_cos();
+        let along = travel.dot(Vec2::new(sin, cos));
+        let lateral = travel.dot(Vec2::new(cos, -sin));
+        let sign = if along < -0.05 * meters { -1. } else { 1. };
+        if Self::is_warp(travel) {
+            *self = Self::default();
+        } else if dt > 0. {
+            let blend = 1. - (-10. * dt).exp();
+            if meters > 0.00001 {
+                let angle = (sign * lateral).atan2(sign * along);
+                self.stride_yaw += (angle - self.stride_yaw) * blend;
+            }
+            self.speed += (meters / dt - self.speed) * blend;
+            self.run = ((self.speed - 2.6) / 1.65).clamp(0., 1.);
+            let weight = (meters / (dt * 1.6)).clamp(0., 1.);
+            self.weight += (weight - self.weight) * (1. - (-16. * dt).exp());
+            // End the easing tail so stationary instances can reuse their palettes.
+            if weight == 0. && self.weight < 1e-5 {
+                self.weight = 0.;
+            }
+            let stride = Self::stride(self.run) * self.weight.max(0.08);
+            self.phase = (self.phase + sign * meters * std::f32::consts::TAU / stride)
+                .rem_euclid(std::f32::consts::TAU);
+        }
+        self.phase.sin() * self.weight * (1. + 0.75 * self.run)
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Transform {
+    pub rotation: [f32; 4],
+    pub shift: [f32; 4],
+}
+
+struct Track {
+    times: Vec<f32>,
+    rotations: Vec<Quat>,
+}
+
+impl Track {
+    fn sample(&self, time: f32) -> Quat {
+        let right = self.times.partition_point(|&t| t <= time);
+        if right == 0 {
+            return self.rotations[0];
+        }
+        if right == self.times.len() {
+            return self.rotations[right - 1];
+        }
+        let t = (time - self.times[right - 1]) / (self.times[right] - self.times[right - 1]);
+        self.rotations[right - 1].slerp(self.rotations[right], t)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub struct Pose {
+    pub phase: f32,
+    pub stride_yaw: f32,
+    pub weight: f32,
+    pub run: f32,
+    pub overlay: Option<f32>,
+    pub head_yaw: f32,
+}
+
+pub struct Joint {
+    pub parent: Option<usize>,
+    pub origin: Vec3,
+    bind: Quat,
+    local: Quat,
+    track: Track,
+    pub part: usize,
+    pub knee: bool,
+    elbow: bool,
+    overlay: Option<Track>,
+}
+
+pub struct Rig<const MAX_JOINTS: usize> {
+    overlay_seconds: f32,
+    fade_seconds: f32,
+    pub nodes: HashMap<usize, usize>,
+    pub joints: Vec<Joint>,
+    duration: f32,
+    legs: Vec<[usize; 3]>,
+    pub head: Option<Vec3>,
+}
+
+fn rotation_tracks(
+    clip: gltf::Animation<'_>,
+    blob: &[u8],
+) -> Result<HashMap<usize, Track>, String> {
+    let mut tracks = HashMap::new();
+    for channel in clip.channels() {
+        let reader = channel.reader(|_| Some(blob));
+        let times: Vec<_> = reader.read_inputs().ok_or("Missing joint times")?.collect();
+        let Some(gltf::animation::util::ReadOutputs::Rotations(values)) = reader.read_outputs()
+        else {
+            return Err("Clip needs rotation channels".into());
+        };
+        let rotations: Vec<_> = values
+            .into_f32()
+            .map(|q| Quat::from_array(q).normalize())
+            .collect();
+        if channel.sampler().interpolation() != gltf::animation::Interpolation::Linear
+            || times.len() < 2
+            || times.len() != rotations.len()
+            || times.iter().any(|t| !t.is_finite() || *t < 0.)
+            || rotations.iter().any(|q| !q.is_finite())
+            || times.windows(2).any(|t| t[1] <= t[0])
+        {
+            return Err("Invalid rig keyframes".into());
+        }
+        tracks.insert(channel.target().node().index(), Track { times, rotations });
+    }
+    Ok(tracks)
+}
+impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
+    pub fn load(
+        bytes: &[u8],
+        scale: f32,
+        clips: Clips<'_>,
+        classify: impl Fn(&str) -> Bone,
+    ) -> Result<Self, String> {
+        if !scale.is_finite()
+            || scale <= 0.
+            || !clips.fade_seconds.is_finite()
+            || clips.fade_seconds <= 0.
+            || !clips.overlay_seconds.is_finite()
+            || clips.overlay_seconds <= 0.
+        {
+            return Err("Invalid rig scale or overlay timing".into());
+        }
+        let file = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
+        let clip = file.animations().find(|a| a.name() == Some(clips.walk));
+        let blob = file.blob.as_deref().ok_or("Missing figure buffer")?;
+        let mut tracks = clip
+            .map(|c| rotation_tracks(c, blob))
+            .transpose()?
+            .unwrap_or_default();
+        let duration = tracks
+            .values()
+            .map(|t| *t.times.last().unwrap())
+            .fold(0_f32, f32::max);
+        let overlay = file.animations().find(|a| a.name() == Some(clips.overlay));
+        let mut overlay_tracks = overlay
+            .map(|clip| rotation_tracks(clip, blob))
+            .transpose()?
+            .unwrap_or_default();
+        if tracks.len() >= MAX_JOINTS {
+            return Err("Invalid rig joint count".into());
+        }
+        let mut rig = Rig {
+            overlay_seconds: clips.overlay_seconds,
+            fade_seconds: clips.fade_seconds,
+            nodes: HashMap::new(),
+            joints: Vec::new(),
+            legs: Vec::new(),
+            duration,
+            head: None,
+        };
+        for node in file.default_scene().ok_or("Missing figure scene")?.nodes() {
+            rig.collect(
+                node,
+                Mat4::from_scale(Vec3::splat(scale)),
+                None,
+                &mut tracks,
+                &mut overlay_tracks,
+                &classify,
+            );
+        }
+        if !tracks.is_empty() || (rig.joints.is_empty() && rig.head.is_none()) {
+            return Err("Animated joint outside the figure".into());
+        }
+        for (ankle, joint) in rig.joints.iter().enumerate() {
+            if let Some(knee) = joint.parent.filter(|&i| rig.joints[i].knee) {
+                if let Some(hip) = rig.joints[knee].parent {
+                    rig.legs.push([hip, knee, ankle]);
+                }
+            }
+        }
+        Ok(rig)
+    }
+
+    fn collect(
+        &mut self,
+        node: gltf::Node,
+        parent_bind: Mat4,
+        parent: Option<usize>,
+        tracks: &mut HashMap<usize, Track>,
+        overlay_tracks: &mut HashMap<usize, Track>,
+        classify: &impl Fn(&str) -> Bone,
+    ) {
+        let bind = parent_bind * Mat4::from_cols_array_2d(&node.transform().matrix());
+        let mut nearest = parent;
+        let role = classify(node.name().unwrap_or_default());
+        if let Some(track) = tracks.remove(&node.index()) {
+            let (_, rotation, origin) = bind.to_scale_rotation_translation();
+            let (_, local, _) = node.transform().decomposed();
+            nearest = Some(self.joints.len());
+            self.nodes.insert(node.index(), self.joints.len());
+            let part = parent.map(|i| self.joints[i].part).unwrap_or_else(|| {
+                if matches!(role, Bone::Hip) {
+                    2
+                } else {
+                    1
+                }
+            });
+            self.joints.push(Joint {
+                part,
+                parent,
+                origin,
+                bind: rotation,
+                local: Quat::from_array(local),
+                track,
+                knee: matches!(role, Bone::Knee),
+                elbow: matches!(role, Bone::Elbow),
+                overlay: overlay_tracks.remove(&node.index()),
+            });
+        }
+        if matches!(role, Bone::Head) {
+            self.head = Some(bind.transform_point3(Vec3::ZERO));
+            self.nodes.insert(node.index(), MAX_JOINTS - 1);
+        }
+        for child in node.children() {
+            self.collect(child, bind, nearest, tracks, overlay_tracks, classify);
+        }
+    }
+
+    /// Two-link leg solve in figure space. During stance the sole moves
+    /// opposite the actor at exactly its ground speed. Reversing phase
+    /// traverses the same contact and recovery paths in reverse.
+    fn place_feet(
+        &self,
+        phase: f32,
+        angle: f32,
+        weight: f32,
+        run: f32,
+        palette: &mut [Transform; MAX_JOINTS],
+    ) {
+        let stride = Gait::stride(run);
+        let sink = Gait::lowering(run);
+        let (sin, cos) = angle.sin_cos();
+        let direction = Vec3::new(sin, 0., cos);
+        for &[hip, knee, ankle] in &self.legs {
+            let [a, b, c] = [hip, knee, ankle].map(|i| self.joints[i].origin);
+            let cycle =
+                (phase / std::f32::consts::TAU + if a.x < 0. { 0.5 } else { 0. }).rem_euclid(1.);
+            let (offset, lift) = if cycle < 0.5 {
+                (0.25 - cycle, 0.)
+            } else {
+                let s = (cycle - 0.5) * 2.;
+                (
+                    -0.25 + 0.5 * s * s * (3. - 2. * s),
+                    (std::f32::consts::PI * s).sin().powi(2),
+                )
+            };
+            let target = c + weight
+                * (direction * (offset * stride) + Vec3::Y * (sink + lift * (0.075 + 0.03 * run)));
+            let upper = b - a;
+            let lower = c - b;
+            if upper.length_squared() < 1e-12
+                || lower.length_squared() < 1e-12
+                || a.distance_squared(target) < 1e-12
+            {
+                continue;
+            }
+            let axis = (target - a).normalize();
+            let d = a.distance(target).min(upper.length() + lower.length());
+            let along = (upper.length_squared() + d * d - lower.length_squared()) / (2. * d);
+            let height = (upper.length_squared() - along * along).max(0.).sqrt();
+            // Knees bend toward the front even when walking sideways.
+            let bend = (Vec3::Z - axis * axis.z).normalize_or_zero();
+            let knee_point = a + axis * along + bend * height;
+            let upper_rot =
+                Quat::from_rotation_arc(upper.normalize(), (knee_point - a).normalize());
+            let ankle_point = a + axis * d;
+            let lower_rot =
+                Quat::from_rotation_arc(lower.normalize(), (ankle_point - knee_point).normalize());
+            for (i, q, shift) in [
+                (hip, upper_rot, a - upper_rot * a),
+                (knee, lower_rot, knee_point - lower_rot * b),
+                (ankle, Quat::IDENTITY, ankle_point - c),
+            ] {
+                palette[i] = Transform {
+                    rotation: q.to_array(),
+                    shift: shift.extend(0.).to_array(),
+                };
+            }
+        }
+    }
+
+    pub fn sample_part(&self, part: usize, pose: Pose, palette: &mut [Transform; MAX_JOINTS]) {
+        let Pose {
+            phase,
+            stride_yaw,
+            weight,
+            run,
+            overlay,
+            head_yaw,
+        } = pose;
+        if part == 0 {
+            let Some(pivot) = self.head else { return };
+            let turn = Quat::from_rotation_y(head_yaw);
+            palette[MAX_JOINTS - 1] = Transform {
+                rotation: turn.to_array(),
+                shift: (pivot - turn * pivot).extend(0.).to_array(),
+            };
+            return;
+        }
+        if part == 2 && !self.legs.is_empty() && weight > 0.0001 {
+            self.place_feet(phase, stride_yaw, weight, run, palette);
+            return;
+        }
+        let time = phase / std::f32::consts::TAU * self.duration;
+        for (i, joint) in self.joints.iter().enumerate() {
+            if joint.part != part {
+                continue;
+            }
+            // Flex the knee during leg recovery, then extend before footfall.
+            let sample_time = if joint.knee {
+                (time + self.duration * 0.42) % self.duration
+            } else {
+                time
+            };
+            let amplitude = if joint.knee {
+                1.12 + 0.78 * run
+            } else {
+                1.18 + 0.54 * run
+            };
+            let mut walk = joint
+                .local
+                .slerp(joint.track.sample(sample_time), weight * amplitude);
+            if joint.part == 2 && joint.parent.is_none() {
+                // Rotate the hip swing plane toward the local travel direction.
+                let turn = Quat::from_rotation_y(stride_yaw);
+                walk = joint.local * turn * (joint.local.inverse() * walk) * turn.inverse();
+            }
+            if joint.elbow {
+                walk *= Quat::from_rotation_x(-weight * (0.10 + 0.48 * run));
+            }
+            let local = match (&joint.overlay, overlay) {
+                (Some(track), Some(t)) => {
+                    let blend = (t.min(self.overlay_seconds - t) / self.fade_seconds).clamp(0., 1.);
+                    walk.slerp(track.sample(t), blend)
+                }
+                _ => walk,
+            };
+            let mut rot = joint.bind * (joint.local.inverse() * local) * joint.bind.inverse();
+            let mut shift = joint.origin - rot * joint.origin;
+            if let Some(parent) = joint.parent {
+                let parent = &palette[parent];
+                let pr = Quat::from_array(parent.rotation);
+                shift = pr * shift + Vec3::from_slice(&parent.shift);
+                rot = pr * rot;
+            }
+            palette[i] = Transform {
+                rotation: rot.to_array(),
+                shift: [shift.x, shift.y, shift.z, 0.],
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn track_clamps_and_blends_shortest_arc() {
+        let t = Track {
+            times: vec![0., 2.],
+            rotations: vec![Quat::IDENTITY, Quat::from_rotation_y(1.)],
+        };
+        for (time, angle) in [(-1., 0.), (1., 0.5), (3., 1.)] {
+            assert!(t.sample(time).angle_between(Quat::from_rotation_y(angle)) < 0.001);
+        }
+    }
+    #[test]
+    fn reverse_and_warp() {
+        let mut gait = Gait::default();
+        gait.advance(-Vec2::Y * 0.01, 0., 0.016);
+        assert!(gait.phase > std::f32::consts::PI);
+        gait.advance(Vec2::Y * 2., 0., 0.016);
+        assert!(gait == Gait::default());
+    }
+    #[test]
+    fn stationary_palette_reuses_upload_until_a_mesh_is_replaced() {
+        use crate::crowd::Crowd;
+        let rig = Rig::<1> {
+            nodes: HashMap::new(),
+            duration: 0.,
+            overlay_seconds: 1.,
+            fade_seconds: 0.1,
+            head: Some(Vec3::Y),
+            legs: vec![],
+            joints: vec![],
+        };
+        let mut crowd = Crowd::<1, 1>::default();
+        let mut actors = [[0]];
+        for (frame, expected) in [true, false, true].into_iter().enumerate() {
+            crowd.begin();
+            if frame == 2 {
+                crowd.invalidate(0);
+            }
+            assert!(crowd.push(&[0], Pose::default(), 0, &mut actors, true));
+            assert_eq!(
+                crowd.upload(0, 0, &rig, |bytes| assert_eq!(bytes.len(), 32)),
+                expected
+            );
+        }
+    }
+    #[test]
+    fn overlay_fades_back_to_bind_space() {
+        let track = |angle| Track {
+            times: vec![0., 1.],
+            rotations: vec![Quat::from_rotation_x(angle); 2],
+        };
+        let origin = Vec3::Y;
+        let rig = Rig::<2> {
+            nodes: HashMap::new(),
+            duration: 1.,
+            overlay_seconds: 1.,
+            fade_seconds: 0.1,
+            head: None,
+            legs: vec![],
+            joints: vec![Joint {
+                parent: None,
+                origin,
+                bind: Quat::IDENTITY,
+                local: Quat::IDENTITY,
+                track: track(0.),
+                part: 1,
+                knee: false,
+                elbow: false,
+                overlay: Some(track(1.)),
+            }],
+        };
+        for (t, angle) in [(0., 0.), (0.05, 0.5), (0.5, 1.), (1., 0.)] {
+            let mut palette = [<Transform as bytemuck::Zeroable>::zeroed(); 2];
+            rig.sample_part(
+                1,
+                Pose {
+                    overlay: Some(t),
+                    ..Pose::default()
+                },
+                &mut palette,
+            );
+            let q = Quat::from_array(palette[0].rotation);
+            assert!(q.angle_between(Quat::from_rotation_x(angle)) < 0.001);
+            assert!((q * origin + Vec3::from_slice(&palette[0].shift)).distance(origin) < 1e-5);
+        }
+    }
+}

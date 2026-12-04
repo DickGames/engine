@@ -4,19 +4,32 @@
 use super::{ClusterStats, Range, LIMIT};
 
 const PAGE: usize = 3 * LIMIT;
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 enum Page {
     Byte(u32, usize),
     Short(u32, usize),
     Wide(usize),
 }
 #[derive(Default)]
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Pages {
     pages: Vec<Page>,
+    #[cfg_attr(feature = "baking", serde(with = "serde_bytes"))]
     bytes: Vec<u8>,
     shorts: Vec<u16>,
     wide: Vec<u32>,
 }
 impl Pages {
+    pub(super) fn relocate(&mut self, offset: u32) {
+        for page in &mut self.pages {
+            if let Page::Byte(base, _) | Page::Short(base, _) = page {
+                *base += offset;
+            }
+        }
+        for index in &mut self.wide {
+            *index += offset;
+        }
+    }
     pub(super) fn pack(indices: &[u32], base: u32) -> Self {
         let mut result = Self::default();
         for chunk in indices.chunks(PAGE) {

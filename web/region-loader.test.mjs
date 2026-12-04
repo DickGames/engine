@@ -46,3 +46,23 @@ test('preview stays visible through failed refinement and is removed on eviction
   ops.push(-1);loader.pump()
   assert.equal(loader.loaded.size,0)
 })
+
+test('binary regions abort on eviction and reject stale completion after reuse',async()=>{
+  const ops=[1], jobs=[], installed=[]
+  const loader=regionLoader({
+    regions:[{url:'page.bin'}],next:()=>ops.shift(),retry:()=>assert.fail(),
+    load:(_,signal)=>new Promise(resolve=>jobs.push({resolve,signal})),
+    install:(_,bytes)=>{installed.push(bytes);return true}
+  })
+  loader.pump()
+  await Promise.resolve()
+  ops.push(-1,1)
+  loader.pump()
+  await Promise.resolve()
+  assert(jobs[0].signal.aborted)
+  jobs[0].resolve('old')
+  jobs[1].resolve('current')
+  await new Promise(resolve=>setImmediate(resolve))
+  loader.pump()
+  assert.deepEqual(installed,['current'])
+})

@@ -51,12 +51,16 @@ impl StaticCollision {
 
 /// One independently resident triangle mesh. Reject distant pages against
 /// their bounds before entering the mesh BVH for a sight or camera query.
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 pub struct TrianglePage {
     shape: SharedShape,
     bounds: Aabb,
 }
 
 impl TrianglePage {
+    pub fn contains_bounds(&self, point: [f32; 3]) -> bool {
+        (0..3).all(|i| point[i] >= self.bounds.mins[i] && point[i] <= self.bounds.maxs[i])
+    }
     pub fn build(triangles: impl IntoIterator<Item = [[f32; 3]; 3]>) -> Option<Self> {
         let mut points = Vec::new();
         let mut faces = Vec::new();

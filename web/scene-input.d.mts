@@ -1,0 +1,37 @@
+interface Binding {
+  reset(): void;
+  dispose(): void;
+}
+export function bindStick(element: HTMLElement, move: (x: number, y: number) => void, options?: {
+  radius?: number;
+  onCapture?(id: number | null): void;
+}): Binding & {readonly active: boolean};
+
+export function bindSceneInput(canvas: HTMLCanvasElement, options: {
+  look(dx: number, dy: number, touch: boolean): void;
+  zoom(delta: number): void;
+  active?(): boolean;
+  split?: boolean;
+  mirror?(): boolean;
+  deadZone?: number;
+  radius?: number;
+  move?(x: number, y: number, originX?: number, originY?: number): void;
+  hold?(held: boolean): void;
+  unlock?(): void;
+  recenter?(): void;
+  onReset?(): void;
+  lockOnPress?(): boolean;
+  focus?: boolean;
+  pinchScale?: number;
+  wheel?(event: WheelEvent): number;
+}): Binding & {keyboard(value: boolean): void; relativeLook(enabled: boolean): void};
+
+export function bindSceneKeys<K extends string>(element: HTMLElement, options: {
+  bindings: Record<K, string[]>;
+  press?(action: K): void;
+  lookKeys?: string[];
+  relativeLook?(enabled: boolean): void;
+}): Binding & {down(action: K): number};
+
+export function readInputSettings<T extends {sensitivity: number}>(key: string, defaults: T, min: number, max: number): T;
+export function writeInputSettings(key: string, values: object): void;

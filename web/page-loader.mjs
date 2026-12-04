@@ -2,7 +2,7 @@
 // frame once per visible render, after input but before encoding the scene.
 // A slot covers both in-flight bytes and decoded pages awaiting installation.
 export function pageLoader({
-  pages, load, install, limit = 3, timeout = 45000,
+  pages, load, install, claim, limit = 3, timeout = 45000,
   clock = () => performance.now(), onInstall, onError,
 }) {
   if (!Number.isInteger(limit) || limit < 1) throw new RangeError('Invalid page concurrency')
@@ -69,7 +69,7 @@ export function pageLoader({
       if (job.state === 'cancelling') cancelling = true
     }
     if (cooldown) cooldown--
-    else if (ready) {
+    else if (ready && (!claim || claim())) {
       const start = clock()
       let ok = false
       try {
@@ -121,4 +121,28 @@ export function pageLoader({
     stats.pending = 0
   }
   return {stats,frame,retry,dispose}
+}
+
+// Share one synchronous upload per frame across independent loaders. A denied
+// lane keeps its turn while it has work, and expires after one missed frame.
+export function uploadTurns() {
+  let frame = 0, used = false
+  const waiting = new Map()
+  return {
+    begin() {
+      frame++
+      used = false
+      for (const [lane,last] of waiting) if (last < frame-1) waiting.delete(lane)
+    },
+    lane() {
+      const token = Symbol()
+      return () => {
+        waiting.set(token,frame)
+        if (used || waiting.keys().next().value !== token) return false
+        waiting.delete(token)
+        used = true
+        return true
+      }
+    }
+  }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {streamRows} from './texture-stream.mjs'
+import {streamRows,textureUpgrades} from './texture-stream.mjs'
 
 function source(parts) {
   return new ReadableStream({
@@ -25,4 +25,21 @@ test('never makes corrupted, short or oversized replacements visible', async () 
     await assert.rejects(streamRows(source(parts), 2, 1, () => { installed = true }))
     assert.equal(installed,false)
   }
+})
+
+test('texture recovery releases staging and only retries unfinished sources', async () => {
+  const events = []
+  let broken = true
+  const resume = textureUpgrades([1,2].map(id => ({id,rowBytes:2,height:1})), {
+    delays:[],
+    open: ({id}) => source([broken && id === 1 ? [1] : [1,2]]),
+    write: ({id}) => events.push('write'+id),
+    cancel: ({id}) => events.push('cancel'+id)
+  })
+  const first = resume()
+  assert.equal(resume(),first)
+  assert.equal(await first,false)
+  broken = false
+  assert.equal(await resume(),true)
+  assert.deepEqual(events,['cancel1','write2','write1'])
 })

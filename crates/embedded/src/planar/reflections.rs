@@ -14,7 +14,18 @@ struct Key {
 #[derive(Default)]
 struct Plane {
     refresh: Refresh,
+    pending: bool,
     cached: Option<(Key, Option<Footprint>)>,
+}
+
+impl Plane {
+    fn due(&mut self, view: Mat4, now: f64, interval: f64, tracked: bool) -> bool {
+        if (tracked && !self.pending) || !self.refresh.due(view, now, interval) {
+            return false;
+        }
+        self.pending = false;
+        true
+    }
 }
 
 /// One stable layout for the lifetime of the pipelines. Disabled reflections
@@ -26,6 +37,7 @@ pub struct Reflections<const N: usize> {
     pub target: Targets,
     quality: Option<ReflectionQuality>,
     planes: [Plane; N],
+    content: Option<Vec<u8>>,
 }
 
 impl<const N: usize> Reflections<N> {
@@ -44,6 +56,7 @@ impl<const N: usize> Reflections<N> {
             samples,
             target,
             quality,
+            content: None,
             planes: std::array::from_fn(|_| Plane::default()),
         }
     }
@@ -54,6 +67,20 @@ impl<const N: usize> Reflections<N> {
 
     pub fn invalidate(&mut self) {
         self.planes = std::array::from_fn(|_| Plane::default());
+    }
+
+    /// Opt into content-aware reuse. Supply the material/lighting inputs
+    /// that affect reflected pixels, including an animation tick if needed.
+    /// A dirty plane stays pending until its refresh interval permits drawing.
+    pub fn observe(&mut self, inputs: &[u8], changed: bool) {
+        if changed || self.content.as_deref() != Some(inputs) {
+            let previous = self.content.get_or_insert_with(Vec::new);
+            previous.clear();
+            previous.extend_from_slice(inputs);
+            for plane in &mut self.planes {
+                plane.pending = true;
+            }
+        }
     }
 
     pub fn configure(
@@ -106,8 +133,9 @@ impl<const N: usize> Reflections<N> {
                 footprint(view, bounds, self.target.size, margin, hidden),
             ));
             plane.refresh.invalidate();
+            plane.pending = true;
         }
-        if !plane.refresh.due(view, now, quality.idle_interval) {
+        if !plane.due(view, now, quality.idle_interval, self.content.is_some()) {
             return None;
         }
         Some((height, plane.cached?.1?))
@@ -118,6 +146,18 @@ impl<const N: usize> Reflections<N> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pending_content_survives_throttle_and_idle_views_reuse_the_target() {
+        let mut plane = Plane::default();
+        let view = Mat4::IDENTITY;
+        plane.pending = true;
+        assert!(plane.due(view, 1., 0.1, true));
+        plane.pending = true;
+        assert!(!plane.due(view, 1.02, 0.1, true));
+        assert!(plane.due(view, 1.2, 0.1, true));
+        assert!(!plane.due(view, 2., 0.1, true));
+        assert!(plane.due(view, 2., 0.1, false));
+    }
     #[test]
     fn reflection_size_follows_tier_and_rotation() {
         let size = |w, h, t| {

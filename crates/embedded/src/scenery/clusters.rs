@@ -51,6 +51,7 @@ impl std::ops::AddAssign for ClusterStats {
 // interpolation error. Keep a single proximity guard for its longest collapse
 // instead of charging the same flat patch again at each ancestor.
 #[derive(Default, Clone, Copy)]
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 struct Error {
     cumulative: f32,
     uniform_edge: f32,
@@ -69,6 +70,7 @@ impl Error {
     }
 }
 
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 struct Node {
     bounds: Bounds,
     full: Range<usize>,
@@ -76,6 +78,7 @@ struct Node {
     levels: Range<usize>,
 }
 #[derive(Default)]
+#[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Tree {
     indices: Pages,
     nodes: Box<[Node]>,
@@ -88,6 +91,9 @@ struct Builder {
     levels: Vec<(Range<usize>, Error)>,
 }
 impl Tree {
+    pub(super) fn relocate(&mut self, offset: u32) {
+        self.indices.relocate(offset);
+    }
     pub(super) fn bytes(&self) -> u64 {
         (self.indices.bytes()
             + std::mem::size_of_val(&*self.nodes)
@@ -282,8 +288,13 @@ impl Map {
         let tree = &self.clusters[geometry.cluster_id.expect("local mesh")];
         let mut stats = ClusterStats::default();
         let Some(cut) = cut.filter(|_| !tree.nodes.is_empty()) else {
-            tree.indices
-                .append(0..geometry.count as usize, out, &mut stats);
+            tree.indices.append(
+                tree.nodes
+                    .last()
+                    .map_or(0..geometry.count as usize, |n| n.full.clone()),
+                out,
+                &mut stats,
+            );
             return stats;
         };
         let start = out.len();
@@ -485,6 +496,23 @@ mod tests {
         (out, stats)
     }
 
+    #[cfg(feature = "baking")]
+    #[test]
+    fn transported_parent_covers_seams_and_relocates_with_its_children() {
+        let (vertices, indices) = grid(24);
+        let tree = Tree::build(&vertices, indices.clone(), 0, true);
+        let (parent, _, _) = tree.parent().unwrap();
+        let bytes = crate::baking::encode(1, &parent).unwrap();
+        let mut restored: Tree = crate::baking::decode(1, &bytes).unwrap();
+        restored.relocate(70000);
+        let (mut coarse, _) = cut(&restored, Mat4::IDENTITY, 8192);
+        assert!(coarse.len() < indices.len());
+        for i in &mut coarse {
+            *i -= 70000;
+        }
+        assert_eq!(boundary(&coarse), boundary(&indices));
+    }
+
     #[test]
     fn cuts_cover_the_same_boundary_and_respect_resolution() {
         let (v, idx) = grid(24);
@@ -605,5 +633,65 @@ mod tests {
         .0;
         assert!(near.len() > far.len());
         assert_eq!(boundary(&near), boundary(&far));
+    }
+}
+
+#[cfg(feature = "baking")]
+impl Tree {
+    // Emit an entire valid cut, including unsimplified siblings at seams.
+    pub(super) fn parent(&self) -> Option<(Self, Bounds, f32)> {
+        fn gather(tree: &Tree, id: usize, out: &mut Vec<u32>, error: &mut Error) {
+            let node = &tree.nodes[id];
+            let range = if let Some((range, e)) = tree.levels[node.levels.clone()].last() {
+                error.parallel(*e);
+                range
+            } else if let Some(children) = node.children {
+                for child in children {
+                    gather(tree, child, out, error);
+                }
+                return;
+            } else {
+                &node.full
+            };
+            tree.indices
+                .append(range.clone(), out, &mut ClusterStats::default());
+        }
+        let root = self.nodes.last()?;
+        if self.levels.is_empty() {
+            return None;
+        }
+        let mut indices = Vec::new();
+        let mut error = Error::default();
+        gather(self, self.nodes.len() - 1, &mut indices, &mut error);
+        if indices.len() >= root.full.len() {
+            return None;
+        }
+        let node = Node {
+            bounds: root.bounds,
+            full: 0..indices.len(),
+            children: None,
+            levels: 0..0,
+        };
+        Some((
+            Self {
+                indices: Pages::pack(&indices, 0),
+                nodes: vec![node].into(),
+                levels: Default::default(),
+            },
+            root.bounds,
+            error.total(),
+        ))
+    }
+}
+#[cfg(feature = "baking")]
+impl Cut {
+    pub(super) fn projected_error(&self, bounds: Bounds, error: f32) -> f32 {
+        if !bounds.visible(&self.planes) {
+            return 0.;
+        }
+        let mid = (bounds.lo + bounds.hi) * 0.5;
+        let half = (bounds.hi - bounds.lo) * 0.5;
+        let nearest = self.w.dot(mid.extend(1.)) - self.w.truncate().abs().dot(half);
+        error * self.scale / nearest.max(0.001)
     }
 }
