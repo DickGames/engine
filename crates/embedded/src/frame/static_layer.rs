@@ -341,3 +341,7 @@ mod tests {
         assert_eq!(Size(1920, 1080, 4).bytes(), 66_355_200);
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "static_layer_test.rs"]
+mod gpu_test;

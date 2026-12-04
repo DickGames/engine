@@ -121,6 +121,60 @@ impl GroundPatch {
     }
 }
 
+/// One-entry cache for a walker's immutable floor and collision queries.
+/// Use a distinct area for each floor and invalidate after terrain edits.
+/// Check transient movement permissions such as streaming barriers separately.
+#[derive(Default)]
+pub struct StepCache {
+    last: Option<(StepQuery, Option<f32>)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct StepQuery {
+    area: Option<usize>,
+    from: [f32; 2],
+    to: [f32; 2],
+    elevation: f32,
+}
+
+impl StepCache {
+    pub fn invalidate(&mut self) {
+        self.last = None;
+    }
+
+    pub fn support(
+        &mut self,
+        area: Option<usize>,
+        from: [f32; 2],
+        to: [f32; 2],
+        elevation: f32,
+        query: impl FnOnce() -> Option<f32>,
+    ) -> Option<f32> {
+        let key = StepQuery { area, from, to, elevation };
+        if let Some((prev, result)) = self.last {
+            if prev == key {
+                return result;
+            }
+        }
+        let result = query();
+        self.last = Some((key, result));
+        result
+    }
+}
+
+#[test]
+fn stationary_support_reuses_hits_and_misses_only_on_the_same_floor() {
+    let mut cache = StepCache::default();
+    let p = [0., 0.];
+    assert_eq!(cache.support(None, p, p, 1., || Some(1.)), Some(1.));
+    assert_eq!(cache.support(None, p, p, 1., || panic!()), Some(1.));
+    assert_eq!(cache.support(Some(0), p, p, 1., || None), None);
+    assert_eq!(cache.support(Some(0), p, p, 1., || panic!()), None);
+    assert_eq!(cache.support(Some(0), p, p, 3., || Some(3.)), Some(3.));
+    cache.invalidate();
+    assert_eq!(cache.support(Some(0), p, p, 3., || None), None);
+}
+
 #[cfg(test)]
 mod stair_tests {
     use super::*;
@@ -140,3 +194,4 @@ mod stair_tests {
         assert_eq!(floor.character_step(b, a, 0.4, 0.22, 0.1, 0.1), None);
     }
 }
+
