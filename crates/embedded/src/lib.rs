@@ -7,6 +7,7 @@ pub mod gpu;
 pub mod walk;
 
 pub mod quality;
+pub mod texture;
 
 pub const FIXED_SECONDS: f64 = 1. / 60.;
 

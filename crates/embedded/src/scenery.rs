@@ -744,6 +744,16 @@ impl Scene {
             cluster_stats: ClusterStats::default(),
         }
     }
+    /// Replace a startup preview between submitted frames. Streamed maps, their
+    /// shared vertex pages and the current detail hysteresis remain valid.
+    /// The next selection invalidates dependent view and shadow caches.
+    pub fn replace_base(&mut self, builder: Builder) {
+        self.base = builder.upload(&self.device, &mut self.templates, None);
+        self.templates.refresh(Buffers::bytes);
+        self.shadow = Default::default();
+        self.residency_changed = true;
+    }
+
     pub fn insert(&mut self, id: usize, builder: Builder) {
         let map = builder.upload(&self.device, &mut self.templates, None);
         self.replace(id, map);
