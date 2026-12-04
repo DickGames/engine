@@ -139,14 +139,14 @@ export function createAdaptiveProfile({
     motion = 0,
     frames = [],
     history = [],
-    busy = false;
+    busyFrames = 0;
 
   function resetWindow() {
     previous = start = null;
     motion = 0;
     frames = [];
     history = [];
-    busy = false;
+    busyFrames = 0;
     adaptive.pause();
   }
   function change(next) {
@@ -177,7 +177,7 @@ export function createAdaptiveProfile({
     frames.push(now - previous);
     previous = now;
     if (moving) motion++;
-    busy ||= Boolean(loading);
+    if (loading) busyFrames++;
     if (now - start < 550) return null;
 
     const avg = frames.reduce((sum, ms) => sum + ms, 0) / frames.length;
@@ -185,11 +185,12 @@ export function createAdaptiveProfile({
     history = history.concat(frames).slice(-120);
     const p95 = percentile95(history);
     const active = (takeMotionFrames ? takeMotionFrames() : motion) >= 3;
-    const wasBusy = busy;
+    // Brief streaming requests during movement must not veto every promotion.
+    const wasBusy = busyFrames >= frames.length / 4;
     start = now;
     frames = [];
     motion = 0;
-    busy = false;
+    busyFrames = 0;
     let changed = false;
     if (mode === "auto") {
       if (adaptive.sample(avg, recentP95, wasBusy, active))

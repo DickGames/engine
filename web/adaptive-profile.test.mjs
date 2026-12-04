@@ -126,7 +126,7 @@ test("a standalone profile applies the initial budget and switches manual and au
   assert.equal(p.setMode("high"), false);
 });
 
-test("rendered windows track motion and any loading, and save only settled automatic quality per game", () => {
+test("rendered windows track motion and sustained loading, and save only settled automatic quality per game", () => {
   const db = new Map();
   const storage = {
     getItem: (key) => db.get(key),
@@ -142,11 +142,12 @@ test("rendered windows track motion and any loading, and save only settled autom
   let now = 0;
   p.frame(now);
   for (let i = 0; i < 12; i++) {
-    for (let j = 0; j < 35; j++) p.frame((now += 16), { loading: j === 1 });
+    for (let j = 0; j < 35; j++) p.frame((now += 16), { loading: j < 10 });
   }
   assert.equal(p.tier, 1);
   assert.equal(db.size, 0);
-  for (let i = 0; i < 35 * 22; i++) p.frame((now += 16), { moving: false });
+  for (let i = 0; i < 35 * 22; i++)
+    p.frame((now += 16), { moving: false, loading: i % 35 === 1 });
   assert.equal(p.tier, 2);
   assert.equal(db.get("test.game.mobile"), "2");
   const restored = createAdaptiveProfile(options);
