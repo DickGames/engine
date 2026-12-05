@@ -1,3 +1,4 @@
+import { builtRevision, revisionStatus } from "./revisions.mjs";
 import { validateUILayout } from "../web/ui-layout.mjs";
 import { readFile, readdir, realpath } from "node:fs/promises";
 import { createInterface } from "node:readline";
@@ -7,8 +8,7 @@ import { buildProject, newProject } from "./project.mjs";
 import { importAsset } from "./assets.mjs";
 import { preview } from "./preview.mjs";
 import {
-  applyScene,
-  inspectScene,
+  applyScene, queryScene, undoScene,
   loadSchemas,
   scenePath,
   writeScene,
@@ -19,14 +19,17 @@ const str = { type: "string" },
   num = { type: "integer" },
   obj = { type: "object" };
 const definitions = [
+  ["game_revision", "Compare tracked project inputs with export and active session. Does not check SDK or external dependencies.", {}],
+  ["room_layout","Plan flat XZ furniture. bounds=[minX,minZ,maxX,maxZ] for actor center, radius in metres, points=[{id,at:[x,z]}] from first to all, fixed=[{id,center,half}], items=[{id,half,candidates:[[x,z],...]}]. Returns placements, paths or conflicts. No writes.",{bounds:{type:"array"},radius:{type:"number"},points:{type:"array"},fixed:{type:"array"},items:{type:"array"},limit:num},["bounds","radius","points"]],
+  ["scene_undo", "Restore a scene_apply checkpoint only if the file still matches. Returns an inverse checkpoint.", {checkpoint:str}, ["checkpoint"]],
   ["scene_schema", "Get scene and registered user-component JSON schemas", {}],
-  ["scene_inspect", "Read authoring scene or prefab and SHA-256 revision; expanded includes its compiled runtime representation", { path: str, expanded: {type:"boolean"} }],
+  ["scene_inspect", "Read one entity by id or full scene or prefab and SHA-256 revision; expanded includes its compiled runtime representation", { path: str, id: str, expanded: {type:"boolean"} }],
   [
     "scene_apply",
-    "Apply one atomic batch. Operations: add {entity}, patch {id,values}, remove {id}, scene {values} (includes instances).",
+    "Preview with dryRun=true or commit and receive a checkpoint. Operations: add {entity}, patch {id,values}, remove {id}, scene {values} (includes instances).",
     {
       path: str,
-      expectedRevision: str,
+      dryRun: {type:"boolean"}, expectedRevision: str,
       operations: { type: "array", items: obj },
     },
     ["expectedRevision", "operations"],
@@ -60,10 +63,11 @@ const definitions = [
   ],
   [
     "asset_import",
-    "Import project-relative GLB, glTF or Blender source into assets",
+    "Import GLB, glTF, Blender or a self-contained .forma recipe. For Forma set preview=true for a studio PNG.",
     {
       path: str,
       name: str,
+      preview: { type: "boolean" },
       lod: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 1 },
     },
     ["path"],
@@ -111,14 +115,14 @@ function sourcePath(path) {
     path === "game.json" ||
     path === "ui.json" ||
     path === "components.schema.json" || path === "resources.schema.json" ||
-    /^(src|tests|sources|assets|scenes|prefabs)\/.+\.(rs|json|wgsl|gltf|txt|md)$/i.test(
+    /^(src|tests|sources|assets|scenes|prefabs)\/.+\.(rs|json|wgsl|gltf|forma|txt|md)$/i.test(
       path,
     )
   );
 }
 export async function startMcp(project) {
   const root = await realpath(project);
-  let session;
+  let session, running;
   const jobs = jobManager(root);
   const list = definitions.map(
     ([name, description, properties, required = []]) => ({
@@ -139,13 +143,11 @@ export async function startMcp(project) {
   }
   async function call(name, args) {
     switch (name) {
+      case "room_layout": return (await import("./layout.mjs")).layout(args);
       case "scene_schema":
         return loadSchemas(root);
-      case "scene_inspect": {
-        const doc = await inspectScene(root, args.path);
-        if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
-        return doc;
-      }
+      case "scene_inspect": return queryScene(root,args);
+      case "scene_undo": return undoScene(root,args);
       case "scene_apply":
         return applyScene(root, args);
       case "job_start":
@@ -200,13 +202,19 @@ export async function startMcp(project) {
         await atomicWrite(await projectPath(root, args.path), args.content);
         return { saved: args.path };
       }
-      case "asset_import":
-        return importAsset(
+      case "asset_import": {
+        const { previewPng, ...result } = await importAsset(
           root,
           await projectPath(root, args.path),
           args.name,
-          { lod: args.lod },
+          { lod: args.lod, preview: args.preview },
         );
+        if (!previewPng) return result;
+        return { content: [
+          { type: "text", text: JSON.stringify(result) },
+          { type: "image", mimeType: "image/png", data: previewPng.toString("base64") },
+        ] };
+      }
       case "game_build":
         return buildProject(root);
       case "game_test":
@@ -216,8 +224,10 @@ export async function startMcp(project) {
           { cwd: root },
         );
         return { passed: true };
+      case "game_revision": return revisionStatus(root, session ? running : undefined);
       case "game_run":
         await stop();
+        running = await builtRevision(root);
         session = await preview(root, args);
         return session.state();
       case "game_stop":
@@ -248,6 +258,7 @@ export async function startMcp(project) {
               mimeType: "image/png",
               data: png.toString("base64"),
             },
+            {type:"text", text:JSON.stringify(await revisionStatus(root,running))},
           ],
         };
       }

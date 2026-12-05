@@ -1,0 +1,1 @@
+frame = box(1.2, 0.1, 1.6) | cut(box(1.0, 0.2, 1.4)) | mat("oak", color=(0.45,0.22,0.08), roughness=0.65)

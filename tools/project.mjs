@@ -1,3 +1,4 @@
+import { sourceRevision } from "./revisions.mjs";
 import {
   copyFile,
   cp,
@@ -109,6 +110,7 @@ export async function buildProject(path) {
   try {
     stage = await mkdtemp(join(root, ".engine-cache", "export-"));
     const updated = await refreshAssets(root);
+    const inputs = await sourceRevision(root);
     await run(
       cargo,
       [
@@ -173,6 +175,8 @@ export async function buildProject(path) {
       JSON.stringify(report, null, 2) + "\n",
     );
     await exportPlayerUI(root, stage, sdk);
+    if (inputs !== await sourceRevision(root)) throw Error("Project changed during build. Retry.");
+    await atomicWrite(join(stage,"author-revision.txt"), inputs+"\n");
     await atomicWrite(join(stage, marker), "1\n");
     if (await exists(dist)) {
       previous = join(cache, "previous-" + randomUUID());

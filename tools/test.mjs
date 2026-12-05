@@ -596,3 +596,37 @@ test("diagnostics overlay samples custom metrics and releases its frame", async 
   assert.equal(cancelled,17);
   assert.ok(removed);
 });
+
+test("preview, conflict, exact undo and redo of one scene", async (t) => {
+  const root = await temporary(t);
+  const {queryScene, applyScene, undoScene} = await import("./scenes.mjs");
+  const path = join(root, "scene.json");
+  await writeFile(path, '{"version":1,"entities":[{"id":"seat"}]}');
+  const original = await readFile(path);
+  const {revision} = await queryScene(root, {id:"seat"});
+  const args = {expectedRevision:revision, operations:[
+    {op:"patch",id:"seat",values:{position:[1,0,0]}}
+  ]};
+  const plan = await applyScene(root,{...args,dryRun:true});
+  assert.deepEqual(await readFile(path),original);
+  const result = await applyScene(root,args);
+  assert.equal(result.revision,plan.proposedRevision);
+  assert.deepEqual(result.changes,plan.changes);
+  await assert.rejects(applyScene(root,args),/conflict/);
+  const undo = await undoScene(root,result);
+  assert.deepEqual(await readFile(path),original);
+  await assert.rejects(undoScene(root,result),/conflict/);
+  assert.equal((await undoScene(root,undo)).revision,result.revision);
+});
+
+test("room placement rejects overlap and a thin barrier, then finds a detour", async()=>{
+  const {layout}=await import("./layout.mjs");
+  const spec={bounds:[0,0,4,4],radius:.21,points:[{id:"start",at:[0,2]},{id:"end",at:[4,2]}],
+    fixed:[{id:"post",center:[2,.25],half:[.1,.2]}],
+    items:[{id:"screen",half:[.01,1.6],candidates:[[2,1.6],[2,2.2],[3,1.6]]}]};
+  const result=layout(spec);
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.rejected.map(r=>r.error),["overlap","unreachable"]);
+  assert.ok(result.paths[1].path.length>2);
+  assert.equal(layout({...spec,limit:1}).error,"limit");
+});

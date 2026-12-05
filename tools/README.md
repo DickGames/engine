@@ -18,6 +18,8 @@ For a desktop window running your own game logic, run `node tools/cli.mjs native
 
 ## Import art
 
+For procedural models, import a self-contained `.forma` recipe using the same CLI or MCP `asset_import`. Install the external Forma executable on the authoring machine and set `FORMA` if it is outside PATH. MCP can return a studio PNG with `preview: true`. The game uses the cooked GLB. See the [setup, example and measurements](../docs/forma.md).
+
 Keep original files and their dependencies under the project's `sources/` directory to make the authoring project portable.
 
 ```sh
@@ -67,6 +69,21 @@ node tools/agent-e2e.mjs
 ```
 
 The first command includes a real Blender source and external texture reimport test when `BLENDER` is set. The second creates an independent external project and a custom glTF over MCP, adds a typed component, edits its Rust rule, verifies a stale revision is rejected and builds through the job API. It launches WebGL 2, moves the custom mesh onto a sensor, checks that the door opened, captures a PNG and triggers a transition into a second scene that unloads the first asset.
+
+## Review and undo an agent edit
+
+The CLI accepts the same JSON arguments as MCP. From the SDK root, use
+`node tools/cli.mjs scene DIR inspect '{"id":"player"}'` to get one entity and its document revision.
+Use `expanded:true` to look up a compiled ID. Edit the source document that owns the property.
+
+1. Pass the batch below to `scene_apply` (CLI `scene DIR apply JSON`) with `dryRun:true`. Review changes and proposedRevision. Validation includes scene composition. Build and gameplay checks remain separate.
+2. Repeat without dryRun using the same expectedRevision. Save the returned checkpoint. On conflict inspect again.
+3. Use `game_revision` (CLI `scene DIR status` for disk only). Rebuild if buildStatus is stale. Restart game_run if sessionStatus is stale. game_capture returns PNG first and revision metadata second. Unknown means no recorded revision.
+4. Call `scene_undo` (CLI `scene DIR undo JSON`) with `{"checkpoint":"..."}`. It restores the original bytes only if the current file matches the committed revision. Its returned checkpoint can redo the edit. Local checkpoints live under .engine-cache/undo until removed. They cover one scene document and exclude asset files.
+
+Matching compares tracked project inputs (scene, project JSON and schemas, Cargo.toml, src, sources, assets, scenes, prefabs). SDK changes, external dependencies, tool versions, manual dist edits and runtime state are outside this check. Session metadata refers to the export at launch. Hashing reads project files on demand. Avoid simultaneous external file writes during edits and builds.
+
+Run `python3 qa/agent-forma.py` with Forma, Chrome and the Web toolchain to reproduce the full MCP exercise.
 
 ## Scene transactions, resources and jobs
 
@@ -133,3 +150,24 @@ Broadleaf clusters give a centre (`center`), radius, rotation in radians and
 an `outer` flag for distinguishing outer foliage from core leaves. The game
 chooses materials, placement, collisions and LOD. Cache the resulting meshes
 or export them with the scene. No per-frame generation is required.
+
+## Flat room layout
+
+Run `node tools/cli.mjs layout plan.json` or pass the same object to MCP
+`room_layout`. Use metres on XZ. Bounds constrain the actor centre. Fixed
+obstacles may extend through the wall. Each item tries its ordered candidates.
+The solver backtracks when a placement overlaps another footprint or breaks
+connectivity from the first point. For validation supply one candidate per item.
+
+```json
+{"bounds":[0,0,5,4],"radius":0.21,"points":[{"id":"entry","at":[0,2]},{"id":"exit","at":[5,2]}],"fixed":[],"items":[{"id":"desk","half":[0.6,0.4],"candidates":[[2,2],[3,1]]}]}
+```
+
+Check ok before using placed or paths. Rejections include up to 24 examples.
+The default limit is 500 placement attempts. A limit failure is inconclusive.
+Paths use axis-aligned segments and conservative rectangular clearance around
+obstacles. Existing fixed objects are trusted. This does not test stairs,
+moving doors, headroom, furniture interiors or interactions. Replay the paths
+in the consuming game. For plain single-scene GLBs use furnish(basePath,spec,
+floorY) from furnish.mjs with file instead of half per item. It measures each
+model and returns report and GLB bytes without modifying the input files.

@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test ./test.mjs ./vegetation.test.mjs"
+    "test": "node --test ./test.mjs ./forma.test.mjs ./vegetation.test.mjs"
   },
   "bin": {
     "game-engine": "./cli.mjs"

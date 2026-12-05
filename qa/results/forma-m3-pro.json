@@ -1,0 +1,142 @@
+{
+  "machine": "arm64",
+  "system": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.7",
+  "bpy": "5.1.2",
+  "node": "v24.8.0",
+  "forma": "forma 0.4.5",
+  "medians": {
+    "forma": {
+      "export_ms": 4.69,
+      "total_ms": 146.0,
+      "direct_ms": 148.21
+    },
+    "bpy": {
+      "export_ms": 460.25,
+      "total_ms": 606.52
+    }
+  },
+  "runs": {
+    "forma": [
+      {
+        "export_ms": 5.76,
+        "total_ms": 165.69,
+        "direct_ms": 159.48,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 7.67,
+        "total_ms": 164.6,
+        "direct_ms": 156.74,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 5.26,
+        "total_ms": 156.41,
+        "direct_ms": 170.02,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 4.57,
+        "total_ms": 145.28,
+        "direct_ms": 148.36,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 4.75,
+        "total_ms": 146.0,
+        "direct_ms": 144.61,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 4.48,
+        "total_ms": 139.68,
+        "direct_ms": 148.21,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 4.69,
+        "total_ms": 147.1,
+        "direct_ms": 146.7,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 4.69,
+        "total_ms": 137.82,
+        "direct_ms": 145.25,
+        "triangles": 32,
+        "bytes": 2416
+      },
+      {
+        "export_ms": 4.58,
+        "total_ms": 141.69,
+        "direct_ms": 144.44,
+        "triangles": 32,
+        "bytes": 2416
+      }
+    ],
+    "bpy": [
+      {
+        "export_ms": 473.22,
+        "total_ms": 677.85,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 482.92,
+        "total_ms": 652.57,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 477.8,
+        "total_ms": 617.01,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 469.19,
+        "total_ms": 610.11,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 439.47,
+        "total_ms": 575.86,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 460.25,
+        "total_ms": 602.99,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 440.8,
+        "total_ms": 580.45,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 441.05,
+        "total_ms": 579.48,
+        "triangles": 32,
+        "bytes": 2900
+      },
+      {
+        "export_ms": 456.71,
+        "total_ms": 606.52,
+        "triangles": 32,
+        "bytes": 2900
+      }
+    ]
+  }
+}

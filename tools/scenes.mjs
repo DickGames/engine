@@ -364,7 +364,7 @@ export async function inspectScene(root, path = "scene.json") {
   const data = await readFile(await projectPath(root, path));
   return { path, revision: digest(data), scene: JSON.parse(data) };
 }
-export async function writeScene(root, path, edit) {
+export async function writeScene(root, path, edit, options = {}) {
   if (!scenePath(path)) throw Error("Invalid scene path");
   const target = await projectPath(root, path);
   await mkdir(dirname(target), { recursive: true });
@@ -378,10 +378,34 @@ export async function writeScene(root, path, edit) {
     const before = (await exists(target))
       ? await inspectScene(root, path)
       : null;
-    const updated = await edit(before);
+    const updated = await edit(structuredClone(before));
     const { composeScene } = await import("./compose.mjs");
     await composeScene(root, path, updated);
-    const text = JSON.stringify(updated, null, 2) + "\n";
+    const text = options.original ?? (JSON.stringify(updated, null, 2) + "\n");
+    if (options.transaction) {
+      const revision = digest(text);
+      const changes = [];
+      for (const key of new Set([...Object.keys(before.scene), ...Object.keys(updated)])) {
+        if (key === "entities") {
+          const a = new Map((before.scene.entities || []).map(e => [e.id, e]));
+          const b = new Map((updated.entities || []).map(e => [e.id, e]));
+          for (const id of new Set([...a.keys(), ...b.keys()])) {
+            if (JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id)))
+              changes.push({id, before:a.get(id), after:b.get(id)});
+          }
+        } else if (JSON.stringify(before.scene[key]) !== JSON.stringify(updated[key])) {
+          changes.push({section:key, before:before.scene[key], after:updated[key]});
+        }
+      }
+      const original = await readFile(target, "utf8");
+      if (digest(original) !== before.revision) throw Error("Revision conflict");
+      if (options.dryRun) return {path, revision:before.revision, proposedRevision:revision, changes, dryRun:true};
+      const checkpoint = digest(JSON.stringify({path, revision, original}));
+      await atomicWrite(await projectPath(root, ".engine-cache/undo/"+checkpoint+".json"),
+        JSON.stringify({path, revision, original}));
+      await atomicWrite(target, text);
+      return {path, revision, changes, checkpoint};
+    }
     await atomicWrite(target, text);
     return { path, revision: digest(text) };
   } finally {
@@ -390,8 +414,9 @@ export async function writeScene(root, path, edit) {
 }
 export async function applyScene(
   root,
-  { path = "scene.json", expectedRevision, operations },
+  { path = "scene.json", expectedRevision, operations, dryRun = false },
 ) {
+  if (typeof dryRun !== "boolean") throw Error("Expected boolean dryRun");
   if (
     typeof expectedRevision !== "string" ||
     !Array.isArray(operations) ||
@@ -430,5 +455,25 @@ export async function applyScene(
       scene.entities[index] = { ...scene.entities[index], ...op.values };
     }
     return scene;
-  });
+  }, {transaction:true, dryRun});
+}
+
+export async function undoScene(root, {checkpoint}) {
+  if (!/^[a-f0-9]{64}$/.test(checkpoint)) throw Error("Invalid checkpoint");
+  const raw = await readFile(await projectPath(root, ".engine-cache/undo/"+checkpoint+".json"), "utf8");
+  if (digest(raw) !== checkpoint) throw Error("Damaged checkpoint");
+  const {path, revision, original} = JSON.parse(raw);
+  return writeScene(root, path, current => {
+    if (current?.revision !== revision) throw Error("Revision conflict: scene changed after checkpoint");
+    return JSON.parse(original);
+  }, {transaction:true, original});
+}
+
+export async function queryScene(root, args = {}) {
+  const doc = await inspectScene(root, args.path);
+  if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
+  if (args.id === undefined) return doc;
+  const entity = (doc.compiled ?? doc.scene).entities?.find(e => e.id === args.id);
+  if (!entity) throw Error("Unknown entity " + args.id);
+  return {path:doc.path, revision:doc.revision, entity};
 }

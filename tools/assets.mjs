@@ -1,4 +1,4 @@
-import { readFile, mkdtemp, rm, realpath, readdir } from "node:fs/promises";
+import { writeFile, readFile, mkdtemp, rm, realpath, readdir } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -148,20 +148,45 @@ export async function importAsset(
   root,
   filename,
   name,
-  { saveReceipt = true, lod } = {},
+  { saveReceipt = true, lod, preview = false } = {},
 ) {
   root = await realpath(root);
   filename = await realpath(filename);
   const ext = extname(filename).toLowerCase();
-  if (![".blend", ".glb", ".gltf"].includes(ext))
-    throw Error("Supported asset sources: .blend .glb .gltf");
+  if (![".blend", ".glb", ".gltf", ".forma"].includes(ext))
+    throw Error("Supported asset sources: .blend .glb .gltf .forma");
   name = name || basename(filename, ext);
   if (!/^[a-zA-Z0-9_-]+$/.test(name))
     throw Error("Asset name must use letters, digits, - or _");
   const dest = await projectPath(root, "assets/" + name + ".glb");
-  let model, scratch;
+  if (preview && ext !== ".forma") throw Error("Model preview requires a .forma recipe");
+  let model, scratch, generator, previewPng;
   try {
-    if (ext === ".blend") {
+    if (ext === ".forma") {
+      // Only self-contained recipes can be refreshed from a single source hash.
+      const source = await readFile(filename);
+      scratch = await mkdtemp(join(tmpdir(), "engine-forma-"));
+      const recipe = join(scratch, "source.forma");
+      const built = join(scratch, "model.glb");
+      const png = join(scratch, "preview.png");
+      await writeFile(recipe, source);
+      const program = process.env.FORMA || "forma";
+      try {
+        const version = (await run(program, ["--version"], { quiet: true })).trim();
+        generator = { name: "forma", version, scope: "scene" };
+        await run(program, [
+          "eval", "--strict", "--no-fs", "--scene", "--out", built,
+          ...(preview ? ["--render", png, "--size", "512"] : []), recipe,
+        ], { quiet: true });
+      } catch (error) {
+        if (error.code === "ENOENT")
+          throw Error("Install the optional Forma CLI or set FORMA to its executable. See docs/forma.md.");
+        throw error;
+      }
+      model = await packModel(built);
+      model.dependencies = new Map([[filename, hash(source)]]);
+      if (preview) previewPng = await readFile(png);
+    } else if (ext === ".blend") {
       scratch = await mkdtemp(join(tmpdir(), "engine-blender-"));
       const built = join(scratch, "asset.glb"),
         deps = join(scratch, "deps.json");
@@ -202,6 +227,7 @@ export async function importAsset(
     const result = {
       cookVersion,
       metrics: cooked.metrics,
+      ...(generator ? { generator } : {}),
       ...(cooked.low
         ? {
             lodAsset: "assets/" + name + ".lod1.glb",
@@ -243,7 +269,7 @@ export async function importAsset(
       }
       await atomicWrite(receiptPath, JSON.stringify(receipt, null, 2) + "\n");
     }
-    return result;
+    return previewPng ? { ...result, previewPng } : result;
   } finally {
     if (scratch) await rm(scratch, { recursive: true, force: true });
   }

@@ -13,6 +13,10 @@ cargo test --locked --workspace
 
 Explore [examples](examples), [headless integration tests](crates/core/tests/hosted.rs), the [full development guide in Russian](GUIDE.ru.md) and [feature coverage](docs/feature-parity.md).
 
+The [development roadmap](docs/roadmap.md) and [Rust library choices](docs/rust-reuse.md) are available in Russian.
+
+See [agent workflows](docs/agent-authoring.md) and [optional Forma model import](docs/forma.md) for scene and asset authoring.
+
 ## Adaptive rendering
 
 The web player adapts resolution and screen-space LOD by default. See
