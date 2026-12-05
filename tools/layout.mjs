@@ -85,14 +85,22 @@ export function layout({bounds,radius,points,fixed=[],items=[],limit=500}){
 export function arrange(spec){
   if(!spec.items?.some(i=>i.rule))return layout(spec);
   const {bounds:[l,t,r,b],radius,items,fixed=[],points}=spec;
+  if(![l,t,r,b].every(Number.isFinite)||l>=r||t>=b||items.length>64||items.some(i=>!pair(i.half)||i.half.some(v=>v<=0)))throw Error("Invalid room or dimensions");
   const grid=spec.grid??.25,limit=spec.limit??500;
-  if(!(grid>0)||!Number.isFinite(grid)||(r-l)*(b-t)/grid**2>50000||!Number.isInteger(limit)||limit<1||limit>5000)throw Error("Invalid grid or limit");
+  if(!(grid>0)||!Number.isFinite(grid)||Math.ceil((r-l)/grid)*Math.ceil((b-t)/grid)>50000||l+grid===l||t+grid===t||!Number.isInteger(limit)||limit<1||limit>5000)throw Error("Invalid grid or limit");
   let attempts=0,last;
   const chosen=[],goals=[...points],seats=[];
   function search(i){
     if(i===items.length){
       const result=layout({...spec,points:goals,items:chosen});
-      if(result.ok)return {...result,points:[...goals],seats:[...seats]};
+      if(result.ok){
+        const plan={...result,points:[...goals],seats:[...seats]};
+        if(spec.actors){
+          try { plan.demo=rehearsal(spec,plan,spec.actors); }
+          catch(error){last={error:error.message};return;}
+        }
+        return plan;
+      }
       last=result;return;
     }
     const {id,half,rule={}}=items[i];
@@ -135,7 +143,8 @@ export function arrange(spec){
 // swept discs, including crossings between samples. Seat transfer is explicit.
 export function rehearsal(spec,plan,assignments,speed=1.2){
   if(!(speed>0&&Number.isFinite(speed)))throw Error("Invalid speed");
-  const taken=new Set(),blocked=[...spec.fixed,...plan.placed];
+  const taken=new Set(),blocked=[...(spec.fixed??[]),...plan.placed];
+  if(!assignments.length||new Set(assignments.map(a=>a.start)).size!==assignments.length)throw Error("Expected distinct actor starts");
   const tracks=assignments.map(({start,seat})=>{
     if(taken.has(seat))throw Error("Occupied seat "+seat);
     taken.add(seat);
@@ -147,6 +156,7 @@ export function rehearsal(spec,plan,assignments,speed=1.2){
     const path=result.paths[1].path,frames=[path[0]];
     for(const end of path.slice(1)){
       const a=frames.at(-1),n=Math.ceil(Math.hypot(end[0]-a[0],end[1]-a[1])*30/speed);
+      if(n+frames.length>30000)throw Error("Route too long");
       for(let k=1;k<=n;k++)frames.push(a.map((v,j)=>v+(end[j]-v)*k/n));
     }
     const [x,,z]=target.position;

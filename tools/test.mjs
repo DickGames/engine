@@ -630,3 +630,18 @@ test("room placement rejects overlap and a thin barrier, then finds a detour", a
   assert.ok(result.paths[1].path.length>2);
   assert.equal(layout({...spec,limit:1}).error,"limit");
 });
+
+test("relative seats follow translated rooms and reject double booking and crossing",async()=>{
+  const {arrange,rehearsal}=await import("./layout.mjs");
+  function room(x){return {bounds:[x-4,-3,x+4,3],radius:.2,fixed:[],
+    points:[{id:"a",at:[x-1,2]},{id:"b",at:[x+1,2]}],
+    items:[{id:"table",half:[1,.4],rule:{type:"free"}},
+      ...["left","right"].map((id,i)=>({id,half:[.2,.2],rule:{type:"along",near:"table",fraction:i?.8:.2,gap:.2,access:id+"-access",seatHeight:.5}}))],
+    actors:[{start:"a",seat:"left"},{start:"b",seat:"right"}]};}
+  const spec=room(0),p=arrange(spec),q=arrange(room(10));
+  assert.ok(p.ok&&q.ok&&p.demo.minimum>=.4);
+  assert.ok(Math.abs(q.seats[0].position[0]-p.seats[0].position[0]-10)<1e-6);
+  assert.throws(()=>rehearsal(spec,p,[spec.actors[0],{start:"b",seat:"left"}]),/Occupied/);
+  const swapped={...p,points:[{id:"a",at:p.seats[1].approach},{id:"b",at:p.seats[0].approach}]};
+  assert.throws(()=>rehearsal(spec,swapped,spec.actors),/collide/);
+});

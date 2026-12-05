@@ -20,7 +20,7 @@ const str = { type: "string" },
   obj = { type: "object" };
 const definitions = [
   ["game_revision", "Compare tracked project inputs with export and active session. Does not check SDK or external dependencies.", {}],
-  ["room_layout","Plan flat XZ furniture. bounds=[minX,minZ,maxX,maxZ] for actor center, radius in metres, points=[{id,at:[x,z]}] from first to all, fixed=[{id,center,half}], items use candidates or rule {type:free,near?,access?} or {type:along,near,fraction,gap,side,access,seatHeight}. Returns placements, paths or conflicts. No writes.",{bounds:{type:"array"},radius:{type:"number"},points:{type:"array"},fixed:{type:"array"},items:{type:"array"},limit:num},["bounds","radius","points"]],
+  ["room_layout","Plan flat XZ furniture. bounds=[minX,minZ,maxX,maxZ] for actor center, radius in metres, points=[{id,at:[x,z]}] from first to all, fixed=[{id,center,half}], items use candidates or rule {type:free,near?,access?} or {type:along,near,fraction,gap,side,access,seatHeight}. Returns placements, paths or conflicts. No writes.",{bounds:{type:"array"},radius:{type:"number"},points:{type:"array"},fixed:{type:"array"},items:{type:"array"},actors:{type:"array"},grid:{type:"number"},limit:num},["bounds","radius","points"]],
   ["scene_undo", "Restore a scene_apply checkpoint only if the file still matches. Returns an inverse checkpoint.", {checkpoint:str}, ["checkpoint"]],
   ["scene_schema", "Get scene and registered user-component JSON schemas", {}],
   ["scene_inspect", "Read one entity by id or full scene or prefab and SHA-256 revision; expanded includes its compiled runtime representation", { path: str, id: str, expanded: {type:"boolean"} }],

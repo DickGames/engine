@@ -171,3 +171,15 @@ moving doors, headroom, furniture interiors or interactions. Replay the paths
 in the consuming game. For plain single-scene GLBs use furnish(basePath,spec,
 floorY) from furnish.mjs with file instead of half per item. It measures each
 model and returns report and GLB bytes without modifying the input files.
+
+For automatic positions give every item a rule instead of candidates.
+`{"type":"free"}` searches a grid nearest the room centre. Add near with a
+fixed or earlier object ID to prefer its neighbourhood. For example,
+`{"type":"along","near":"desk","side":"south","fraction":0.25,"gap":0.17,"access":"chair-entry","seatHeight":0.5}`
+places a seat along the positive Z edge facing the desk. North reverses Z.
+Fraction runs along X. Access adds a required approach outside the footprint.
+Optional actors such as `[{"start":"entry","seat":"chair"}]` trigger simultaneous
+route rehearsal and rejection on conflicts, including during transfer to the
+seat. This is a deterministic offline check of discs, not network arbitration
+or skeletal collision detection. It searches placements, without scheduling
+waits or testing arbitrary rotations.
