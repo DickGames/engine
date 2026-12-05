@@ -11,7 +11,7 @@ const usage =
   "Commands: layout FILE.json | scene DIR inspect|apply|undo|status [JSON] | new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
 async function main() {
   switch (command) {
-    case "layout": return (await import("./layout.mjs")).layout(JSON.parse(await readFile(project,"utf8")));
+    case "layout": return (await import("./layout.mjs")).arrange(JSON.parse(await readFile(project,"utf8")));
     case "scene": {
       if (rest[0] === "status") return (await import("./revisions.mjs")).revisionStatus(project);
       const {queryScene, applyScene, undoScene} = await import("./scenes.mjs");

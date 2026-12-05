@@ -80,3 +80,96 @@ export function layout({bounds,radius,points,fixed=[],items=[],limit=500}){
   const result=search(0,base.paths);
   return {ok:!!result,attempts,rejected,...(result??{error:exhausted?"limit":"no_candidate_layout"})};
 }
+
+// Rules refer to earlier objects. Geometry comes from measured half extents.
+export function arrange(spec){
+  if(!spec.items?.some(i=>i.rule))return layout(spec);
+  const {bounds:[l,t,r,b],radius,items,fixed=[],points}=spec;
+  const grid=spec.grid??.25,limit=spec.limit??500;
+  if(!(grid>0)||!Number.isFinite(grid)||(r-l)*(b-t)/grid**2>50000||!Number.isInteger(limit)||limit<1||limit>5000)throw Error("Invalid grid or limit");
+  let attempts=0,last;
+  const chosen=[],goals=[...points],seats=[];
+  function search(i){
+    if(i===items.length){
+      const result=layout({...spec,points:goals,items:chosen});
+      if(result.ok)return {...result,points:[...goals],seats:[...seats]};
+      last=result;return;
+    }
+    const {id,half,rule={}}=items[i];
+    const ref=[...fixed,...chosen.map(x=>({...x,center:x.candidates[0]}))].find(x=>x.id===rule.near);
+    if(rule.near&&!ref)throw Error("Unknown earlier anchor "+rule.near);
+    const options=[];
+    if(rule.type==="along"){
+      if(!ref||!(rule.fraction>=0&&rule.fraction<=1)||!(rule.gap>=0))throw Error("Expected anchor, fraction and gap");
+      const sign=rule.side==="north"?-1:1;
+      options.push([ref.center[0]+(2*rule.fraction-1)*ref.half[0],ref.center[1]+sign*(ref.half[1]+half[1]+rule.gap)]);
+    }else if(rule.type==="free"){
+      const [x,z]=ref?.center??[(l+r)/2,(t+b)/2];
+      for(let a=l+half[0];a<=r-half[0];a+=grid)
+        for(let c=t+half[1];c<=b-half[1];c+=grid)options.push([a,c]);
+      const cost=([a,c])=>(a-x)**2+(c-z)**2;
+      options.sort((a,b)=>cost(a)-cost(b));
+    }else throw Error("Expected free or along");
+    for(const center of options){
+      if(attempts>=limit)return;
+      attempts++;
+      const sign=rule.side==="north"?-1:1;
+      const at=[center[0],center[1]+sign*(half[1]+radius+.12)];
+      chosen.push({id,half,candidates:[center]});
+      if(rule.access)goals.push({id:rule.access,at});
+      if(rule.seatHeight){
+        if(!rule.access||rule.type!=="along"||!Number.isFinite(rule.seatHeight)||rule.seatHeight<=0)throw Error("Invalid seat");
+        seats.push({id,approach:at,position:[center[0],rule.seatHeight,center[1]],forward:[0,-sign]});
+      }
+      const check=layout({...spec,points:goals,items:chosen});
+      if(check.ok){const result=search(i+1);if(result)return result;}
+      else last=check;
+      chosen.pop();if(rule.access)goals.pop();if(rule.seatHeight)seats.pop();
+    }
+  }
+  const result=search(0);
+  return result?{...result,attempts}:{ok:false,error:attempts>=limit?"limit":"no_candidate_layout",attempts,last};
+}
+
+// Each moving actor follows its own checked route. Reject any overlapping
+// swept discs, including crossings between samples. Seat transfer is explicit.
+export function rehearsal(spec,plan,assignments,speed=1.2){
+  if(!(speed>0&&Number.isFinite(speed)))throw Error("Invalid speed");
+  const taken=new Set(),blocked=[...spec.fixed,...plan.placed];
+  const tracks=assignments.map(({start,seat})=>{
+    if(taken.has(seat))throw Error("Occupied seat "+seat);
+    taken.add(seat);
+    const target=plan.seats.find(s=>s.id===seat);
+    const origin=plan.points.find(p=>p.id===start);
+    if(!target||!origin)throw Error("Missing start or seat");
+    const result=routes(spec.bounds,blocked,[origin,{id:seat,at:target.approach}],spec.radius);
+    if(result.error)throw Error("No approach to "+seat);
+    const path=result.paths[1].path,frames=[path[0]];
+    for(const end of path.slice(1)){
+      const a=frames.at(-1),n=Math.ceil(Math.hypot(end[0]-a[0],end[1]-a[1])*30/speed);
+      for(let k=1;k<=n;k++)frames.push(a.map((v,j)=>v+(end[j]-v)*k/n));
+    }
+    const [x,,z]=target.position;
+    const transfer=[Math.min(x,target.approach[0]),Math.min(z,target.approach[1]),Math.max(x,target.approach[0]),Math.max(z,target.approach[1])];
+    if(blocked.some(o=>o.id!==seat&&hits(transfer,box(o,spec.radius))))throw Error("Blocked seat transfer");
+    return {start,seat,walk:frames};
+  });
+  const duration=Math.max(...tracks.map(t=>t.walk.length))+20;
+  const at=(t,k)=>{
+    if(k<t.walk.length)return t.walk[k];
+    const s=plan.seats.find(s=>s.id===t.seat),f=Math.min(1,(k-t.walk.length+1)/20);
+    return s.approach.map((v,j)=>v+(s.position[j*2]-v)*f);
+  };
+  let minimum=null;
+  for(let i=0;i<tracks.length;i++)for(const other of tracks.slice(0,i)){
+    const delta=k=>at(tracks[i],k).map((v,j)=>v-at(other,k)[j]);
+    for(let k=1;k<duration;k++){
+      const a=delta(k-1),v=delta(k).map((x,j)=>x-a[j]);
+      const f=Math.max(0,Math.min(1,-(a[0]*v[0]+a[1]*v[1])/(v[0]**2+v[1]**2||1)));
+      const d=Math.hypot(a[0]+f*v[0],a[1]+f*v[1]);
+      if(d<2*spec.radius)throw Error("Actors collide at tick "+k);
+      minimum=Math.min(minimum??Infinity,d);
+    }
+  }
+  return {hz:30,transferTicks:20,minimum,tracks};
+}

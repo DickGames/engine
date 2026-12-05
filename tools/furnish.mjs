@@ -1,6 +1,6 @@
 import {NodeIO} from "@gltf-transform/core";
 import {getBounds,mergeDocuments,unpartition} from "@gltf-transform/functions";
-import {layout} from "./layout.mjs";
+import {arrange} from "./layout.mjs";
 
 // Self-contained, uncompressed GLBs, one scene each. Derive colliders from
 // transformed geometry, placing the bottom centre at the selected floor point.
@@ -21,7 +21,7 @@ export async function furnish(base, spec, floor=0){
     models.set(item.id,{model,offset:[-(max[0]+min[0])/2,floor-min[1],-(max[2]+min[2])/2]});
     items.push({...item,half});
   }
-  const report=layout({...spec,items});
+  const report=arrange({...spec,items});
   if(!report.ok)return {report};
   for(const {id,center:[x,z]} of report.placed){
     const {model,offset:[dx,y,dz]}=models.get(id);
