@@ -103,20 +103,38 @@ pub struct Action {
     slot: usize,
     elapsed: f32,
     seconds: f32,
+    held_weight: Option<f32>,
 }
 impl Action {
     pub fn start(slot: usize, seconds: f32) -> Option<Self> {
         (seconds.is_finite() && seconds > 0.).then_some(Self {
             slot,
             elapsed: 0.,
+            held_weight: None,
             seconds,
         })
     }
+    /// Hold a normalized clip sample indefinitely. Unkeyed joints keep their
+    /// locomotion. The caller controls the weight during approach and release.
+    pub fn held(slot: usize, phase: f32, weight: f32) -> Option<Self> {
+        (phase.is_finite() && weight.is_finite()).then_some(Self {
+            slot,
+            elapsed: phase.clamp(0., 1.),
+            seconds: 1.,
+            held_weight: Some(weight.clamp(0., 1.)),
+        })
+    }
     pub fn advance(mut self, dt: f32) -> Option<Self> {
+        if self.held_weight.is_some() {
+            return (dt.is_finite() && dt >= 0.).then_some(self);
+        }
         self.elapsed += dt;
         (dt >= 0. && self.elapsed < self.seconds).then_some(self)
     }
     fn blend(self, fade: f32) -> f32 {
+        if let Some(w) = self.held_weight {
+            return w;
+        }
         let edge = self.elapsed.min(self.seconds - self.elapsed);
         let t = (edge / fade.min(self.seconds * 0.5)).clamp(0., 1.);
         t * t * (3. - 2. * t)
@@ -569,6 +587,9 @@ mod tests {
                 overlay: Some(track(1.)),
             }],
         };
+        let held = Action::held(0, 0.75, 0.4).unwrap();
+        assert_eq!(held.advance(60.), Some(held));
+        assert_eq!(held.blend(0.1), 0.4);
         let start = Action::start(0, 2.).unwrap();
         assert!(start.advance(2.).is_none());
         assert!(start.advance(f32::NAN).is_none());

@@ -25,6 +25,11 @@ impl Alignment {
         (dt >= 0. && self.elapsed < self.duration).then_some(self)
     }
     pub fn sample(self, origin: Vec3, yaw: f32, target: Vec3) -> (Vec3, f32) {
+        self.sample_turn(origin, yaw, target, 0.)
+    }
+    /// Rotate the shared contact pose about its midpoint during the hold.
+    /// A full turn brings both actors back to their approach side.
+    pub fn sample_turn(self, origin: Vec3, yaw: f32, target: Vec3, turns: f32) -> (Vec3, f32) {
         let phase = (self.elapsed / self.duration).clamp(0., 1.);
         let smooth = |x: f32| {
             let x = x.clamp(0., 1.);
@@ -38,13 +43,89 @@ impl Alignment {
             self.fallback
         };
         let angle = forward.x.atan2(forward.y) - yaw;
-        let facing = yaw + angle.sin().atan2(angle.cos()) * smooth(edge / 0.16);
+        let orbit = turns * std::f32::consts::TAU * smooth((phase - 0.30) / 0.40);
+        let facing = yaw + angle.sin().atan2(angle.cos()) * smooth(edge / 0.16) + orbit;
+        let forward = Vec2::from_angle(-orbit).rotate(forward);
         let Some(gap) = self.separation else {
             return (origin, facing);
         };
         let offset = forward * gap.x + Vec2::new(forward.y, -forward.x) * gap.y;
         let contact = (origin + target - Vec3::new(offset.x, 0., offset.y)) * 0.5;
         (origin.lerp(contact, smooth((edge - 0.04) / 0.26)), facing)
+    }
+}
+
+/// Presentation-only side-by-side formation. Both participants supply the
+/// same midpoint and opposite signed lateral offsets. Heading follows actual
+/// travel, including backing up, without steering either simulation body.
+#[derive(Clone, Copy)]
+pub struct Formation {
+    pub partner: u32,
+    pub lateral: f32,
+    heading: f32,
+    midpoint: Vec3,
+    offset: Vec3,
+    amount: f32,
+    releasing: bool,
+}
+impl Formation {
+    pub fn new(partner: u32, lateral: f32, heading: f32, midpoint: Vec3) -> Self {
+        Self {
+            partner,
+            lateral,
+            heading,
+            midpoint,
+            offset: Vec3::ZERO,
+            amount: 0.,
+            releasing: false,
+        }
+    }
+    pub fn release(&mut self) {
+        self.releasing = true
+    }
+    pub fn active(&self) -> bool {
+        !self.releasing
+    }
+    pub fn weight(&self) -> f32 {
+        self.amount * self.amount * (3. - 2. * self.amount)
+    }
+    pub fn advance(
+        mut self,
+        origin: Vec3,
+        target: Option<Vec3>,
+        dt: f32,
+        fade: f32,
+        turn_rate: f32,
+    ) -> Option<Self> {
+        if !dt.is_finite() || dt < 0. || fade <= 0. {
+            return None;
+        }
+        if target.is_none() {
+            self.release()
+        }
+        if self.releasing {
+            self.amount = (self.amount - dt / fade).max(0.);
+            return (self.amount > 0.).then_some(self);
+        }
+        let midpoint = (origin + target?) * 0.5;
+        let travel = midpoint - self.midpoint;
+        if travel.x * travel.x + travel.z * travel.z > 1e-9 {
+            let angle = travel.x.atan2(travel.z) - self.heading;
+            let limit = turn_rate.abs() * dt;
+            self.heading += angle.sin().atan2(angle.cos()).clamp(-limit, limit);
+        }
+        self.midpoint = midpoint;
+        let right = Vec3::new(self.heading.cos(), 0., -self.heading.sin());
+        self.offset = midpoint - origin + right * self.lateral;
+        self.amount = (self.amount + dt / fade).min(1.);
+        Some(self)
+    }
+    pub fn sample(&self, origin: Vec3, yaw: f32) -> (Vec3, f32) {
+        let angle = self.heading - yaw;
+        (
+            origin + self.offset * self.weight(),
+            yaw + angle.sin().atan2(angle.cos()) * self.weight(),
+        )
     }
 }
 
@@ -201,6 +282,37 @@ impl PickMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn formation_follows_motion_then_fades_on_disconnect() {
+        let mut left = Formation::new(1, -0.5, 0., Vec3::ZERO);
+        let mut right = Formation::new(0, 0.5, 0., Vec3::ZERO);
+        for i in 1..=100 {
+            let a = Vec3::new(-0.8, 0., i as f32 * 0.03);
+            let b = a + 1.6 * Vec3::X;
+            left = left.advance(a, Some(b), 0.02, 0.4, 6.).unwrap();
+            right = right.advance(b, Some(a), 0.02, 0.4, 6.).unwrap();
+            if i > 21 {
+                assert!((right.sample(b, 0.).0 - left.sample(a, 0.).0 - Vec3::X).length() < 1e-5)
+            }
+        }
+        let fading = left.advance(Vec3::ZERO, None, 0.2, 0.4, 6.).unwrap();
+        assert!(!fading.active());
+        assert!((fading.weight() - 0.5).abs() < 1e-5);
+        assert!(fading.advance(Vec3::ZERO, None, 0.21, 0.4, 6.).is_none());
+    }
+    #[test]
+    fn orbit_preserves_contact_distance() {
+        let a = Alignment {
+            partner: 1,
+            elapsed: 3.,
+            duration: 6.,
+            separation: Some(Vec2::new(0.8, 0.)),
+            fallback: Vec2::Y,
+        };
+        let x = a.sample_turn(Vec3::ZERO, 0., Vec3::Z * 2., 1.).0;
+        let y = a.sample_turn(Vec3::Z * 2., 0., Vec3::ZERO, 1.).0;
+        assert!((x.z - y.z - 0.8).abs() < 1e-5);
+    }
     #[test]
     fn paired_offsets_are_symmetric_and_return_to_origin() {
         let a = Alignment {
