@@ -13,6 +13,8 @@ export function bindSceneInput(canvas: HTMLCanvasElement, options: {
   active?(): boolean;
   split?: boolean;
   mirror?(): boolean;
+  /** Single-pointer release without drag, normalized from the canvas top left. */
+  tap?(x: number, y: number): void;
   deadZone?: number;
   radius?: number;
   move?(x: number, y: number, originX?: number, originY?: number): void;

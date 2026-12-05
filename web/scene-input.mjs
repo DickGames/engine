@@ -49,7 +49,7 @@ export function bindStick(element, move, {radius = .36, onCapture} = {}) {
 // before either starts moving pinch instead, until both contacts lift.
 export function bindSceneInput(canvas, {
   look, zoom, active = () => true, split = false, mirror = () => false,
-  deadZone = 8, radius = 46, move, hold, unlock, recenter, onReset,
+  deadZone = 8, radius = 46, tap, move, hold, unlock, recenter, onReset,
   lockOnPress = () => false, focus = false, pinchScale, wheel = event => {
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1
     return -event.deltaY * units * (event.ctrlKey ? .009 : .0015)
@@ -121,7 +121,8 @@ export function bindSceneInput(canvas, {
     const floating = split && touch
     const box = canvas.getBoundingClientRect()
     const walking = floating && (first ? !first.walking : (x < box.left + box.width/2) !== !!mirror())
-    points.set(event.pointerId,{x,y,ox:x,oy:y,walking,floating,started:false})
+    if (first) first.tap = false
+    points.set(event.pointerId,{x,y,ox:x,oy:y,walking,floating,started:false,tap:!!tap && !first && !relative && !requested})
     if (first && (!floating || !first.started)) pinching = true
     if (!touch && lockOnPress()) request()
     update()
@@ -131,6 +132,7 @@ export function bindSceneInput(canvas, {
     if (!point || !active() || (locked && !relative)) return
     const x = event.clientX, y = event.clientY
     const dx = x-point.ox, dy = y-point.oy, distance = Math.hypot(dx,dy)
+    if (distance > deadZone) point.tap = false
     if (pinching) {
       const other = [...points.values()].find(p => p !== point)
       if (other) {
@@ -157,6 +159,12 @@ export function bindSceneInput(canvas, {
       if (point.walking) move?.(0,0)
       if (!points.size) pinching = false
       update()
+      if (name === 'pointerup' && point.tap && !locked && !relative && active() &&
+          Math.hypot(event.clientX-point.ox,event.clientY-point.oy) <= deadZone) {
+        const box = canvas.getBoundingClientRect()
+        const x = (event.clientX-box.left)/box.width, y = (event.clientY-box.top)/box.height
+        if (x >= 0 && x <= 1 && y >= 0 && y <= 1) tap(x,y)
+      }
     }, options)
   }
   canvas.addEventListener('wheel', event => {

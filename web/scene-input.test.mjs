@@ -88,3 +88,15 @@ test('late pointer lock after key release is returned, keyboard remains independ
   send(view,'blur')
   assert.equal(keys.down('walk'),0)
 })
+
+test('tap uses canvas coordinates and excludes drags, cancellation and multitouch',()=>{
+  const {canvas,touch,send}=surface(), hits=[]
+  bindSceneInput(canvas,{split:true,look(){},zoom(){},tap:(...p)=>hits.push(p)})
+  touch('pointerdown',1,200,150);touch('pointerup',1,200,150)
+  touch('pointerdown',1,200,150);touch('pointermove',1,230,150);touch('pointerup',1,200,150)
+  touch('pointerdown',1,200,150);touch('pointercancel',1,200,150)
+  touch('pointerdown',1,200,150);touch('pointerdown',2,300,150)
+  touch('pointerup',2,300,150);touch('pointerup',1,200,150)
+  for(const type of ['pointerdown','pointerup'])send(canvas,type,{pointerType:'mouse',button:0,pointerId:3,clientX:400,clientY:100})
+  assert.deepEqual(hits,[[.25,.5],[.75,.25]])
+})
