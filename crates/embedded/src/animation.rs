@@ -96,6 +96,37 @@ impl Track {
     }
 }
 
+/// A one-shot rotation clip. Slot indexes the names passed to Rig::load_actions.
+/// The caller owns time so a remote actor can start partway through a clip.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Action {
+    slot: usize,
+    elapsed: f32,
+    seconds: f32,
+}
+impl Action {
+    pub fn start(slot: usize, seconds: f32) -> Option<Self> {
+        (seconds.is_finite() && seconds > 0.).then_some(Self {
+            slot,
+            elapsed: 0.,
+            seconds,
+        })
+    }
+    pub fn advance(mut self, dt: f32) -> Option<Self> {
+        self.elapsed += dt;
+        (dt >= 0. && self.elapsed < self.seconds).then_some(self)
+    }
+    fn blend(self, fade: f32) -> f32 {
+        let edge = self.elapsed.min(self.seconds - self.elapsed);
+        let t = (edge / fade.min(self.seconds * 0.5)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+}
+struct ActionClip {
+    duration: f32,
+    tracks: Vec<Option<Track>>,
+}
+
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct Pose {
     pub phase: f32,
@@ -103,6 +134,7 @@ pub struct Pose {
     pub weight: f32,
     pub run: f32,
     pub overlay: Option<f32>,
+    pub action: Option<Action>,
     pub head_yaw: f32,
 }
 
@@ -119,6 +151,7 @@ pub struct Joint {
 }
 
 pub struct Rig<const MAX_JOINTS: usize> {
+    actions: Vec<ActionClip>,
     overlay_seconds: f32,
     fade_seconds: f32,
     pub nodes: HashMap<usize, usize>,
@@ -164,6 +197,18 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         clips: Clips<'_>,
         classify: impl Fn(&str) -> Bone,
     ) -> Result<Self, String> {
+        Self::load_actions(bytes, scale, clips, &[], classify)
+    }
+    /// Load selected GLB rotations once. Sparse clips affect only their keyed
+    /// locomotion joints. Moving legs keep foot placement, and each actor
+    /// can play the same clip independently at a different speed.
+    pub fn load_actions(
+        bytes: &[u8],
+        scale: f32,
+        clips: Clips<'_>,
+        names: &[&str],
+        classify: impl Fn(&str) -> Bone,
+    ) -> Result<Self, String> {
         if !scale.is_finite()
             || scale <= 0.
             || !clips.fade_seconds.is_finite()
@@ -193,6 +238,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             return Err("Invalid rig joint count".into());
         }
         let mut rig = Rig {
+            actions: Vec::new(),
             overlay_seconds: clips.overlay_seconds,
             fade_seconds: clips.fade_seconds,
             nodes: HashMap::new(),
@@ -220,6 +266,28 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                     rig.legs.push([hip, knee, ankle]);
                 }
             }
+        }
+        for &name in names {
+            let clip = file
+                .animations()
+                .find(|a| a.name() == Some(name))
+                .ok_or_else(|| format!("Missing animation {name}"))?;
+            let mut tracks: Vec<Option<Track>> = (0..rig.joints.len()).map(|_| None).collect();
+            let mut duration = 0_f32;
+            for (node, track) in rotation_tracks(clip, blob)? {
+                let index = *rig
+                    .nodes
+                    .get(&node)
+                    .ok_or("Action targets an unknown joint")?;
+                duration = duration.max(*track.times.last().unwrap());
+                *tracks
+                    .get_mut(index)
+                    .ok_or("Action targets a reserved joint")? = Some(track);
+            }
+            if duration <= 0. {
+                return Err(format!("Empty animation {name}"));
+            }
+            rig.actions.push(ActionClip { duration, tracks });
         }
         Ok(rig)
     }
@@ -339,6 +407,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             weight,
             run,
             overlay,
+            action,
             head_yaw,
         } = pose;
         if part == 0 {
@@ -354,6 +423,15 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             self.place_feet(phase, stride_yaw, weight, run, palette);
             return;
         }
+        let active = action.and_then(|a| {
+            self.actions.get(a.slot).map(|clip| {
+                (
+                    clip,
+                    a.elapsed / a.seconds * clip.duration,
+                    a.blend(self.fade_seconds),
+                )
+            })
+        });
         let time = phase / std::f32::consts::TAU * self.duration;
         for (i, joint) in self.joints.iter().enumerate() {
             if joint.part != part {
@@ -387,6 +465,12 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                     walk.slerp(track.sample(t), blend)
                 }
                 _ => walk,
+            };
+            let local = match active
+                .and_then(|(clip, t, w)| clip.tracks[i].as_ref().map(|track| (track, t, w)))
+            {
+                Some((track, t, w)) => local.slerp(track.sample(t), w),
+                None => local,
             };
             let mut rot = joint.bind * (joint.local.inverse() * local) * joint.bind.inverse();
             let mut shift = joint.origin - rot * joint.origin;
@@ -429,6 +513,7 @@ mod tests {
     fn stationary_palette_reuses_upload_until_a_mesh_is_replaced() {
         use crate::crowd::Crowd;
         let rig = Rig::<1> {
+            actions: Vec::new(),
             nodes: HashMap::new(),
             duration: 0.,
             overlay_seconds: 1.,
@@ -459,6 +544,13 @@ mod tests {
         };
         let origin = Vec3::Y;
         let rig = Rig::<2> {
+            actions: vec![ActionClip {
+                duration: 1.,
+                tracks: vec![Some(Track {
+                    times: vec![0., 1.],
+                    rotations: vec![Quat::IDENTITY, Quat::from_rotation_x(1.)],
+                })],
+            }],
             nodes: HashMap::new(),
             duration: 1.,
             overlay_seconds: 1.,
@@ -477,6 +569,31 @@ mod tests {
                 overlay: Some(track(1.)),
             }],
         };
+        let start = Action::start(0, 2.).unwrap();
+        assert!(start.advance(2.).is_none());
+        assert!(start.advance(f32::NAN).is_none());
+        assert!(Action::start(0, -1.).is_none());
+        for (t, angle) in [
+            (0., 0.),
+            (0.05, 0.0125),
+            (1., 0.5),
+            (1.95, 0.4875),
+            (2., 0.),
+        ] {
+            let mut palette = [<Transform as bytemuck::Zeroable>::zeroed(); 2];
+            rig.sample_part(
+                1,
+                Pose {
+                    action: start.advance(t),
+                    ..Pose::default()
+                },
+                &mut palette,
+            );
+            assert!(
+                Quat::from_array(palette[0].rotation).angle_between(Quat::from_rotation_x(angle))
+                    < 0.001
+            );
+        }
         for (t, angle) in [(0., 0.), (0.05, 0.5), (0.5, 1.), (1., 0.)] {
             let mut palette = [<Transform as bytemuck::Zeroable>::zeroed(); 2];
             rig.sample_part(
