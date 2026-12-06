@@ -204,6 +204,43 @@ node tools/atlas-acceptance.mjs /tmp/daylight-relief/dist /tmp/relief-images
 текселей, но 12 попадают в зону смешения. При
 [16×16](../qa/results/engine-2026-12-06/dense-atlas/inspect-16.json) оба списка пусты.
 
+## Общая HDR-панорама
+
+Для единого освещения задайте panorama прямо в lighting.environment.
+Путь считается от корня проекта. Формат файла и ориентация описаны ниже.
+
+```json
+{
+  "panorama": {"source":"sources/studio.hdr","yawDegrees":30,"exposureEV":-1},
+  "outside": {"sun":0.5,"exposure_ev":0}
+}
+```
+
+При сборке движок вычисляет два цвета окружения по всей панораме с учётом
+угла падения света. Они заменяют outside.sky и outside.ground. Параметры
+прямого солнца и адаптации экспозиции сохраняются. Если они не нужны,
+outside можно опустить. Без панорамы прежние sky и ground обязательны.
+
+Для движущихся объектов вне карт остаются два усреднённых цвета. Поворот
+вокруг вертикали их не меняет. При запекании зон, плоских карт, UV-атласов
+и отражений каждый луч учитывает направление на панораме и препятствия.
+Поэтому поворот меняет свет на стенах. Готовые карты без рецепта bake
+остаются прежними. Локальная panorama внутри reflection.bake имеет приоритет
+только для этой карты отражений. Фон кадра не меняется. Если солнце уже
+ярко выражено на панораме, проверьте вклад отдельного прямого источника.
+
+```sh
+node qa/fixtures/daylight/create.mjs /tmp/shared-hdr --shared-hdr --lightmaps --reflections
+node tools/cli.mjs build /tmp/shared-hdr
+node tools/lightmap-acceptance.mjs /tmp/shared-hdr/dist /tmp/shared-room --lightmaps
+node tools/reflection-acceptance.mjs /tmp/shared-hdr/dist /tmp/shared-metal
+```
+
+[Комната](../qa/results/engine-2026-12-06/shared-hdr/webgpu-on.png),
+[та же сцена с отключёнными картами поверхностей](../qa/results/engine-2026-12-06/shared-hdr/webgpu-off.png)
+и [материалы крупным планом](../qa/results/engine-2026-12-06/shared-hdr/metal.png).
+В экспорт попадают обычные данные освещения без исходного HDR.
+
 ## HDR-панорама для отражений
 
 Положите равнопромежуточную сферическую панораму в sources проекта.

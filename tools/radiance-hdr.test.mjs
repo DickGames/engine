@@ -24,3 +24,18 @@ test("reject truncated, oversized, unsupported and malformed runs",()=>{
   rle([2,2,0,9]),rle([2,2,0,8,0]),rle([2,2,0,8,137,1]),Buffer.from("EXR")])
   assert.throws(()=>decodeHDR(bytes));
 });
+
+test("cosine hemisphere integral matches independent quadrature across poles and horizon",()=>{
+ const decode=decodeHDR(studioHDR()),sample=decode(),light=sample.hemispheres();
+ assert.deepEqual(decode({yawDegrees:73}).hemispheres(),light);
+ for(const sign of [1,-1]){
+  const expected=light[sign>0?"sky":"ground"],sum=[0,0,0];
+  // Uniform solid angle in longitude and vertical direction cosine.
+  for(let i=0;i<512;i++)for(let j=0;j<64;j++){
+   const y=(i+.5)/512,r=Math.sqrt(1-y*y),a=2*Math.PI*(j+.5)/64;
+   const rgb=sample([r*Math.sin(a),sign*y,r*Math.cos(a)]);
+   for(let c=0;c<3;c++)sum[c]+=rgb[c]*2*y/(512*64);
+  }
+  expected.forEach((v,c)=>assert.ok(Math.abs(v-sum[c])<.0001));
+ }
+});

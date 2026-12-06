@@ -45,7 +45,7 @@ export function decodeHDR(bytes){
  }
  return ({yawDegrees=0,exposureEV=0}={})=>{
   const gain=2**exposureEV,turn=yawDegrees/360;
-  return ([x,y,z])=>{
+  const sample=([x,y,z])=>{
    const u=w*(.5+Math.atan2(x,z)/(2*Math.PI)-turn)-.5;
    const v=h*Math.acos(Math.min(1,Math.max(-1,y)))/Math.PI-.5;
    const i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j;
@@ -58,5 +58,38 @@ export function decodeHDR(bytes){
    }
    return rgb;
   };
+  // Integrate the bilinear panorama against cosine over each hemisphere.
+  // Longitude averages out. Latitude has weight sin(2 theta) above the
+  // horizon and its negative below. Integrate each linear row interval.
+  sample.hemispheres=()=>{
+   const rows=[];
+   for(let y=0;y<h;y++){
+    const mean=[0,0,0];
+    for(let x=0;x<w;x++){
+     const p=index(x,y),e=pixels[p+3];
+     if(!e)continue;
+     const k=gain*2**(e-136)/w;
+     for(let c=0;c<3;c++)mean[c]+=pixels[p+c]*k;
+    }
+    rows.push(mean);
+   }
+   function integrate(sign){
+    const sum=[0,0,0],step=Math.PI/h;
+    for(let j=-1;j<h;j++){
+     const start=(j+.5)*step;
+     const a=Math.max(start,sign>0?0:Math.PI/2);
+     const b=Math.min(start+step,sign>0?Math.PI/2:Math.PI);
+     if(b<=a)continue;
+     const mass=sign*(Math.cos(2*a)-Math.cos(2*b))/2;
+     const moment=t=>Math.sin(2*t)/4-(t-start)*Math.cos(2*t)/2;
+     const right=sign*(moment(b)-moment(a))/step;
+     for(let c=0;c<3;c++)sum[c]+=rows[Math.max(j,0)][c]*(mass-right)+rows[Math.min(j+1,h-1)][c]*right;
+    }
+    if(!sum.every(v=>Number.isFinite(Math.fround(v))))throw Error("HDR exceeds float range");
+    return sum;
+   }
+   return {sky:integrate(1),ground:integrate(-1)};
+  };
+  return sample;
  };
 }

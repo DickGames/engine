@@ -161,9 +161,9 @@ function transport(p,samples,lighting,root,panorama) {
   }
   return {radiance,sun,outside};
 }
-function bake(zone,lighting,root,normalAxis) {
+function bake(zone,lighting,root,normalAxis,sky) {
   const {position:p,samples=256}=zone.bake;
-  const {radiance,sun,outside}=transport(p,samples,lighting,root);
+  const {radiance,sun,outside}=transport(p,samples,lighting,root,sky);
   function integrate(sign) {
     let sum=zero;
     for (let i=0;i<samples;i++) sum=add(sum,radiance(direction(i,samples,sign),i));
@@ -185,7 +185,7 @@ function bake(zone,lighting,root,normalAxis) {
 
 // Offline secondary UV atlas for a single static receiver. Keep its own
 // surfaces in the visibility tree so concave parts shadow one another.
-export async function bakeMeshAtlas(root,entry,scene,recipe,dependencies){
+export async function bakeMeshAtlas(root,entry,scene,recipe,dependencies,sky){
   const {receiver,resolution,occluders=[],samples=256}=recipe;
   if(!Number.isInteger(samples)||samples<1||samples>4096)throw Error("Invalid atlas sample count");
   const entities=new Map(scene.entities.map(e=>[e.id,e]));
@@ -201,7 +201,7 @@ export async function bakeMeshAtlas(root,entry,scene,recipe,dependencies){
   const visibility=tree(surfaces);
   return shadeAtlas(faces,resolution,(point,n)=>{
     const origin=add(point,scale(n,epsilon*8));
-    const {radiance}=transport(origin,samples,scene.lighting,visibility);
+    const {radiance}=transport(origin,samples,scene.lighting,visibility,sky);
     const t=unit(cross(n,Math.abs(n[1])<.95?[0,1,0]:[1,0,0])),b=cross(n,t);
     let sum=zero;
     for(let i=0;i<samples;i++){
@@ -214,11 +214,29 @@ export async function bakeMeshAtlas(root,entry,scene,recipe,dependencies){
 
 export async function bakeProbes(root,entry,scene,dependencies) {
   let env=scene.lighting?.environment;
-  if (!env?.reflection&&!env?.reflections?.length&&!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
+  if (!env?.panorama&&!env?.reflection&&!env?.reflections?.length&&!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
   const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
   scene.lighting=structuredClone(scene.lighting);
   env=scene.lighting.environment;
   const trees=new Map(),images=new Map();
+  async function loadSky(options){
+    const name=options.source;
+    if(!name.startsWith("sources/")||name.includes("\\")||posix.normalize(name)!==name)
+      throw Error("HDR must stay under project sources/");
+    if(!images.has(name)){
+      const path=await projectPath(root,name);
+      if((await stat(path)).size>160*1024*1024)throw Error("HDR exceeds 160 MiB");
+      const bytes=await readFile(path);
+      dependencies?.set(name,bytes);
+      images.set(name,decodeHDR(bytes));
+    }
+    return images.get(name)(options);
+  }
+  const sharedSky=env.panorama?await loadSky(env.panorama):undefined;
+  if(sharedSky){
+    env.outside={...env.outside,...sharedSky.hemispheres()};
+    delete env.panorama;
+  }
   async function geometryTree(ids){
     const key=JSON.stringify(ids);
     if(trees.has(key))return trees.get(key);
@@ -236,7 +254,7 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     if (!zone.bake) continue;
     if (zone.bake.position.some((x,i)=>x<zone.min[i] || x>zone.max[i]))
       throw Error("Probe position outside its zone");
-    zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders));
+    zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders),undefined,sharedSky);
     delete zone.bake;
   }
   if(env.reflection&&env.reflections?.length)throw Error("Choose reflection or reflections");
@@ -246,21 +264,7 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     if(reflection.bake){
       if(reflection.rgb||reflection.scale)throw Error("Choose reflection recipe or baked data");
       const tree=await geometryTree(reflection.bake.occluders);
-      const options=reflection.bake.panorama;
-      let sky;
-      if(options){
-        const name=options.source;
-        if(!name.startsWith("sources/")||name.includes("\\")||posix.normalize(name)!==name)
-          throw Error("HDR must stay under project sources/");
-        if(!images.has(name)){
-          const path=await projectPath(root,name);
-          if((await stat(path)).size>160*1024*1024)throw Error("HDR exceeds 160 MiB");
-          const bytes=await readFile(path);
-          dependencies?.set(name,bytes);
-          images.set(name,decodeHDR(bytes));
-        }
-        sky=images.get(name)(options);
-      }
+      const sky=reflection.bake.panorama?await loadSky(reflection.bake.panorama):sharedSky;
       bakeReflection(reflection,scene.lighting,tree,sky);
       delete reflection.bake;
     }else if(!reflection.scale||reflection.rgb?.length!==12*(4*reflection.resolution**2-1))
@@ -275,7 +279,7 @@ export async function bakeProbes(root,entry,scene,dependencies) {
       if(!entities.get(map.receiver)?.asset)throw Error("Unknown atlas receiver: "+map.receiver);
       if(map.bake){
         if(map.pixels)throw Error("Choose lightmap recipe or pixels");
-        map.pixels=await bakeMeshAtlas(root,entry,scene,{...map.bake,receiver:map.receiver,resolution:map.resolution},dependencies);
+        map.pixels=await bakeMeshAtlas(root,entry,scene,{...map.bake,receiver:map.receiver,resolution:map.resolution},dependencies,sharedSky);
         delete map.bake;
       }else{
         const faces=await geometry(root,entry,entities.get(map.receiver),entities,dependencies,true);
@@ -296,7 +300,7 @@ export async function bakeProbes(root,entry,scene,dependencies) {
       position[axis]+=(map.axis.startsWith("-")?-1:1)*epsilon*8;
       position[uv[0]]+=map.size[0]*x/(n-1);
       position[uv[1]]+=map.size[1]*y/(n-1);
-      map.pixels.push(bake({bake:{position,samples:map.bake.samples}},scene.lighting,geometryRoot,map.axis));
+      map.pixels.push(bake({bake:{position,samples:map.bake.samples}},scene.lighting,geometryRoot,map.axis,sharedSky));
     }
     delete map.bake;
   }

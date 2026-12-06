@@ -203,3 +203,51 @@ test("HDR input invalidates scene cache, respects occlusion and stays out of run
   await save();
   await assert.rejects(build,/under project sources/);
 });
+
+test("shared HDR lights both hemispheres, probes, planes and reflections with local overrides",async t=>{
+ const {root,scene,save}=await fixture(t);
+ const {addSharedHDR}=await import("./hdr-fixture.mjs");
+ await addSharedHDR(root,scene);
+ const env=scene.lighting.environment;
+ env.outside={sun:.25,exposure_ev:-2};
+ env.panorama.yawDegrees=0;
+ env.lightmap={origin:[0,0,0],axis:"z",size:[1,1],thickness:.1,resolution:2,bake:{occluders:[],samples:512}};
+ const probe={position:[0,0,0],min:[-2,-2,-2],max:[2,2,2],fade:.25,resolution:4,bake:{occluders:[],samples:32}};
+ env.reflections=[probe,{...probe,bake:{...probe.bake,panorama:{...env.panorama}}}];
+ const build=async()=>{await save();return (await composeScene(root)).lighting.environment};
+ const front=await build();
+ assert.equal(front.panorama,undefined);
+ assert.equal(front.outside.sun,.25);
+ assert.equal(front.outside.exposure_ev,-2);
+ assert.deepEqual(front.reflections[0],front.reflections[1]);
+ env.panorama.yawDegrees=180;
+ const back=await build();
+ assert.deepEqual(front.outside,back.outside);
+ assert.ok(front.lightmap.pixels[0][0]>back.lightmap.pixels[0][0]+1);
+ assert.notEqual(front.reflections[0].rgb,back.reflections[0].rgb);
+ assert.deepEqual(front.reflections[1],back.reflections[1]);
+ env.panorama.exposureEV++;
+ const bright=await build();
+ assert.equal(bright.zones[0].light.sky[0],2*back.zones[0].light.sky[0]);
+ assert.equal(bright.outside.ground[2],2*back.outside.ground[2]);
+ scene.lighting.environment={panorama:env.panorama};
+ assert.deepEqual((await build()).outside.sky,bright.outside.sky);
+ scene.lighting.environment={outside:{sun:1}};
+ await assert.rejects(build);
+});
+
+test("UV receivers sample the directional HDR field",async t=>{
+ const {root,scene,save}=await fixture(t);
+ const {atlasFixture}=await import("./atlas-fixture.mjs");
+ const {addSharedHDR}=await import("./hdr-fixture.mjs");
+ await atlasFixture(root,scene);
+ await addSharedHDR(root,scene);
+ const env=scene.lighting.environment;
+ env.lightmaps=[{receiver:"right",resolution:4,bake:{occluders:[],samples:128}}];
+ async function red(yawDegrees){
+  env.panorama.yawDegrees=yawDegrees;
+  await save();
+  return (await composeScene(root)).lighting.environment.lightmaps[0].pixels[5][0];
+ }
+ assert.ok(await red(0)>await red(180)+1);
+});

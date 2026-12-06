@@ -1,0 +1,54 @@
+{
+  "browser": "158.0.8127.108",
+  "results": [
+    {
+      "renderer": "webgl2",
+      "enabled": false,
+      "maps": 0,
+      "capacity": 12688,
+      "samples": 60,
+      "gpuP95Ms": 1.22125
+    },
+    {
+      "renderer": "webgl2",
+      "enabled": true,
+      "maps": 3,
+      "capacity": 12688,
+      "samples": 60,
+      "gpuP95Ms": 1.662
+    },
+    {
+      "renderer": "webgpu",
+      "enabled": false,
+      "maps": 0,
+      "capacity": 12688,
+      "samples": 60,
+      "gpuP95Ms": 1.461894
+    },
+    {
+      "renderer": "webgpu",
+      "enabled": true,
+      "maps": 3,
+      "capacity": 12688,
+      "samples": 60,
+      "gpuP95Ms": 1.28923
+    }
+  ],
+  "diff": {
+    "glChange": 15.8486275,
+    "gpuChange": 15.836196666666666,
+    "backendDifference": 0.041646666666666665,
+    "surfaces": [
+      {
+        "west": 24.25892255892256,
+        "back": 37.69125850340136,
+        "floor": 29.404703557312253
+      },
+      {
+        "west": 24.25398428731762,
+        "back": 37.712380952380954,
+        "floor": 29.36931488801054
+      }
+    ]
+  }
+}

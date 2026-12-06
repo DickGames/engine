@@ -29,11 +29,12 @@ const incidentLight = fields({
   exposure_ev:{type:"number",minimum:-12,maximum:12},
 },["sky","ground"]);
 const length = { type: "number", exclusiveMinimum: 0 };
+const panorama=fields({source:{type:"string",pattern:"^sources/.+[.]hdr$"},
+            yawDegrees:{type:"number",minimum:-360,maximum:360},
+            exposureEV:{type:"number",minimum:-12,maximum:12}},["source"]);
 const reflectionProbe=fields({
           position:vec3,min:vec3,max:vec3,fade:length,resolution:{enum:[4,8,16,32]},
-          bake:fields({panorama:fields({source:{type:"string",pattern:"^sources/.+[.]hdr$"},
-            yawDegrees:{type:"number",minimum:-360,maximum:360},
-            exposureEV:{type:"number",minimum:-12,maximum:12}},["source"]),
+          bake:fields({panorama:panorama,
             occluders:{type:"array",uniqueItems:true,items:str},samples:{type:"integer",minimum:16,maximum:256}},["occluders"]),
           scale:length,rgb:{type:"string",pattern:"^[0-9a-f]+$"}
         },["position","min","max","fade","resolution"]);
@@ -98,8 +99,9 @@ export const sceneSchema = fields(
       ortho_height: { type: ["number", "null"], exclusiveMinimum: 0 },
     }),
     lighting: fields({
-      environment:fields({
-        outside:incidentLight,
+      environment:{...fields({
+        panorama,
+        outside:{...incidentLight,required:[]},
         reflection:reflectionProbe,
         reflections:{type:"array",maxItems:2,items:reflectionProbe},
         lightmap:surfaceMap,
@@ -116,7 +118,9 @@ export const sceneSchema = fields(
           bake:fields({position:vec3,occluders:{type:"array",uniqueItems:true,items:str},
             samples:{type:"integer",minimum:16,maximum:4096}},["position","occluders"]),
         },["min","max","fade","light"])},
-      },["outside"]),
+      }),anyOf:[{required:["panorama"]},{required:["outside"],properties:{
+        outside:{type:"object",required:["sky","ground"]}
+      }}]},
       direction: vec3,
       ambient: strength,
       intensity: strength,

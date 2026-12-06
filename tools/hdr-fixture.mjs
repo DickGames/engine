@@ -24,3 +24,9 @@ export async function addHDR(root,scene){
  scene.lighting.environment.reflection.bake={occluders:[],samples:64,
   panorama:{source:"sources/studio.hdr",yawDegrees:15,exposureEV:-1}};
 }
+
+export async function addSharedHDR(root,scene){
+ await mkdir(join(root,"sources"),{recursive:true});
+ await writeFile(join(root,"sources/studio.hdr"),studioHDR());
+ scene.lighting.environment.panorama={source:"sources/studio.hdr",yawDegrees:30,exposureEV:-1};
+}

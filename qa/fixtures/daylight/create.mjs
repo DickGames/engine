@@ -65,6 +65,7 @@ if(process.argv.includes("--reflection-pair")){
   delete env.reflection;
 }
 if(process.argv.includes("--atlas")||process.argv.includes("--dense-atlas"))await (await import("../../../tools/atlas-fixture.mjs")).atlasFixture(root,scene,process.argv.includes("--dense-atlas"));
+if(process.argv.includes("--shared-hdr"))await (await import("../../../tools/hdr-fixture.mjs")).addSharedHDR(root,scene);
 const seat={version:1,entities:[
   {id:"seat",position:[0,0.23,0],scale:[0.45,0.46,0.45],color:[...teal,1],
    components:{actions:{sit:{approach:[-1,0.5,0],reach:0.8,
