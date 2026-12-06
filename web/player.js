@@ -113,6 +113,38 @@ export async function startGame(canvas, sceneURL, options = {}) {
       event.preventDefault();
     }
   }
+  // Only immutable, verified district objects enter this per-player LRU.
+  const retained=new Map();
+  let budget=0,retainedBytes=0,hits=0,evictions=0;
+  function trim(){
+    while(retainedBytes>budget){
+      const key=retained.keys().next().value;
+      retainedBytes-=retained.get(key).byteLength;
+      retained.delete(key);
+      evictions++;
+    }
+  }
+  function setDistrictCacheBytes(bytes){
+    if(!Number.isSafeInteger(bytes)||bytes<0)throw RangeError("Invalid district cache size");
+    budget=bytes;
+    trim();
+  }
+  setDistrictCacheBytes(options.districtCacheBytes??0);
+  function remember(key,data){
+    if(!data.byteLength||data.byteLength>budget||retained.has(key))return;
+    retained.set(key,data);
+    retainedBytes+=data.byteLength;
+    trim();
+  }
+  function recall(key){
+    const data=retained.get(key);
+    if(data){
+      retained.delete(key);
+      retained.set(key,data);
+      hits++;
+    }
+    return data;
+  }
   const maxAssetBytes = options.maxAssetBytes || 16 * 1024 * 1024;
   let generation = 0,
     changing = false,
@@ -148,47 +180,51 @@ export async function startGame(canvas, sceneURL, options = {}) {
       const task = loadQueue.then(async () => {
         queued?.();
         if (controller.signal.aborted) return;
-        const received=timeline?.begin("asset.fetch",{...context,lane:"wait"});
-        const response = await fetch(href, { signal: controller.signal });
-        if (!response.ok)
-          throw Error("Asset " + path + " (" + response.status + ")");
-        if (Number(response.headers.get("Content-Length")) > maxAssetBytes) {
-          await response.body.cancel();
-          throw Error("Asset exceeds byte budget: " + path);
-        }
-        const chunks = [];
-        let length = 0;
-        const reader = response.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          length += value.length;
-          if (length > maxAssetBytes) {
-            await reader.cancel();
+        let data=recall(href);
+        if (!data) {
+          const received=timeline?.begin("asset.fetch",{...context,lane:"wait"});
+          const response = await fetch(href, { signal: controller.signal });
+          if (!response.ok)
+            throw Error("Asset " + path + " (" + response.status + ")");
+          if (Number(response.headers.get("Content-Length")) > maxAssetBytes) {
+            await response.body.cancel();
             throw Error("Asset exceeds byte budget: " + path);
           }
-          chunks.push(value);
-        }
-        received?.();
-        const copied=timeline?.begin("asset.copy",context);
-        const data = new Uint8Array(length);
-        let at = 0;
-        for (const bytes of chunks) {
-          data.set(bytes, at);
-          at += bytes.length;
-        }
-        chunks.length = 0;
-        copied?.();
-        if (href.startsWith(objectRoot.href)) {
-          const {verifyDistrictBytes}=await districtTools();
-          await verifyDistrictBytes(href.slice(objectRoot.href.length),data);
+          const chunks = [];
+          let length = 0;
+          const reader = response.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            length += value.length;
+            if (length > maxAssetBytes) {
+              await reader.cancel();
+              throw Error("Asset exceeds byte budget: " + path);
+            }
+            chunks.push(value);
+          }
+          received?.();
+          const copied=timeline?.begin("asset.copy",context);
+          data = new Uint8Array(length);
+          let at = 0;
+          for (const bytes of chunks) {
+            data.set(bytes, at);
+            at += bytes.length;
+          }
+          chunks.length = 0;
+          copied?.();
+          if (href.startsWith(objectRoot.href)) {
+            const {verifyDistrictBytes}=await districtTools();
+            await verifyDistrictBytes(href.slice(objectRoot.href.length),data);
+            if (!controller.signal.aborted && !stopped) remember(href,data);
+          }
         }
         if (!stopped && loaded.get(href) === task) {
           const installedSpan=timeline?.begin("asset.install",context);
           try { viewer.install_glb(href, data); } finally { installedSpan?.(); }
           assetInstalls++;
           installed.add(href);
-          decodedHighWater = Math.max(decodedHighWater, length);
+          decodedHighWater = Math.max(decodedHighWater, data.byteLength);
         }
       });
       loadQueue = task.catch(() => {});
@@ -366,8 +402,11 @@ export async function startGame(canvas, sceneURL, options = {}) {
     if (district.required.some(key=>key!==district.scene))
       throw Error("External support pages require districtStream activation");
     const key=district.scene;
-    const bytes=await fetchDistrictResource(base,key,request,world.resources[key].bytes);
+    const size=world.resources[key].bytes;
+    const bytes=recall(url.href)??await fetchDistrictResource(base,key,request,size);
     request.throwIfAborted();
+    if(bytes.byteLength!==size)throw Error("District resource size mismatch");
+    remember(url.href,bytes);
     const logicalURL=new URL(district.source,gameRoot);
     relativeScene(logicalURL,gameRoot);
     return installScene(url,saved,new TextDecoder().decode(bytes),logicalURL,{world,ref,groups:districtGroups(district,url)},request);
@@ -743,6 +782,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     viewer?.free();
     game.free();
     loaded.clear();
+    setDistrictCacheBytes(0);
   }
   try {
     if (options.adaptiveQuality !== false) {
@@ -810,6 +850,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       step: (dt, input, interpolate) => structuredClone(step(dt, input, interpolate)),
       changeScene,
       changeDistrict,
+      setDistrictCacheBytes,
       async inspectCamera(camera) {
         if (changing || stopped) throw Error("Camera unavailable");
         const next=camera==null ? null : structuredClone(camera);
@@ -891,6 +932,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       stats: () => {
         const data = viewer.stats?.();
         return {
+          districtCache:{budget,bytes:retainedBytes,entries:retained.size,hits,evictions},
           loadedAssets: installed.size,
           pendingAssets: loaded.size - installed.size,
           assetInstalls,

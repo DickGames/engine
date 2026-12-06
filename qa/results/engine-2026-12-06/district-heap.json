@@ -1,56 +1,1754 @@
 [
   {
-    "callbacks": 8648,
-    "live_wait_ticks": 4,
-    "max_us": 775,
-    "p50_us": 35,
-    "p95_us": 65,
-    "records": 1000,
-    "reserved": 0
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "trace": false,
+    "rounds": 240,
+    "expected": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "round": 1,
+        "usedSize": 2923144,
+        "backingStorageSize": 307882,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 10,
+        "usedSize": 3084968,
+        "backingStorageSize": 307882,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 20,
+        "usedSize": 3108376,
+        "backingStorageSize": 307882,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 30,
+        "usedSize": 3109488,
+        "backingStorageSize": 307882,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 40,
+        "usedSize": 3111160,
+        "backingStorageSize": 307882,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 50,
+        "usedSize": 3307728,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 60,
+        "usedSize": 3325456,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 70,
+        "usedSize": 3326632,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 80,
+        "usedSize": 3327508,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 90,
+        "usedSize": 3329596,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 100,
+        "usedSize": 3332128,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 110,
+        "usedSize": 3338932,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 120,
+        "usedSize": 3342748,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 130,
+        "usedSize": 3349268,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 140,
+        "usedSize": 3351392,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 150,
+        "usedSize": 3352040,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 160,
+        "usedSize": 3349596,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 170,
+        "usedSize": 3351180,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 180,
+        "usedSize": 3351168,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 190,
+        "usedSize": 3355296,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 200,
+        "usedSize": 3355360,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 210,
+        "usedSize": 3357764,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 220,
+        "usedSize": 3357700,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 230,
+        "usedSize": 3358100,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 240,
+        "usedSize": 3354452,
+        "backingStorageSize": 313405,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      }
+    ],
+    "changes": [
+      [
+        {
+          "label": "native system / JSArrayBufferData",
+          "count": 0,
+          "bytes": 196608
+        },
+        {
+          "label": "native blink::NetworkResourcesData::ResourceData",
+          "count": 300,
+          "bytes": 88800
+        },
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 73507
+        },
+        {
+          "label": "array",
+          "count": 19,
+          "bytes": 50912
+        },
+        {
+          "label": "object shape",
+          "count": 743,
+          "bytes": 50480
+        },
+        {
+          "label": "code",
+          "count": 259,
+          "bytes": 49840
+        },
+        {
+          "label": "closure",
+          "count": 970,
+          "bytes": 27560
+        },
+        {
+          "label": "native system / PropertyCell",
+          "count": 1245,
+          "bytes": 24900
+        },
+        {
+          "label": "native PerformanceResourceTiming",
+          "count": 96,
+          "bytes": 13824
+        },
+        {
+          "label": "native system / ExternalStringData",
+          "count": 5,
+          "bytes": 11057
+        },
+        {
+          "label": "native blink::HeapHashTableBacking<blink::HashTable<blink::String, blink::KeyValuePair<blink::String, cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>, blink::KeyValuePairExtractor, blink::HashMapValueTraits<blink::HashTraits<String>, blink::HashTraits<cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>>, blink::HashTraits<String>, blink::HeapAllocator>>",
+          "count": 0,
+          "bytes": 8192
+        },
+        {
+          "label": "native system / AccessorPair",
+          "count": 664,
+          "bytes": 7968
+        },
+        {
+          "label": "native system / AccessorInfo",
+          "count": 318,
+          "bytes": 7632
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 29,
+          "bytes": 4384
+        },
+        {
+          "label": "native system / PropertyArray",
+          "count": 115,
+          "bytes": 4216
+        },
+        {
+          "label": "native system / FunctionTemplateInfo",
+          "count": 62,
+          "bytes": 3968
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 19,
+          "bytes": 2888
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 38,
+          "bytes": 2128
+        },
+        {
+          "label": "native system / NativeContext / ",
+          "count": 1,
+          "bytes": 1228
+        },
+        {
+          "label": "string",
+          "count": 35,
+          "bytes": 936
+        }
+      ],
+      [
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 90094
+        },
+        {
+          "label": "native blink::NetworkResourcesData::ResourceData",
+          "count": 300,
+          "bytes": 88800
+        },
+        {
+          "label": "native blink::HeapHashTableBacking<blink::HashTable<blink::String, blink::KeyValuePair<blink::String, cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>, blink::KeyValuePairExtractor, blink::HashMapValueTraits<blink::HashTraits<String>, blink::HashTraits<cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>>, blink::HashTraits<String>, blink::HeapAllocator>>",
+          "count": 0,
+          "bytes": 16384
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 25,
+          "bytes": 3800
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 50,
+          "bytes": 2800
+        },
+        {
+          "label": "code",
+          "count": 42,
+          "bytes": 2296
+        },
+        {
+          "label": "native LayoutShiftAttribution",
+          "count": 25,
+          "bytes": 1000
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 1,
+          "bytes": 780
+        },
+        {
+          "label": "native blink::HeapVectorBacking<blink::HarfBuzzRunGlyphData>",
+          "count": 2,
+          "bytes": 496
+        },
+        {
+          "label": "native blink::HeapVectorBacking<blink::ShapeResultCharacterData>",
+          "count": 2,
+          "bytes": 496
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleSurroundData",
+          "count": 1,
+          "bytes": 312
+        },
+        {
+          "label": "native blink::HeapVectorBacking<blink::FragmentItem>",
+          "count": 2,
+          "bytes": 240
+        },
+        {
+          "label": "native blink::LayoutText",
+          "count": 2,
+          "bytes": 208
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleBoxData",
+          "count": 1,
+          "bytes": 176
+        },
+        {
+          "label": "native PerformanceLongAnimationFrameTiming",
+          "count": 1,
+          "bytes": 176
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleMisc6Data",
+          "count": 1,
+          "bytes": 168
+        },
+        {
+          "label": "native blink::PhysicalBoxFragment",
+          "count": 1,
+          "bytes": 160
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleMiscInherited2Data",
+          "count": 1,
+          "bytes": 152
+        },
+        {
+          "label": "native blink::ComputedStyle",
+          "count": 2,
+          "bytes": 144
+        },
+        {
+          "label": "native blink::LayoutBlockFlow",
+          "count": 1,
+          "bytes": 144
+        }
+      ]
+    ],
+    "cache": {
+      "before": {
+        "budget": 0,
+        "bytes": 0,
+        "entries": 0,
+        "hits": 0,
+        "evictions": 0
+      },
+      "trimmed": {
+        "budget": 1,
+        "bytes": 0,
+        "entries": 0,
+        "hits": 0,
+        "evictions": 0
+      }
+    },
+    "measuredRequests": 720
   },
   {
-    "callbacks": 8648,
-    "live_wait_ticks": 0,
-    "max_us": 184,
-    "p50_us": 42,
-    "p95_us": 50,
-    "records": 1000,
-    "reserved": 32
+    "backend": "BrowserWebGpu",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "trace": false,
+    "rounds": 240,
+    "expected": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "round": 1,
+        "usedSize": 2650584,
+        "backingStorageSize": 308831,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 10,
+        "usedSize": 2809716,
+        "backingStorageSize": 308831,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 20,
+        "usedSize": 2834576,
+        "backingStorageSize": 308831,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 30,
+        "usedSize": 2836384,
+        "backingStorageSize": 308831,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 40,
+        "usedSize": 2840196,
+        "backingStorageSize": 308831,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 50,
+        "usedSize": 2842040,
+        "backingStorageSize": 308831,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 60,
+        "usedSize": 3056620,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 70,
+        "usedSize": 3059148,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 80,
+        "usedSize": 3060492,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 90,
+        "usedSize": 3063268,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 100,
+        "usedSize": 3065368,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 110,
+        "usedSize": 3074060,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 120,
+        "usedSize": 3074468,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 130,
+        "usedSize": 3085620,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 140,
+        "usedSize": 3085752,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 150,
+        "usedSize": 3086180,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 160,
+        "usedSize": 3084336,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 170,
+        "usedSize": 3088356,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 180,
+        "usedSize": 3089708,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 190,
+        "usedSize": 3094924,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 200,
+        "usedSize": 3094872,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 210,
+        "usedSize": 3097132,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 220,
+        "usedSize": 3097184,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 230,
+        "usedSize": 3097768,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 240,
+        "usedSize": 3094260,
+        "backingStorageSize": 314354,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      }
+    ],
+    "changes": [
+      [
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 176518
+        },
+        {
+          "label": "native blink::NetworkResourcesData::ResourceData",
+          "count": 300,
+          "bytes": 88800
+        },
+        {
+          "label": "code",
+          "count": 284,
+          "bytes": 51028
+        },
+        {
+          "label": "array",
+          "count": 19,
+          "bytes": 50912
+        },
+        {
+          "label": "object shape",
+          "count": 743,
+          "bytes": 50696
+        },
+        {
+          "label": "closure",
+          "count": 970,
+          "bytes": 27560
+        },
+        {
+          "label": "native system / PropertyCell",
+          "count": 1245,
+          "bytes": 24900
+        },
+        {
+          "label": "native PerformanceResourceTiming",
+          "count": 96,
+          "bytes": 13824
+        },
+        {
+          "label": "native system / ExternalStringData",
+          "count": 5,
+          "bytes": 11057
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 29,
+          "bytes": 8288
+        },
+        {
+          "label": "native blink::HeapHashTableBacking<blink::HashTable<blink::String, blink::KeyValuePair<blink::String, cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>, blink::KeyValuePairExtractor, blink::HashMapValueTraits<blink::HashTraits<String>, blink::HashTraits<cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>>, blink::HashTraits<String>, blink::HeapAllocator>>",
+          "count": 0,
+          "bytes": 8192
+        },
+        {
+          "label": "native system / AccessorPair",
+          "count": 664,
+          "bytes": 7968
+        },
+        {
+          "label": "native system / AccessorInfo",
+          "count": 318,
+          "bytes": 7632
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 37,
+          "bytes": 5624
+        },
+        {
+          "label": "native system / PropertyArray",
+          "count": 115,
+          "bytes": 4216
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 74,
+          "bytes": 4144
+        },
+        {
+          "label": "native system / FunctionTemplateInfo",
+          "count": 62,
+          "bytes": 3968
+        },
+        {
+          "label": "native LayoutShiftAttribution",
+          "count": 37,
+          "bytes": 1480
+        },
+        {
+          "label": "native system / NativeContext / ",
+          "count": 1,
+          "bytes": 1228
+        },
+        {
+          "label": "string",
+          "count": 23,
+          "bytes": 936
+        }
+      ],
+      [
+        {
+          "label": "native blink::NetworkResourcesData::ResourceData",
+          "count": 300,
+          "bytes": 88800
+        },
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 51076
+        },
+        {
+          "label": "native blink::HeapHashTableBacking<blink::HashTable<blink::String, blink::KeyValuePair<blink::String, cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>, blink::KeyValuePairExtractor, blink::HashMapValueTraits<blink::HashTraits<String>, blink::HashTraits<cppgc::internal::BasicMember<blink::NetworkResourcesData::ResourceData, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>>, blink::HashTraits<String>, blink::HeapAllocator>>",
+          "count": 0,
+          "bytes": 16384
+        },
+        {
+          "label": "code",
+          "count": 50,
+          "bytes": 6088
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 31,
+          "bytes": 4712
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 62,
+          "bytes": 3472
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 1,
+          "bytes": 2224
+        },
+        {
+          "label": "native LayoutShiftAttribution",
+          "count": 31,
+          "bytes": 1240
+        },
+        {
+          "label": "native blink::ThirdPartyScriptDetector",
+          "count": 1,
+          "bytes": 192
+        },
+        {
+          "label": "native PerformanceLongAnimationFrameTiming",
+          "count": 1,
+          "bytes": 176
+        },
+        {
+          "label": "native blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::PerformanceEntry, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>",
+          "count": 0,
+          "bytes": 144
+        },
+        {
+          "label": "native PerformanceScriptTiming",
+          "count": 1,
+          "bytes": 120
+        },
+        {
+          "label": "native system / ProtectedFixedArray",
+          "count": 7,
+          "bytes": 96
+        },
+        {
+          "label": "native system / SharedFunctionInfoWrapper",
+          "count": 7,
+          "bytes": 56
+        },
+        {
+          "label": "native blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::PerformanceScriptTiming, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>",
+          "count": 1,
+          "bytes": 24
+        },
+        {
+          "label": "native AbortSignal",
+          "count": 0,
+          "bytes": 16
+        },
+        {
+          "label": "string",
+          "count": 3,
+          "bytes": 0
+        },
+        {
+          "label": "number",
+          "count": 3,
+          "bytes": 0
+        },
+        {
+          "label": "native blink::ImmutableCSSPropertyValueSet",
+          "count": -1,
+          "bytes": -16
+        },
+        {
+          "label": "native blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::ScriptTimingInfo, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>",
+          "count": -1,
+          "bytes": -24
+        }
+      ]
+    ],
+    "cache": {
+      "before": {
+        "budget": 0,
+        "bytes": 0,
+        "entries": 0,
+        "hits": 0,
+        "evictions": 0
+      },
+      "trimmed": {
+        "budget": 1,
+        "bytes": 0,
+        "entries": 0,
+        "hits": 0,
+        "evictions": 0
+      }
+    },
+    "measuredRequests": 720
   },
   {
-    "callbacks": 17648,
-    "live_wait_ticks": 44,
-    "max_us": 2254,
-    "p50_us": 156,
-    "p95_us": 786,
-    "records": 10000,
-    "reserved": 0
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "trace": false,
+    "rounds": 240,
+    "expected": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "round": 1,
+        "usedSize": 2923520,
+        "backingStorageSize": 484974,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 10,
+        "usedSize": 3085156,
+        "backingStorageSize": 484974,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 20,
+        "usedSize": 3107884,
+        "backingStorageSize": 484974,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 30,
+        "usedSize": 3109476,
+        "backingStorageSize": 484974,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 40,
+        "usedSize": 3111132,
+        "backingStorageSize": 484974,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 50,
+        "usedSize": 3111352,
+        "backingStorageSize": 484974,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 60,
+        "usedSize": 3324116,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 70,
+        "usedSize": 3326204,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 80,
+        "usedSize": 3326684,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 90,
+        "usedSize": 3328408,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 100,
+        "usedSize": 3332260,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 110,
+        "usedSize": 3335184,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 120,
+        "usedSize": 3338172,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 130,
+        "usedSize": 3345632,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 140,
+        "usedSize": 3347788,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 150,
+        "usedSize": 3347548,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 160,
+        "usedSize": 3345848,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 170,
+        "usedSize": 3348040,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 180,
+        "usedSize": 3347944,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 190,
+        "usedSize": 3348172,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 200,
+        "usedSize": 3348048,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 210,
+        "usedSize": 3350404,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 220,
+        "usedSize": 3350404,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 230,
+        "usedSize": 3350852,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 240,
+        "usedSize": 3347364,
+        "backingStorageSize": 490497,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      }
+    ],
+    "changes": [
+      [
+        {
+          "label": "native system / JSArrayBufferData",
+          "count": 0,
+          "bytes": 196608
+        },
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 73507
+        },
+        {
+          "label": "array",
+          "count": 19,
+          "bytes": 50912
+        },
+        {
+          "label": "object shape",
+          "count": 743,
+          "bytes": 50480
+        },
+        {
+          "label": "code",
+          "count": 252,
+          "bytes": 46500
+        },
+        {
+          "label": "closure",
+          "count": 970,
+          "bytes": 27560
+        },
+        {
+          "label": "native system / PropertyCell",
+          "count": 1245,
+          "bytes": 24900
+        },
+        {
+          "label": "native system / ExternalStringData",
+          "count": 5,
+          "bytes": 11057
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 57,
+          "bytes": 8664
+        },
+        {
+          "label": "native system / AccessorPair",
+          "count": 664,
+          "bytes": 7968
+        },
+        {
+          "label": "native system / AccessorInfo",
+          "count": 318,
+          "bytes": 7632
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 114,
+          "bytes": 6384
+        },
+        {
+          "label": "native system / PropertyArray",
+          "count": 115,
+          "bytes": 4216
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 20,
+          "bytes": 3988
+        },
+        {
+          "label": "native system / FunctionTemplateInfo",
+          "count": 62,
+          "bytes": 3968
+        },
+        {
+          "label": "native LayoutShiftAttribution",
+          "count": 57,
+          "bytes": 2280
+        },
+        {
+          "label": "native system / NativeContext / ",
+          "count": 1,
+          "bytes": 1228
+        },
+        {
+          "label": "native WebGLSync",
+          "count": 11,
+          "bytes": 968
+        },
+        {
+          "label": "string",
+          "count": 17,
+          "bytes": 936
+        },
+        {
+          "label": "native system / ObjectTemplateInfo",
+          "count": 33,
+          "bytes": 924
+        }
+      ],
+      [
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 90094
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 48,
+          "bytes": 7296
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 96,
+          "bytes": 5376
+        },
+        {
+          "label": "native LayoutShiftAttribution",
+          "count": 48,
+          "bytes": 1920
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 1,
+          "bytes": 780
+        },
+        {
+          "label": "native blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::PerformanceEntry, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>",
+          "count": 0,
+          "bytes": 216
+        },
+        {
+          "label": "native PerformanceLongAnimationFrameTiming",
+          "count": 1,
+          "bytes": 176
+        },
+        {
+          "label": "native blink::ScriptTimingInfo",
+          "count": 1,
+          "bytes": 136
+        },
+        {
+          "label": "native PerformanceScriptTiming",
+          "count": 1,
+          "bytes": 120
+        },
+        {
+          "label": "native system / ProtectedFixedArray",
+          "count": 5,
+          "bytes": 64
+        },
+        {
+          "label": "native system / SharedFunctionInfoWrapper",
+          "count": 5,
+          "bytes": 40
+        },
+        {
+          "label": "native blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::PerformanceScriptTiming, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>",
+          "count": 1,
+          "bytes": 24
+        },
+        {
+          "label": "string",
+          "count": 10,
+          "bytes": 0
+        },
+        {
+          "label": "number",
+          "count": 10,
+          "bytes": 0
+        },
+        {
+          "label": "native WebGLSync",
+          "count": -6,
+          "bytes": -528
+        },
+        {
+          "label": "code",
+          "count": 35,
+          "bytes": -1212
+        }
+      ]
+    ],
+    "cache": {
+      "before": {
+        "budget": 1048576,
+        "bytes": 176872,
+        "entries": 3,
+        "hits": 717,
+        "evictions": 0
+      },
+      "trimmed": {
+        "budget": 1,
+        "bytes": 0,
+        "entries": 0,
+        "hits": 717,
+        "evictions": 3
+      }
+    },
+    "measuredRequests": 3
   },
   {
-    "callbacks": 17648,
-    "live_wait_ticks": 0,
-    "max_us": 2370,
-    "p50_us": 151,
-    "p95_us": 670,
-    "records": 10000,
-    "reserved": 32
-  },
-  {
-    "callbacks": 37648,
-    "live_wait_ticks": 133,
-    "max_us": 7055,
-    "p50_us": 472,
-    "p95_us": 4736,
-    "records": 30000,
-    "reserved": 0
-  },
-  {
-    "callbacks": 37648,
-    "live_wait_ticks": 0,
-    "max_us": 4509,
-    "p50_us": 620,
-    "p95_us": 3303,
-    "records": 30000,
-    "reserved": 32
+    "backend": "BrowserWebGpu",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "trace": false,
+    "rounds": 240,
+    "expected": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "round": 1,
+        "usedSize": 2654292,
+        "backingStorageSize": 485923,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 10,
+        "usedSize": 2812068,
+        "backingStorageSize": 485923,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 20,
+        "usedSize": 2836708,
+        "backingStorageSize": 485923,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 30,
+        "usedSize": 2838904,
+        "backingStorageSize": 485923,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 40,
+        "usedSize": 2842476,
+        "backingStorageSize": 485923,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 50,
+        "usedSize": 2844180,
+        "backingStorageSize": 485923,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 60,
+        "usedSize": 2865744,
+        "backingStorageSize": 485923,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 70,
+        "usedSize": 3060768,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 80,
+        "usedSize": 3062776,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 90,
+        "usedSize": 3064664,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 100,
+        "usedSize": 3066216,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 110,
+        "usedSize": 3071340,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 120,
+        "usedSize": 3072020,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 130,
+        "usedSize": 3082508,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 140,
+        "usedSize": 3082688,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 150,
+        "usedSize": 3083100,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 160,
+        "usedSize": 3081104,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 170,
+        "usedSize": 3085576,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 180,
+        "usedSize": 3086224,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 190,
+        "usedSize": 3087400,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 200,
+        "usedSize": 3087400,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 210,
+        "usedSize": 3089644,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 220,
+        "usedSize": 3089680,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 85,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 230,
+        "usedSize": 3090244,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      },
+      {
+        "round": 240,
+        "usedSize": 3088344,
+        "backingStorageSize": 491446,
+        "documents": 1,
+        "nodes": 86,
+        "jsEventListeners": 48
+      }
+    ],
+    "changes": [
+      [
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 176518
+        },
+        {
+          "label": "array",
+          "count": 19,
+          "bytes": 50912
+        },
+        {
+          "label": "object shape",
+          "count": 743,
+          "bytes": 50480
+        },
+        {
+          "label": "code",
+          "count": 277,
+          "bytes": 47644
+        },
+        {
+          "label": "closure",
+          "count": 970,
+          "bytes": 27560
+        },
+        {
+          "label": "native system / PropertyCell",
+          "count": 1245,
+          "bytes": 24900
+        },
+        {
+          "label": "native system / ExternalStringData",
+          "count": 5,
+          "bytes": 11057
+        },
+        {
+          "label": "native system / AccessorPair",
+          "count": 664,
+          "bytes": 7968
+        },
+        {
+          "label": "native system / AccessorInfo",
+          "count": 318,
+          "bytes": 7632
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 20,
+          "bytes": 6564
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 33,
+          "bytes": 5016
+        },
+        {
+          "label": "native system / PropertyArray",
+          "count": 115,
+          "bytes": 4216
+        },
+        {
+          "label": "native system / FunctionTemplateInfo",
+          "count": 62,
+          "bytes": 3968
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 66,
+          "bytes": 3696
+        },
+        {
+          "label": "native LayoutShiftAttribution",
+          "count": 33,
+          "bytes": 1320
+        },
+        {
+          "label": "native system / NativeContext / ",
+          "count": 1,
+          "bytes": 1228
+        },
+        {
+          "label": "string",
+          "count": 22,
+          "bytes": 936
+        },
+        {
+          "label": "native system / ObjectTemplateInfo",
+          "count": 33,
+          "bytes": 924
+        },
+        {
+          "label": "native system / WeakFixedArray",
+          "count": 2,
+          "bytes": 784
+        },
+        {
+          "label": "object Object",
+          "count": 29,
+          "bytes": 760
+        }
+      ],
+      [
+        {
+          "label": "native system / CppGCManaged (WasmNativeModule)",
+          "count": 0,
+          "bytes": 51076
+        },
+        {
+          "label": "native LayoutShift",
+          "count": 29,
+          "bytes": 4408
+        },
+        {
+          "label": "native system / WeakArrayList",
+          "count": 1,
+          "bytes": 3340
+        },
+        {
+          "label": "native DOMRectReadOnly",
+          "count": 58,
+          "bytes": 3248
+        },
+        {
+          "label": "code",
+          "count": 43,
+          "bytes": 2184
+        },
+        {
+          "label": "native LayoutShiftAttribution",
+          "count": 29,
+          "bytes": 1160
+        },
+        {
+          "label": "native blink::HeapVectorBacking<blink::HarfBuzzRunGlyphData>",
+          "count": 2,
+          "bytes": 496
+        },
+        {
+          "label": "native blink::HeapVectorBacking<blink::ShapeResultCharacterData>",
+          "count": 2,
+          "bytes": 496
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleSurroundData",
+          "count": 1,
+          "bytes": 312
+        },
+        {
+          "label": "native blink::HeapHashTableBacking<blink::HashTable<cppgc::internal::BasicMember<const blink::LayoutObject, cppgc::internal::WeakMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>, blink::KeyValuePair<cppgc::internal::BasicMember<const blink::LayoutObject, cppgc::internal::WeakMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>, blink::TextPaintTimingDetector::TextPaintStatus>, blink::KeyValuePairExtractor, blink::HashMapValueTraits<blink::HashTraits<cppgc::internal::BasicMember<const blink::LayoutObject, cppgc::internal::WeakMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>, blink::HashTraits<blink::TextPaintTimingDetector::TextPaintStatus>>, blink::HashTraits<cppgc::internal::BasicMember<const blink::LayoutObject, cppgc::internal::WeakMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>>, blink::HeapAllocator>>",
+          "count": 0,
+          "bytes": 256
+        },
+        {
+          "label": "native blink::HeapVectorBacking<blink::FragmentItem>",
+          "count": 2,
+          "bytes": 240
+        },
+        {
+          "label": "native blink::ComputedStyle",
+          "count": 3,
+          "bytes": 216
+        },
+        {
+          "label": "native blink::LayoutText",
+          "count": 2,
+          "bytes": 208
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleBoxData",
+          "count": 1,
+          "bytes": 176
+        },
+        {
+          "label": "native PerformanceLongAnimationFrameTiming",
+          "count": 1,
+          "bytes": 176
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleMisc6Data",
+          "count": 1,
+          "bytes": 168
+        },
+        {
+          "label": "native blink::PhysicalBoxFragment",
+          "count": 1,
+          "bytes": 160
+        },
+        {
+          "label": "native blink::ComputedStyleBase::StyleMiscInherited2Data",
+          "count": 1,
+          "bytes": 152
+        },
+        {
+          "label": "native blink::LayoutBlockFlow",
+          "count": 1,
+          "bytes": 144
+        },
+        {
+          "label": "native blink::ShapeResultView",
+          "count": 2,
+          "bytes": 144
+        }
+      ]
+    ],
+    "cache": {
+      "before": {
+        "budget": 1048576,
+        "bytes": 176872,
+        "entries": 3,
+        "hits": 717,
+        "evictions": 0
+      },
+      "trimmed": {
+        "budget": 1,
+        "bytes": 0,
+        "entries": 0,
+        "hits": 717,
+        "evictions": 3
+      }
+    },
+    "measuredRequests": 3
   }
 ]
