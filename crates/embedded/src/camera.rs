@@ -319,12 +319,13 @@ impl QuerySource {
     }
 }
 
-/// Distances in scene units. The manual minimum does not constrain collision recovery.
+/// Distances in scene units. Use the returned cut flag to clip remaining foreground.
 pub struct ArmLimits {
     pub near: f32,
     pub outside: f32,
     pub inside: f32,
     pub ceiling_probe: f32,
+    pub comfort: f32,
 }
 
 impl CameraCollision {
@@ -339,7 +340,7 @@ impl CameraCollision {
         limits: ArmLimits,
         radius: f32,
         dt: f32,
-    ) -> (f32, [u16; 4]) {
+    ) -> (f32, [u16; 4], bool) {
         let mut ids = [0; 4];
         let mut roofs = Vec::new();
         for parts in self.sections.values() {
@@ -395,11 +396,14 @@ impl CameraCollision {
         } else {
             length
         };
-        let previous = length * (1. - self.compression);
+        let minimum = limits.comfort.clamp(0., length);
+        let cut = safe < minimum;
+        let safe = safe.max(minimum);
+        let previous = (length * (1. - self.compression)).max(minimum);
         let actual =
             safe.min(previous + (safe - previous) * (1. - (-14. * dt.clamp(0., 0.1)).exp()));
         self.compression = 1. - actual / length;
-        (actual, ids)
+        (actual, ids, cut)
     }
 }
 
@@ -418,17 +422,21 @@ fn section_arm_keeps_solid_walls_and_releases() {
                 outside: 5.5,
                 inside: 4.,
                 ceiling_probe: 5.,
+                comfort: 2.8,
             },
             0.15,
             0.016,
         )
     };
-    assert!(run(&mut c).0 < 2.);
+    let (distance, _, cut) = run(&mut c);
+    assert_eq!(distance, 2.8);
+    assert!(cut);
     let mut page = Obstacles::build([]);
     page.sections
         .insert(7, TrianglePage::build(vec![wall]).unwrap());
     c.insert(None, page);
-    let (d, ids) = run(&mut c);
+    let (d, ids, cut) = run(&mut c);
+    assert!(!cut);
     assert_eq!(ids[0], 7);
     assert!(d < 5.5);
     for _ in 0..40 {

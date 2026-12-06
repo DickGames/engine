@@ -11,3 +11,15 @@ fn section_coverage(id:f32,clip:vec4<f32>,oval:vec4<f32>,ids:vec4<f32>,fade:vec4
  let r=length(q);
  return 1.-amount*(1.-smoothstep(0.92,1.08,r));
 }
+
+// Keep a low wall outline. When a solid would push the lens past the comfort
+// limit, open only the foreground between the subject and the lens.
+fn arm_cut(p:vec3<f32>,eye:vec3<f32>,anchor:vec3<f32>,sill:f32,section:bool,fallback:bool)->bool{
+ if(p.y<=sill){return false;}
+ if(section){return true;}
+ if(!fallback){return false;}
+ let axis=eye-anchor;
+ let t=dot(p-anchor,axis)/max(dot(axis,axis),0.001);
+ let side=length(p-anchor-axis*t);
+ return t>0.04 && t<1.06 && side<1.05+t*1.4;
+}
