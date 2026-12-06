@@ -194,3 +194,6 @@
 Web Player supports an opt-in FPS overlay via `?stats=1` or `startGame(...,{diagnostics: () => ({...})})`. The callback supplies additional measurements such as Arena timing. Reproduce by opening a web build with the query flag and disposing the player. Web build and overlay rendering and disposal verified in Chrome. Native parity has not been tested.
 
 5 декабря 2026. W14, E05. Правила размещения относительно центра, опоры и края, точки посадки и проверка одновременных маршрутов доступны в room_layout. На macOS [тест Node](../tools/test.mjs) проверяет перенос начала координат, конфликт мест и пересечение путей.
+
+### Walk surface flight and running
+Flight supports buffered takeoff, short edge grace, drops and landing on changing support heights. Running shortens stance and increases recovery lift. Native checks in crates/embedded/src/walk.rs (flight_tests) and animation.rs. Browser integration belongs to consuming scenes.

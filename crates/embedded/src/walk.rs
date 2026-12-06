@@ -194,3 +194,59 @@ mod stair_tests {
         assert_eq!(floor.character_step(b, a, 0.4, 0.22, 0.1, 0.1), None);
     }
 }
+
+/// Vertical motion over a caller-supplied support surface, in metres and seconds.
+/// Feed one request per press. Keep the floor separate from the feet when
+/// resolving stacked surfaces. Reset to default on teleport.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Flight {
+    pub offset: f32,
+    pub speed: f32,
+    pending: f32,
+    grace: f32,
+}
+impl Flight {
+    pub fn request(&mut self) { self.pending = 0.12; }
+    pub fn advance(&mut self, dt:f32, floor_delta:f32, impulse:f32, gravity:f32, snap:f32) {
+        if dt <= 0. { return }
+        let grounded = self.offset == 0. && self.speed == 0.;
+        if grounded { self.grace = 0.075; }
+        let launch = self.pending > 0. && self.grace > 0.;
+        if launch {
+            self.speed = impulse;
+            self.pending = 0.;
+            self.grace = 0.;
+        }
+        self.pending = (self.pending-dt).max(0.);
+        self.grace = (self.grace-dt).max(0.);
+        if grounded && !launch && floor_delta >= -snap { return }
+        self.offset += (self.speed - 0.5*gravity*dt)*dt - floor_delta;
+        self.speed -= gravity*dt;
+        if self.offset <= 0. { self.offset=0.; self.speed=0.; }
+    }
+}
+
+#[cfg(test)]
+mod flight_tests {
+    use super::*;
+    #[test]
+    fn jump_land_drop_and_no_double_jump() {
+        for hz in [30,60,120] {
+            let mut f=Flight::default();
+            f.request();
+            let mut peak=0f32;
+            for i in 0..hz {
+                if i==hz/4 { f.request(); }
+                f.advance(1./hz as f32,0.,6.,18.,0.22);
+                peak=peak.max(f.offset);
+            }
+            assert!((peak-1.).abs()<0.003 && f.offset==0.);
+            f.advance(0.016,-0.18,6.,18.,0.22);
+            assert_eq!(f.offset,0.);
+            f.advance(0.016,-1.,6.,18.,0.22);
+            assert!(f.offset>0.99 && f.speed<0.);
+            f.advance(0.016,1.,6.,18.,0.22);
+            assert_eq!(f.offset,0.);
+        }
+    }
+}

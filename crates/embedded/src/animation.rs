@@ -32,7 +32,11 @@ pub struct Gait {
 }
 impl Gait {
     pub fn stride(run: f32) -> f32 {
-        1. + 0.36 * run
+        1. + 1.08 * run
+    }
+    /// Match vertical body travel to the two support phases of each stride.
+    pub fn running_sink(phase: f32, run: f32) -> f32 {
+        Self::lowering(run) - run * 0.045 * (1. - (2. * (phase - 0.48)).cos())
     }
     pub fn lowering(run: f32) -> f32 {
         0.085 + 0.045 * run
@@ -367,24 +371,25 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         palette: &mut [Transform; MAX_JOINTS],
     ) {
         let stride = Gait::stride(run);
-        let sink = Gait::lowering(run);
+        let sink = Gait::running_sink(phase, run);
         let (sin, cos) = angle.sin_cos();
         let direction = Vec3::new(sin, 0., cos);
         for &[hip, knee, ankle] in &self.legs {
             let [a, b, c] = [hip, knee, ankle].map(|i| self.joints[i].origin);
             let cycle =
                 (phase / std::f32::consts::TAU + if a.x < 0. { 0.5 } else { 0. }).rem_euclid(1.);
-            let (offset, lift) = if cycle < 0.5 {
-                (0.25 - cycle, 0.)
+            let stance = 0.5 - 0.17 * run;
+            let (offset, lift) = if cycle < stance {
+                (stance * 0.5 - cycle, 0.)
             } else {
-                let s = (cycle - 0.5) * 2.;
+                let s = (cycle - stance) / (1. - stance);
                 (
-                    -0.25 + 0.5 * s * s * (3. - 2. * s),
+                    stance * (s * s * (3. - 2. * s) - 0.5),
                     (std::f32::consts::PI * s).sin().powi(2),
                 )
             };
             let target = c + weight
-                * (direction * (offset * stride) + Vec3::Y * (sink + lift * (0.075 + 0.03 * run)));
+                * (direction * (offset * stride) + Vec3::Y * (sink + lift * (0.075 + 0.16 * run)));
             let upper = b - a;
             let lower = c - b;
             if upper.length_squared() < 1e-12
@@ -475,7 +480,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 walk = joint.local * turn * (joint.local.inverse() * walk) * turn.inverse();
             }
             if joint.elbow {
-                walk *= Quat::from_rotation_x(-weight * (0.10 + 0.48 * run));
+                walk *= Quat::from_rotation_x(-weight * (0.10 + 0.72 * run));
             }
             let local = match (&joint.overlay, overlay) {
                 (Some(track), Some(t)) => {
