@@ -1,0 +1,56 @@
+[
+  {
+    "callbacks": 8648,
+    "live_wait_ticks": 4,
+    "max_us": 775,
+    "p50_us": 35,
+    "p95_us": 65,
+    "records": 1000,
+    "reserved": 0
+  },
+  {
+    "callbacks": 8648,
+    "live_wait_ticks": 0,
+    "max_us": 184,
+    "p50_us": 42,
+    "p95_us": 50,
+    "records": 1000,
+    "reserved": 32
+  },
+  {
+    "callbacks": 17648,
+    "live_wait_ticks": 44,
+    "max_us": 2254,
+    "p50_us": 156,
+    "p95_us": 786,
+    "records": 10000,
+    "reserved": 0
+  },
+  {
+    "callbacks": 17648,
+    "live_wait_ticks": 0,
+    "max_us": 2370,
+    "p50_us": 151,
+    "p95_us": 670,
+    "records": 10000,
+    "reserved": 32
+  },
+  {
+    "callbacks": 37648,
+    "live_wait_ticks": 133,
+    "max_us": 7055,
+    "p50_us": 472,
+    "p95_us": 4736,
+    "records": 30000,
+    "reserved": 0
+  },
+  {
+    "callbacks": 37648,
+    "live_wait_ticks": 0,
+    "max_us": 4509,
+    "p50_us": 620,
+    "p95_us": 3303,
+    "records": 30000,
+    "reserved": 32
+  }
+]

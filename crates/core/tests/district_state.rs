@@ -131,3 +131,33 @@ fn visit(d: &District, id: &str, actor: &str) {
         .unwrap();
     assert_eq!(host.game.snapshot().next().unwrap().position, [2., 0.5, 4.]);
 }
+
+#[test]
+fn reserved_work_keeps_live_actor_current_without_starving_old_events() {
+    let mut d = initial();
+    d.records.insert(
+        "live".into(),
+        Record::new(19, json!({"distance":0,"events":0})),
+    );
+    let rate = |id: &str| {
+        if id == "live" {
+            Rate::Full
+        } else {
+            Rate::Dormant
+        }
+    };
+    let mut baseline = d.clone();
+    baseline.advance(20, 2, rate, update).unwrap();
+    assert_eq!(baseline.records["live"].tick, 19);
+    assert_eq!(
+        d.advance_reserved(20, 2, 1, rate, |id| id == "live", update)
+            .unwrap(),
+        2
+    );
+    assert_eq!(d.records["live"].tick, 20);
+    assert_eq!(d.records["old"].data["events"], 1);
+    d.advance_reserved(20, 2, 1, rate, |id| id == "live", update)
+        .unwrap();
+    baseline.advance(20, 2, rate, update).unwrap();
+    assert_eq!(d, baseline);
+}

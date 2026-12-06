@@ -127,29 +127,62 @@ impl District {
         now: u64,
         budget: usize,
         rate: impl Fn(&str) -> Rate,
+        apply: impl FnMut(Update<'_>, &mut Value) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        self.advance_reserved(now, budget, 0, rate, |_| false, apply)
+    }
+    /// Reserve up to priority_budget callbacks for latency-sensitive records.
+    /// Remaining callbacks follow global deadline order. Ordering within each
+    /// record is preserved. Only opt in when records can advance independently.
+    pub fn advance_reserved(
+        &mut self,
+        now: u64,
+        budget: usize,
+        priority_budget: usize,
+        rate: impl Fn(&str) -> Rate,
+        priority: impl Fn(&str) -> bool,
         mut apply: impl FnMut(Update<'_>, &mut Value) -> Result<(), String>,
     ) -> Result<usize, String> {
         if self.records.values().any(|r| r.tick > now) {
             return Err("clock moved backwards".into());
         }
-        let mut queue = BTreeSet::new();
-        for (id, r) in &self.records {
-            if let Some((at, event)) = due(r, rate(id), now) {
-                queue.insert((at, id.clone(), event));
+        if budget == 0 {
+            return Ok(0);
+        }
+        use std::{cmp::Reverse, collections::BinaryHeap};
+        // Iteration is in ID order, so an index preserves deterministic ties
+        // without cloning IDs or looking up records on every callback.
+        let mut active = Vec::new();
+        let (mut normal, mut urgent) = (Vec::new(), Vec::new());
+        for (id, r) in &mut self.records {
+            let mode = rate(id);
+            if let Some((at, event)) = due(r, mode, now) {
+                let queue = if priority_budget > 0 && priority(id) {
+                    &mut urgent
+                } else {
+                    &mut normal
+                };
+                queue.push(Reverse((at, active.len(), event)));
+                active.push((id, r, mode));
             }
         }
+        let mut normal = BinaryHeap::from(normal);
+        let mut urgent = BinaryHeap::from(urgent);
         let mut count = 0;
         while count < budget {
-            let Some((to, id, key)) = queue.pop_first() else {
+            let prefer =
+                !urgent.is_empty() && (count < priority_budget || urgent.peek() > normal.peek());
+            let queue = if prefer { &mut urgent } else { &mut normal };
+            let Some(Reverse((to, index, key))) = queue.pop() else {
                 break;
             };
-            let r = self.records.get_mut(&id).unwrap();
-            let mode = rate(&id);
+            let (id, r, mode) = &mut active[index];
+            let mode = *mode;
             let event = key.as_deref().map(|k| (k, &r.pending[k].1));
             let mut data = r.data.clone();
             apply(
                 Update {
-                    id: &id,
+                    id,
                     from: r.tick,
                     to,
                     rate: mode,
@@ -165,7 +198,7 @@ impl District {
             }
             count += 1;
             if let Some((at, event)) = due(r, mode, now) {
-                queue.insert((at, id, event));
+                queue.push(Reverse((at, index, event)));
             }
         }
         Ok(count)
