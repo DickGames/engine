@@ -166,6 +166,9 @@ dependencies = [
 [[package]]
 name = "engine-embedded"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "equivalent"
