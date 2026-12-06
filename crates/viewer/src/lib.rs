@@ -169,6 +169,9 @@ mod web {
             let windows=serde_json::from_str(windows_json).map_err(|e|JsValue::from_str(&e.to_string()))?;
             self.render.set_pose_contacts(windows).map_err(|e|JsValue::from_str(&e))
         }
+        pub fn set_pose_contact_lead(&mut self,seconds:f32)->Result<(),JsValue>{
+            self.render.set_pose_contact_lead(seconds).map_err(|e|JsValue::from_str(&e))
+        }
         pub fn set_pose_smoothing(&mut self,enabled:bool){self.render.set_pose_smoothing(enabled);}
         pub fn set_incremental_uploads(&mut self, enabled: bool) {
             self.render.set_incremental_uploads(enabled);

@@ -36,6 +36,7 @@ impl Tween {
         hz: f32,
         detail: Detail,
         sampled: bool,
+        approach: f32,
         out: &mut Vec<Mat4>,
     ) {
         let mut t = ((time - self.start) * hz).clamp(0., 1.);
@@ -62,11 +63,21 @@ impl Tween {
             self.detail = Some(detail);
         }
         self.last = time;
-        scratch.local.clear();
-        scratch
-            .local
-            .extend(self.from.iter().zip(&self.to).map(|(&a, &b)| mix(a, b, t)));
-        scratch.touched.clone_from(&self.touched);
+        // Keep the sparse timeline intact. During approach scratch already
+        // contains the exact local pose, so no third pose buffer is needed.
+        if approach > 0. {
+            for i in 0..self.from.len() {
+                scratch.local[i] =
+                    mix(mix(self.from[i], self.to[i], t), scratch.local[i], approach);
+                scratch.touched[i] |= self.touched[i];
+            }
+        } else {
+            scratch.local.clear();
+            scratch
+                .local
+                .extend(self.from.iter().zip(&self.to).map(|(&a, &b)| mix(a, b, t)));
+            scratch.touched.clone_from(&self.touched);
+        }
         scratch.finish(sk);
         out.clone_from(&scratch.matrices);
     }
@@ -112,6 +123,7 @@ mod tests {
                 10.,
                 Detail::Far,
                 rotation.is_some(),
+                0.,
                 &mut out,
             );
             out[1].transform_point3(Vec3::ZERO)

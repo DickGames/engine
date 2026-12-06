@@ -726,7 +726,7 @@ impl Renderer {
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
-            "contactSamples":self.crowd.contact_samples,"sampledActors":self.crowd.sampled,"reusedActors":self.crowd.reused,
+            "approachSamples":self.crowd.approach_samples,"contactSamples":self.crowd.contact_samples,"sampledActors":self.crowd.sampled,"reusedActors":self.crowd.reused,
             "shadowActors":if self.shadow.enabled {self.crowd.shadowed}else{0},
             "poseCacheBytes":self.crowd.bytes(),"paletteUploadBytes":self.palette_upload_bytes,
             "shadowPixels":if self.shadow.enabled {1024*1024}else{1},"depthPixels":self.width as u64*self.height as u64,"drawCalls":self.last_draws,"visibleInstances":self.last_instances,"triangles":self.last_triangles})
@@ -751,6 +751,8 @@ impl Renderer {
     pub fn set_pose_contacts(&mut self,windows:HashMap<String,Vec<[f32;2]>>)->Result<(),String>{
         self.crowd.contacts(windows)
     }
+    /// Ease smoothed poses toward exact animation before contact. Zero disables it.
+    pub fn set_pose_contact_lead(&mut self,seconds:f32)->Result<(),String>{self.crowd.lead(seconds)}
     pub fn set_pose_smoothing(&mut self,enabled:bool){self.crowd.smooth(enabled);}
     pub fn set_incremental_uploads(&mut self, enabled: bool) {
         self.incremental_uploads = enabled;

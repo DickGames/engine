@@ -14,8 +14,9 @@ try {
     await page.waitForFunction(() => window.engine || window.engineError);
     await page.evaluate(() => {
       if (window.engineError) throw Error(window.engineError);
-      engine.setCrowd({ ada: false, lev: false });
+      engine.setCrowd({ ada: false, lev: false }, { near: 0.1, far: 0.2 });
       engine.setPoseSmoothing(true);
+      engine.setPoseContactLead(2);
       engine.setPoseContacts({ ada: [[0, 10]] });
     });
     const count = () =>
@@ -56,13 +57,23 @@ try {
     assert.equal(await count(), 1);
     await restore();
     assert.equal(await count(), 1);
+    await page.evaluate(() => engine.setPoseContacts({ ada: [[1, 2]] }));
+    const approaching = () =>
+      page.evaluate(() => {
+        engine.step(1 / 60, {});
+        return engine.stats().graphics.approachSamples;
+      });
+    assert.equal(await approaching(), 1);
+    await restore();
+    assert.equal(await approaching(), 1);
     await page.evaluate(() => {
       engine.setCrowd({ lev: false });
-      engine.setCrowd({ ada: false, lev: false });
+      engine.setCrowd({ ada: false, lev: false }, { near: 0.1, far: 0.2 });
     });
     assert.equal(await count(), 0);
     await restore();
     assert.equal(await count(), 0);
+    assert.equal(await approaching(), 0);
     console.log(backend, "restored active contact and preserved removal");
     await page.close();
   }

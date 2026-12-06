@@ -9,6 +9,7 @@ use std::collections::HashMap;
 struct Cached {
     clock: PoseClock,
     was_contact: bool,
+    was_approaching: bool,
     tween: Option<Box<Tween>>,
     model: String,
     clip: Option<String>,
@@ -27,12 +28,29 @@ impl Cached {
                 .eq(layers.iter().map(|l| (l.clip.as_str(), l.looping)))
     }
 }
+#[derive(Default, Clone, Copy)]
+struct Contact {
+    exact: bool,
+    blend: f32,
+}
+impl Contact {
+    fn include(&mut self, ranges: &[[f32; 2]], time: f32, lead: f32) {
+        for &[start, end] in ranges {
+            if start <= time && time <= end {
+                self.exact = true;
+            } else if time < start && start - time < lead {
+                let t = 1. - (start - time) / lead;
+                self.blend = self.blend.max(t * t * (3. - 2. * t));
+            }
+        }
+    }
+}
 struct Group {
     palettes: Vec<usize>,
     distance: f32,
     important: bool,
     refresh: bool,
-    contact: bool,
+    contact: Contact,
 }
 impl Default for Group {
     fn default() -> Self {
@@ -41,7 +59,7 @@ impl Default for Group {
             distance: f32::INFINITY,
             important: false,
             refresh: false,
-            contact: false,
+            contact: Contact::default(),
         }
     }
 }
@@ -54,6 +72,8 @@ pub(crate) struct CrowdQuality {
     pub profile: PoseProfile,
     smoothing: bool,
     contacts: HashMap<String, Vec<[f32; 2]>>,
+    lead: f32,
+    pub approach_samples: usize,
     pub contact_samples: usize,
     pub sampled: usize,
     pub reused: usize,
@@ -74,6 +94,13 @@ impl CrowdQuality {
             );
         }
         self.contacts = windows;
+        Ok(())
+    }
+    pub fn lead(&mut self, seconds: f32) -> Result<(), String> {
+        if !seconds.is_finite() || seconds < 0. {
+            return Err("Expected finite nonnegative contact lead".into());
+        }
+        self.lead = seconds;
         Ok(())
     }
     pub fn smooth(&mut self, enabled: bool) {
@@ -128,14 +155,18 @@ impl CrowdQuality {
             g.distance = f32::INFINITY;
             g.important = false;
             g.refresh = false;
-            g.contact = false;
+            g.contact = Contact::default();
         }
         for (id, ranges) in &self.contacts {
             if let Some(name) = self.membership.get(id) {
-                self.groups.get_mut(name).unwrap().contact |=
-                    ranges.iter().any(|[a, b]| *a <= time && time <= *b);
+                self.groups
+                    .get_mut(name)
+                    .unwrap()
+                    .contact
+                    .include(ranges, time, self.lead);
             }
         }
+        self.approach_samples = 0;
         self.contact_samples = 0;
         self.sampled = 0;
         self.reused = 0;
@@ -225,19 +256,30 @@ impl CrowdQuality {
         });
         let mut clock = c.clock;
         let decision = clock.advance(self.profile, time.into(), distance, important, phase);
-        let contact = match self.membership.get(id) {
+        let window = match self.membership.get(id) {
             Some(name) => self.groups[name].contact,
-            None => self
-                .contacts
-                .get(id)
-                .is_some_and(|ranges| ranges.iter().any(|[a, b]| *a <= time && time <= *b)),
+            None => {
+                let mut w = Contact::default();
+                if let Some(ranges) = self.contacts.get(id) {
+                    w.include(ranges, time, self.lead);
+                }
+                w
+            }
         };
+        let contact = window.exact;
         self.contact_samples += usize::from(contact);
         let smooth = !contact && self.smoothing && decision.detail != Detail::Near;
         // Re-seed the tween on exit even within one sample bucket, while
         // preserving the distance hysteresis used by shadow selection.
-        let sample = contact || c.was_contact || decision.sample;
-        if sample {
+        // Cancellation must not reveal an older delayed pose.
+        let blend = if smooth { window.blend } else { 0. };
+        let cancelled = c.was_approaching && blend == 0. && !contact;
+        if cancelled {
+            c.tween = None;
+        }
+        let sample = contact || c.was_contact || cancelled || decision.sample;
+        self.approach_samples += usize::from(blend > 0.);
+        if sample || blend > 0. {
             if smooth {
                 scratch.sample_local(sk, selected, time, layers)?;
             } else {
@@ -263,10 +305,12 @@ impl CrowdQuality {
                 hz,
                 decision.detail,
                 sample,
+                blend,
                 &mut c.matrices,
             );
         }
         c.was_contact = contact;
+        c.was_approaching = blend > 0.;
         c.clock = clock;
         self.shadowed += usize::from(decision.shadow);
         let slots = self
@@ -301,6 +345,37 @@ mod tests {
         }
         c.finish();
         (c.sampled, c.reused, c.shadowed)
+    }
+
+    #[test]
+    fn lead_blends_whole_outfit_without_extending_exact_window() {
+        let mut c = CrowdQuality::default();
+        c.configure_groups(
+            HashMap::from([("body".into(), false), ("coat".into(), false)]),
+            HashMap::from([
+                ("body".into(), "person".into()),
+                ("coat".into(), "person".into()),
+            ]),
+            PoseProfile::default(),
+        )
+        .unwrap();
+        c.smooth(true);
+        c.lead(0.25).unwrap();
+        assert!(c.lead(f32::NAN).is_err());
+        c.contacts(HashMap::from([("coat".into(), vec![[1., 1.], [1.1, 1.2]])]))
+            .unwrap();
+        frame(&mut c, 0.75, "blue", 30.);
+        assert_eq!(c.approach_samples, 0);
+        frame(&mut c, 0.875, "blue", 30.);
+        assert_eq!(c.groups["person"].contact.blend, 0.5);
+        assert_eq!((c.approach_samples, c.contact_samples), (2, 0));
+        frame(&mut c, 1., "blue", 30.);
+        assert_eq!((c.approach_samples, c.contact_samples), (0, 2));
+        frame(&mut c, 0.875, "blue", 30.);
+        c.contacts(HashMap::new()).unwrap();
+        assert_eq!(frame(&mut c, 0.875, "blue", 30.), (2, 0, 0));
+        assert_eq!(frame(&mut c, 0.875, "blue", 30.), (0, 2, 0));
+        assert_eq!(c.approach_samples, 0);
     }
 
     #[test]
