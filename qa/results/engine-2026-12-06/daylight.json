@@ -1,0 +1,104 @@
+{
+  "webgl2": {
+    "environment": {
+      "backend": "Gl",
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "width": 960,
+      "height": 540,
+      "pixelRatio": 1,
+      "canvas": [
+        960,
+        540
+      ]
+    },
+    "tick": 188,
+    "passed": true,
+    "memory": {
+      "modelBytes": 37008,
+      "modelDelta": 0,
+      "instanceCacheDelta": 0,
+      "addedCount": 0,
+      "largestAdded": [],
+      "unownedCount": 0,
+      "largestUnowned": []
+    },
+    "revision": {
+      "source": "bc81be494dd65a3c2b176fb74207e0174ba8fa6ea2da97fe989b3bcf4fd436ba",
+      "build": "bc81be494dd65a3c2b176fb74207e0174ba8fa6ea2da97fe989b3bcf4fd436ba",
+      "buildStatus": "matching",
+      "running": "bc81be494dd65a3c2b176fb74207e0174ba8fa6ea2da97fe989b3bcf4fd436ba",
+      "sessionStatus": "matching"
+    },
+    "gpuSamples": 33
+  },
+  "auto": {
+    "environment": {
+      "backend": "BrowserWebGpu",
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "width": 960,
+      "height": 540,
+      "pixelRatio": 1,
+      "canvas": [
+        960,
+        540
+      ]
+    },
+    "tick": 188,
+    "passed": true,
+    "memory": {
+      "modelBytes": 37008,
+      "modelDelta": 0,
+      "instanceCacheDelta": 0,
+      "addedCount": 0,
+      "largestAdded": [],
+      "unownedCount": 0,
+      "largestUnowned": []
+    },
+    "revision": {
+      "source": "bc81be494dd65a3c2b176fb74207e0174ba8fa6ea2da97fe989b3bcf4fd436ba",
+      "build": "bc81be494dd65a3c2b176fb74207e0174ba8fa6ea2da97fe989b3bcf4fd436ba",
+      "buildStatus": "matching",
+      "running": "bc81be494dd65a3c2b176fb74207e0174ba8fa6ea2da97fe989b3bcf4fd436ba",
+      "sessionStatus": "matching"
+    },
+    "gpuSamples": null
+  },
+  "meanAbsoluteRgbDifference": [
+    [
+      0.014197530864197531,
+      0.007073688271604938,
+      0.010381944444444444
+    ],
+    [
+      0.02742283950617284,
+      0.03223186728395062,
+      0.042743055555555555
+    ],
+    [
+      0.03237654320987654,
+      0.041205632716049385,
+      0.07310185185185185
+    ],
+    [
+      0.03469714506172839,
+      0.04349922839506173,
+      0.07490354938271605
+    ],
+    [
+      0.024106867283950617,
+      0.038641975308641975,
+      0.063125
+    ],
+    [
+      0.0037943672839506172,
+      0.01579475308641975,
+      0.00507908950617284
+    ],
+    [
+      0.00369212962962963,
+      0.015713734567901233,
+      0.004955632716049383
+    ]
+  ],
+  "engine": "0f16653b1f80d7e7559db49c1dd67a8ce6a91455"
+}
