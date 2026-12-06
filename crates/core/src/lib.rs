@@ -20,6 +20,7 @@ pub use navigation::{NavAgent, NavLayer, NavLink, NavObstacle, NavProfile, NavSt
 mod query;
 pub use query::Component;
 mod prefab;
+pub mod district_state;
 mod save;
 pub use prefab::{PrefabInstance, PrefabPose};
 mod scene;
