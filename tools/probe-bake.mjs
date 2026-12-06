@@ -172,10 +172,11 @@ function bake(zone,lighting,root,normalAxis) {
 }
 
 export async function bakeProbes(root,entry,scene,dependencies) {
-  const env=scene.lighting?.environment;
-  if (!env?.reflection&&!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
+  let env=scene.lighting?.environment;
+  if (!env?.reflection&&!env?.reflections?.length&&!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
   const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
   scene.lighting=structuredClone(scene.lighting);
+  env=scene.lighting.environment;
   const trees=new Map();
   async function geometryTree(ids){
     const key=JSON.stringify(ids);
@@ -197,8 +198,8 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders));
     delete zone.bake;
   }
-  const reflection=scene.lighting.environment.reflection;
-  if(reflection){
+  if(env.reflection&&env.reflections?.length)throw Error("Choose reflection or reflections");
+  for(const reflection of env.reflection?[env.reflection]:(env.reflections??[])){
     if(axes.some(i=>reflection.position[i]<=reflection.min[i]||reflection.position[i]>=reflection.max[i]))
       throw Error("Reflection probe must be inside its box");
     if(reflection.bake){

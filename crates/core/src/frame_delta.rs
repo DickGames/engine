@@ -228,7 +228,7 @@ impl FrameHistory {
             .lighting
             .environment
             .as_ref()
-            .is_some_and(|e| !e.maps().is_empty() || e.reflection.is_some());
+            .is_some_and(|e| !e.maps().is_empty() || !e.probes().is_empty());
         let reuse_lighting =
             !reset && mapped && self.mapped_light.as_ref() == Some(&world.lighting);
         if !reuse_lighting {

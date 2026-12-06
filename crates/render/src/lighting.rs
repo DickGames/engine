@@ -109,7 +109,7 @@ pub fn lightmap_data(maps: &[PlanarLightmap]) -> Result<Vec<[f32; 4]>, String> {
 }
 pub const SCENE_BYTES: u64 = 304 + 4 * engine_embedded::environment::UNIFORM_FLOATS as u64;
 pub struct Shadow {
-    pub cube: super::reflection::Cube,
+    pub cube: super::reflection::Pair,
     pub lightmaps: Buffer,
     pub layout: BindGroupLayout,
     pub view: TextureView,
@@ -148,6 +148,17 @@ impl Shadow {
                 },
                 super::block(2, ShaderStages::FRAGMENT),
                 super::block(3, ShaderStages::FRAGMENT),
+                super::block(6, ShaderStages::FRAGMENT),
+                BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 BindGroupLayoutEntry {
                     binding: 4,
                     visibility: ShaderStages::FRAGMENT,
@@ -211,7 +222,7 @@ impl Shadow {
             ..Default::default()
         });
         let lightmaps = uniform(device, "Planar lightmaps", LIGHTMAP_BYTES);
-        let cube = super::reflection::Cube::new(device, None).expect("empty cube");
+        let cube = super::reflection::Pair::empty(device);
         let (view, bind) = Self::target(device, &layout, &sampler, &lightmaps, &cube, 1);
         Self {
             layout,
@@ -230,7 +241,7 @@ impl Shadow {
         layout: &BindGroupLayout,
         sampler: &Sampler,
         lightmaps: &Buffer,
-        cube: &super::reflection::Cube,
+        cube: &super::reflection::Pair,
         side: u32,
     ) -> (TextureView, BindGroup) {
         let view = device
@@ -257,7 +268,7 @@ impl Shadow {
         layout: &BindGroupLayout,
         sampler: &Sampler,
         lightmaps: &Buffer,
-        cube: &super::reflection::Cube,
+        cube: &super::reflection::Pair,
         view: &TextureView,
     ) -> BindGroup {
         device.create_bind_group(&BindGroupDescriptor {
@@ -278,15 +289,23 @@ impl Shadow {
                 },
                 BindGroupEntry {
                     binding: 3,
-                    resource: cube.params.as_entire_binding(),
+                    resource: cube.first.params.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 4,
-                    resource: BindingResource::TextureView(&cube.view),
+                    resource: BindingResource::TextureView(&cube.first.view),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: cube.second.as_ref().map_or(&cube.disabled, |c| &c.params).as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: BindingResource::TextureView(cube.second.as_ref().map_or(&cube.first.view, |c| &c.view)),
                 },
                 BindGroupEntry {
                     binding: 5,
-                    resource: BindingResource::Sampler(&cube.sampler),
+                    resource: BindingResource::Sampler(&cube.first.sampler),
                 },
             ],
         })
@@ -295,10 +314,9 @@ impl Shadow {
         &mut self,
         device: &Device,
         queue: &Queue,
-        source: Option<&engine_embedded::environment::ReflectionProbe>,
+        source: &[engine_embedded::environment::ReflectionProbe],
     ) -> Result<(), String> {
-        if self.cube.source.as_ref() != source {
-            self.cube = super::reflection::Cube::new(device, source.map(|p| (queue, p)))?;
+        if self.cube.update(device, queue, source)? {
             self.bind = Self::bindings(
                 device,
                 &self.layout,

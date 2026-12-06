@@ -704,7 +704,7 @@ impl Renderer {
         let textures: u64 = 4 + self.models.values().map(|m| m.texture_bytes).sum::<u64>();
         serde_json::json!({"backend":self.backend,"width":self.width,"height":self.height,
             "samples":self.samples,"extraAttachmentBytesEstimate":if self.samples>1 {self.width as u64*self.height as u64*4*(2*self.samples as u64-1)}else{0},
-            "reflectionBytes":self.shadow.cube.bytes,"reflectionActive":self.shadow.cube.source.is_some(),"lightmapCount":self.lightmap.len(),"lightmapTexels":self.lightmap.iter().map(|m|m.pixels.len()).sum::<usize>(),"lightmapUniformCapacityBytes":lighting::LIGHTMAP_BYTES,
+            "reflectionBytes":self.shadow.cube.bytes(),"reflectionActive":self.shadow.cube.first.source.is_some(),"reflectionCount":usize::from(self.shadow.cube.first.source.is_some())+usize::from(self.shadow.cube.second.is_some()),"lightmapCount":self.lightmap.len(),"lightmapTexels":self.lightmap.iter().map(|m|m.pixels.len()).sum::<usize>(),"lightmapUniformCapacityBytes":lighting::LIGHTMAP_BYTES,
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
@@ -920,7 +920,7 @@ impl Renderer {
         self.crowd.finish();
         let reflection = frame.lighting.environment.as_ref()
             .filter(|_| self.reflections)
-            .and_then(|e| e.reflection.as_ref());
+            .map(|e| e.probes()).unwrap_or_default();
         self.shadow.reflection(&self.device, &self.queue, reflection)?;
         let map=frame.lighting.environment.as_ref().filter(|_|self.lightmap_enabled).map(|e|e.maps()).unwrap_or_default();
         if self.lightmap.as_slice()!=map {

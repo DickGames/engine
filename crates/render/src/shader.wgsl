@@ -19,20 +19,30 @@ struct ReflectionBox { low_fade:vec4<f32>, high_scale:vec4<f32>, center_lod:vec4
 @group(3) @binding(3) var<uniform> probe:ReflectionBox;
 @group(3) @binding(4) var reflected_cube:texture_cube<f32>;
 @group(3) @binding(5) var reflected_sampler:sampler;
+@group(3) @binding(6) var<uniform> other_probe:ReflectionBox;
+@group(3) @binding(7) var other_cube:texture_cube<f32>;
+fn probe_weight(box_info:ReflectionBox,p:vec3<f32>)->f32{
+    if(box_info.high_scale.w<=0.){return 0.;}
+    let edge=min(p-box_info.low_fade.xyz,box_info.high_scale.xyz-p);
+    return smoothstep(0.,box_info.low_fade.w,min(edge.x,min(edge.y,edge.z)));
+}
+fn probe_ray(box_info:ReflectionBox,p:vec3<f32>,ray:vec3<f32>)->vec3<f32>{
+    let travel=select(p-box_info.low_fade.xyz,box_info.high_scale.xyz-p,ray>=vec3<f32>(0.))/max(abs(ray),vec3<f32>(0.000001));
+    return p+ray*min(travel.x,min(travel.y,travel.z))-box_info.center_lod.xyz;
+}
 fn local_reflection(p:vec3<f32>,ray:vec3<f32>,rough:f32,fallback:vec3<f32>)->vec3<f32>{
-    if(probe.high_scale.w<=0.){return fallback;}
-    let low=probe.low_fade.xyz;
-    let high=probe.high_scale.xyz;
-    let edge=min(p-low,high-p);
-    let distance=min(edge.x,min(edge.y,edge.z));
-    if(distance<=0.){return fallback;}
-    // Intersect the outgoing ray with the room and look up that point
-    // relative to the capture position, correcting near-wall parallax.
-    let positive=ray>=vec3<f32>(0.);
-    let travel=select(p-low,high-p,positive)/max(abs(ray),vec3<f32>(0.000001));
-    let wall_hit=p+ray*min(travel.x,min(travel.y,travel.z));
-    let encoded=textureSampleLevel(reflected_cube,reflected_sampler,wall_hit-probe.center_lod.xyz,rough*probe.center_lod.w).rgb;
-    return mix(fallback,encoded*encoded*probe.high_scale.w,smoothstep(0.,probe.low_fade.w,distance));
+    let a=probe_weight(probe,p);
+    let b=probe_weight(other_probe,p);
+    var light=fallback*max(0.,1.-(a+b));
+    if(a>0.){
+        let c=textureSampleLevel(reflected_cube,reflected_sampler,probe_ray(probe,p,ray),rough*probe.center_lod.w).rgb;
+        light+=c*c*(probe.high_scale.w*a);
+    }
+    if(b>0.){
+        let c=textureSampleLevel(other_cube,reflected_sampler,probe_ray(other_probe,p,ray),rough*other_probe.center_lod.w).rgb;
+        light+=c*c*(other_probe.high_scale.w*b);
+    }
+    return light/max(1.,a+b);
 }
 @group(3) @binding(2) var<uniform> baked:PlanarMap;
 @group(3) @binding(0) var shadowmap:texture_depth_2d;

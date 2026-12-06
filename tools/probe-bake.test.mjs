@@ -133,3 +133,24 @@ test("reflection cube preserves HDR, face order, roughness levels and cache inpu
   await save();
   await assert.rejects(build(),/inside its box/);
 });
+
+test("two reflection recipes bake independently and reject ambiguous or oversized lists",async t=>{
+  const {root,scene,save}=await fixture(t);
+  const env=scene.lighting.environment;
+  delete env.zones;
+  const probe={position:[0,0,0],min:[-2,-2,-2],max:[2,2,2],fade:1,
+    resolution:4,bake:{occluders:[],samples:16}};
+  env.reflections=[probe,{...probe,resolution:8}];
+  const build=async()=>{await save();return (await sceneCompiler(root))("scene.json")};
+  const pair=(await build()).scene.lighting.environment.reflections;
+  assert.deepEqual(pair.map(p=>p.rgb.length),[756,3060]);
+  assert.ok(pair.every(p=>!p.bake&&p.scale>0));
+  assert.ok((await build()).reused);
+  env.reflections[1].resolution=4;
+  assert.equal((await build()).reused,false);
+  env.reflection=probe;
+  await assert.rejects(build(),/Choose reflection/);
+  delete env.reflection;
+  env.reflections.push(probe);
+  await assert.rejects(build());
+});

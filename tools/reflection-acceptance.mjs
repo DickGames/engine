@@ -4,7 +4,7 @@ import {mkdir,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {chromium} from "playwright-core";
 import {serve} from "./project.mjs";
-const [dist,out]=process.argv.slice(2);
+const [dist,out,mode]=process.argv.slice(2);
 await mkdir(out,{recursive:true});
 const site=await serve(dist);
 let browser;
@@ -38,7 +38,8 @@ try{
    },{enabled,x});
    const g=await stats();
    assert.equal(g.reflectionActive,enabled);
-   assert.equal(g.reflectionBytes,enabled?32760:24);
+   assert.equal(g.reflectionBytes,enabled?(mode==="pair"?40944:32760):24);
+   assert.equal(g.reflectionCount,enabled?(mode==="pair"?2:1):0);
    const png=await page.screenshot({style:"body *{visibility:hidden!important}body canvas{visibility:visible!important}"});
    await writeFile(join(out,renderer+"-"+name+".png"),png);
    images.push("data:image/png;base64,"+png.toString("base64"));

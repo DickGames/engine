@@ -55,7 +55,14 @@ if(process.argv.includes("--lightmaps")){
     {origin:[-2.9,.04,-4.39],axis:"x",size:[3.05,4.88],thickness,resolution,bake}
   ];
 }
-if(process.argv.includes("--reflections"))await (await import("../../../tools/reflection-fixture.mjs")).addReflections(root,scene,occluders);
+if(process.argv.includes("--reflections")||process.argv.includes("--reflection-pair"))await (await import("../../../tools/reflection-fixture.mjs")).addReflections(root,scene,occluders);
+if(process.argv.includes("--reflection-pair")){
+  const env=scene.lighting.environment;
+  env.reflections=[{...env.reflection,max:[2.9,3.1,1],fade:1},
+    {position:[0,1.3,2],min:[-4,0,0],max:[4,4,7],fade:1,resolution:16,
+      bake:{occluders,samples:64}}];
+  delete env.reflection;
+}
 const seat={version:1,entities:[
   {id:"seat",position:[0,0.23,0],scale:[0.45,0.46,0.45],color:[...teal,1],
    components:{actions:{sit:{approach:[-1,0.5,0],reach:0.8,

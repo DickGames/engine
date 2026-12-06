@@ -29,6 +29,11 @@ const incidentLight = fields({
   exposure_ev:{type:"number",minimum:-12,maximum:12},
 },["sky","ground"]);
 const length = { type: "number", exclusiveMinimum: 0 };
+const reflectionProbe=fields({
+          position:vec3,min:vec3,max:vec3,fade:length,resolution:{enum:[4,8,16,32]},
+          bake:fields({occluders:{type:"array",uniqueItems:true,items:str},samples:{type:"integer",minimum:16,maximum:256}},["occluders"]),
+          scale:length,rgb:{type:"string",pattern:"^[0-9a-f]+$"}
+        },["position","min","max","fade","resolution"]);
 const planarMap=fields({
           origin:vec3,axis:{enum:["x","y","z","-x","-y","-z"]},
           size:vector(2,length),thickness:length,resolution:{type:"integer",minimum:2,maximum:16},
@@ -88,11 +93,8 @@ export const sceneSchema = fields(
     lighting: fields({
       environment:fields({
         outside:incidentLight,
-        reflection:fields({
-          position:vec3,min:vec3,max:vec3,fade:length,resolution:{enum:[4,8,16,32]},
-          bake:fields({occluders:{type:"array",uniqueItems:true,items:str},samples:{type:"integer",minimum:16,maximum:256}},["occluders"]),
-          scale:length,rgb:{type:"string",pattern:"^[0-9a-f]+$"}
-        },["position","min","max","fade","resolution"]),
+        reflection:reflectionProbe,
+        reflections:{type:"array",maxItems:2,items:reflectionProbe},
         lightmap:planarMap,
         lightmaps:{type:"array",maxItems:8,items:planarMap},
         adaptation_seconds:strength,

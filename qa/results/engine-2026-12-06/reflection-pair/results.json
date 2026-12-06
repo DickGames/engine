@@ -1,0 +1,68 @@
+{
+  "browser": "158.0.8127.108",
+  "results": [
+    {
+      "renderer": "webgl2",
+      "name": "off",
+      "bytes": 24,
+      "samples": 60,
+      "gpuP95Ms": 1.712708
+    },
+    {
+      "renderer": "webgl2",
+      "name": "on",
+      "bytes": 40944,
+      "samples": 60,
+      "gpuP95Ms": 1.788083
+    },
+    {
+      "renderer": "webgl2",
+      "name": "side",
+      "bytes": 40944,
+      "samples": 60,
+      "gpuP95Ms": 1.635541
+    },
+    {
+      "renderer": "webgpu",
+      "name": "off",
+      "bytes": 24,
+      "samples": 60,
+      "gpuP95Ms": 0.685355
+    },
+    {
+      "renderer": "webgpu",
+      "name": "on",
+      "bytes": 40944,
+      "samples": 60,
+      "gpuP95Ms": 0.710822
+    },
+    {
+      "renderer": "webgpu",
+      "name": "side",
+      "bytes": 40944,
+      "samples": 60,
+      "gpuP95Ms": 0.575949
+    }
+  ],
+  "metrics": {
+    "backend": [
+      0.04464083333333333,
+      0.05356416666666667,
+      0.04634
+    ],
+    "views": [
+      {
+        "change": 7.1059775,
+        "turn": 17.884758333333334,
+        "polished": 2.152199074074074,
+        "rough": 0.35462962962962963
+      },
+      {
+        "change": 7.1181675,
+        "turn": 17.877419166666666,
+        "polished": 2.151597222222222,
+        "rough": 0.35462962962962963
+      }
+    ]
+  }
+}

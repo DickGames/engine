@@ -48,6 +48,8 @@ pub struct ContactShadow {
 pub struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reflection: Option<ReflectionProbe>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reflections: Vec<ReflectionProbe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lightmap: Option<PlanarLightmap>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -159,6 +161,9 @@ impl ReflectionProbe {
 pub const MAX_MAPS: usize = 8;
 pub const MAX_TEXELS: usize = 768;
 impl Environment {
+    pub fn probes(&self) -> &[ReflectionProbe] {
+        self.reflection.as_ref().map(std::slice::from_ref).unwrap_or(&self.reflections)
+    }
     pub fn maps(&self) -> &[PlanarLightmap] {
         self.lightmap
             .as_ref()
@@ -166,7 +171,13 @@ impl Environment {
             .unwrap_or(&self.lightmaps)
     }
     pub fn validate(&self) -> Result<(), String> {
-        if let Some(probe) = &self.reflection {
+        if self.reflection.is_some() && !self.reflections.is_empty() {
+            return Err("Choose reflection or reflections".into());
+        }
+        if self.probes().len() > 2 {
+            return Err("At most two reflection probes".into());
+        }
+        for probe in self.probes() {
             probe.validate()?;
         }
         if self.lightmap.is_some() && !self.lightmaps.is_empty() {
@@ -309,6 +320,7 @@ mod tests {
         };
         let mut env = Environment {
             reflection: None,
+            reflections: vec![],
             lightmap: None,
             lightmaps: vec![],
             contacts: vec![],
