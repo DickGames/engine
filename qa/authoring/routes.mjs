@@ -10,10 +10,10 @@ const stand=z=>({ticks:1,input:{interact:true},checks:[message('Standing'),
   ...[0,.7,z].map((n,i)=>({entity:'player',path:['position',String(i)],min:n-.09,max:n+.09}))]})
 export const routes={
   enter:[enter],
-  indoor:[enter,sit('indoor'),stand(-2)],
-  outdoor:[enter,leave,sit('outdoor'),stand(4)],
+  indoor:[enter,sit('indoor'),{ticks:1},stand(-2)],
+  outdoor:[enter,leave,sit('outdoor'),{ticks:1},stand(4)],
   climb:[enter,up],
   return:[enter,up,down,leave]
 }
-export const tour=[{ticks:1,capture:true},{...enter,capture:true}, {...sit('indoor'),capture:true},stand(-2),
-  {...up,capture:true},down,leave,{...sit('outdoor'),capture:true},stand(4)]
+export const tour=[{ticks:1,capture:true},{...enter,capture:true}, {...sit('indoor'),capture:true},{ticks:1},stand(-2),
+  {...up,capture:true},down,leave,{...sit('outdoor'),capture:true},{ticks:1},stand(4)]

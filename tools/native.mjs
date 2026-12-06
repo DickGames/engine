@@ -1,14 +1,14 @@
 // Build a desktop host for the project's own Rust game type. Keep generated
 // sources alongside other local build artifacts so source projects stay portable.
-import {readFile, realpath, mkdtemp, rm} from 'node:fs/promises';
-import {join, relative, delimiter} from 'node:path';
+import {readFile, realpath, mkdtemp, rm, copyFile, constants} from 'node:fs/promises';
+import {join, relative, delimiter, resolve} from 'node:path';
 import {nativeGameId} from './game-id.mjs';
 import {exportNativeUI} from './export-ui.mjs';
 import {refreshAssets} from "./assets.mjs";
 import {sdk, prepareSceneContent} from './project.mjs';
 import {atomicWrite, exists, projectPath, run} from './files.mjs';
 
-export async function runNative(directory) {
+export async function runNative(directory, capture) {
   const root = await realpath(directory);
   const env = {...process.env};
   if(env.HOME) env.PATH = [join(env.HOME,'.cargo','bin'),env.PATH].join(delimiter);
@@ -41,7 +41,12 @@ incremental = false
 fn main() -> Result<(), String> {
     let root = PathBuf::from(std::env::args_os().nth(1).ok_or("Expected cooked content directory")?);
     let source = fs::read_to_string(root.join("scene.json")).map_err(|e| e.to_string())?;
-    let game = engine_core::Runtime::<rules::ProjectRules>::from_json(&source)?;
+    let mut game = engine_core::Runtime::<rules::ProjectRules>::from_json(&source)?;
+    if let Some(path) = std::env::args_os().nth(2) {
+        game.step_fixed(engine_core::Input::default());
+        println!("{}", game_viewer::native::capture(&game.frame_json(), &root, Path::new(&path), 960, 540, 0.)?);
+        return Ok(());
+    }
     game_viewer::native::run_window_at(game, &root, Path::new("scene.json"), ${JSON.stringify(gameId)})
 }
 `;
@@ -57,6 +62,11 @@ fn main() -> Result<(), String> {
   try {
     await prepareSceneContent(root,content);
     await exportNativeUI(root,content);
-    await run(cargo,['+stable','run','--manifest-path',join(cache,'Cargo.toml'),'--',content],{cwd:root,env});
+    const png=join(content,'native-preview.png');
+    await run(cargo,['+stable','run','--manifest-path',join(cache,'Cargo.toml'),'--',content,...(capture?[png]:[])],{cwd:root,env});
+    if(capture){
+      await copyFile(png,resolve(capture),constants.COPYFILE_EXCL);
+      return {path:resolve(capture),width:960,height:540,tick:1};
+    }
   } finally { await rm(content,{recursive:true,force:true}); }
 }

@@ -8,7 +8,7 @@ import { atomicWrite, run } from "./files.mjs";
 const [command, folder, ...rest] = process.argv.slice(2);
 const project = resolve(folder || ".");
 const usage =
-  "Commands: ui-snapshot DIR STATE.json OUTPUT.png [WIDTH HEIGHT] | route DIR STEPS.json [OPTIONS_JSON] | layout FILE.json | scene DIR inspect|apply|batch|undo|status [JSON] | new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
+  "Commands: ui-snapshot DIR STATE.json OUTPUT.png [WIDTH HEIGHT] | route DIR STEPS.json [OPTIONS_JSON] | layout FILE.json | scene DIR inspect|apply|batch|undo|status [JSON] | new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR [--capture OUTPUT.png] | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
 async function main() {
   switch (command) {
     case "ui-snapshot": {
@@ -60,7 +60,8 @@ async function main() {
       return importAsset(project, resolve(rest[0]), name, { lod });
     }
     case "native":
-      return (await import("./native.mjs")).runNative(project);
+      if(rest.length && (rest.length!==2 || rest[0]!=="--capture" || !rest[1].endsWith(".png")))throw Error(usage);
+      return (await import("./native.mjs")).runNative(project,rest[1]);
     case "test":
       await run(
         process.env.CARGO || "cargo",

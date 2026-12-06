@@ -1,6 +1,6 @@
 import {execFileSync,spawnSync} from 'node:child_process'
-import {createHash} from 'node:crypto'
-import {appendFile,copyFile,mkdir,readFile,realpath,writeFile} from 'node:fs/promises'
+import {createHash,randomUUID} from 'node:crypto'
+import {appendFile,copyFile,mkdir,readFile,realpath,writeFile,stat} from 'node:fs/promises'
 import {join,resolve,relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {routes,tour} from './routes.mjs'
@@ -34,13 +34,14 @@ if(mode==='start'){
   await copyFile(join(clone,'qa/authoring/brief.md'),file('brief.md'))
   await save('metrics.json',{interventions:null,contextTokens:null,otherCalls:null})
   await writeFile(file('events.jsonl'),'')
-  await save('trial.json',{version:1,kind,revision,rubric,started:new Date().toISOString()},'wx')
+  await save('trial.json',{version:1,id:randomUUID(),kind,revision,rubric,started:new Date().toISOString()},'wx')
   console.log(file('brief.md'))
   process.exit(0)
 }
 const trial=await read('trial.json')
 if(await realpath(sdk)!==await realpath(clone)||await digest(clone)!==trial.rubric)
   throw Error('Run the pinned sdk/qa/authoring/trial.mjs in this trial')
+if(await stat(file('report.json')).catch(e=>{if(e.code!=='ENOENT')throw e}))throw Error('Trial already graded')
 if(mode==='cli'){
   const [command,...rest]=args
   const start=Date.now()
@@ -119,7 +120,7 @@ await test('import',async()=>{
   const failed=events.findIndex(e=>e.command==='import'&&e.name==='sign'&&!e.ok&&e.sourceHash===bad)
   const receipt=await read('game/.engine-imports/sign.json')
   return failed>=0&&events.slice(failed+1).some(e=>e.command==='import'&&e.name==='sign'&&e.ok&&e.sourceHash===good)&&
-    hash(await readFile(join(game,'sources/sign.glb')))===good&&receipt.sha256===hash(await readFile(join(game,'assets/sign.glb')))&&
+    hash(await readFile(join(game,'sources/sign.glb')))===good&&receipt.source==='sources/sign.glb'&&receipt.sha256===hash(await readFile(join(game,'assets/sign.glb')))&&
     (await entity('exhibit')).asset==='assets/sign.glb'
 })
 await test('conflict',async()=>{
@@ -138,7 +139,7 @@ for(const [name,steps] of Object.entries(routes))await test(name,async()=>{
   return r.passed&&r.revision.buildStatus==='matching'
 })
 if(built){
-  await save('game/tour.json',tour)
+  await save('tour.json',tour)
   try{
     const r=await runRoute(game,tour,{renderer:'webgl2',trace:false})
     evidence.tour={passed:r.passed,report:r.report,failure:r.failure}
@@ -149,7 +150,7 @@ const stable=clean()&&revision===await sourceRevision(game)
 const count=Object.values(checks).filter(Boolean).length
 const report={...trial,finished:finished.toISOString(),elapsedSeconds:(finished-Date.parse(trial.started))/1000,
   metrics,wrapperCalls:calls,totalCalls:metrics.otherCalls===null?null:calls+metrics.otherCalls,
-  gameRevision:revision,stable,checks,count,total:10,technicalPass:stable&&count>=9&&built,
+  gameRevision:revision,stable,checks,count,total:10,technicalPass:stable&&count>=9&&built&&evidence.tour?.passed===true,
   independent:trial.kind==='independent',humanReview:null,evidence}
 await save('report.json',report,'wx')
 console.log(JSON.stringify(report))
