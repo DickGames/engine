@@ -26,6 +26,8 @@ fn contains(b: [f32; 4], [x, z]: [f32; 2]) -> bool {
     x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]
 }
 
+mod motor;
+pub use motor::{MotorSettings, MotorState, MotorStep};
 mod indexed;
 pub use indexed::{IndexedRamps, IndexedWalkSurface};
 
@@ -255,7 +257,7 @@ mod stair_tests {
 /// Vertical motion over a caller-supplied support surface, in metres and seconds.
 /// Feed one request per press. Keep the floor separate from the feet when
 /// resolving stacked surfaces. Reset to default on teleport.
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Flight {
     pub offset: f32,
     pub speed: f32,
