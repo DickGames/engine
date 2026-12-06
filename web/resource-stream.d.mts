@@ -2,6 +2,10 @@ export interface ResourceStream<K> {
   update(keys: Iterable<K>, now?: number, urgent?: ReadonlySet<K>): void;
   forget(key: K): void;
   dispose(): void;
+  readonly pressure: {
+    inFlight: number; transfers: number; staged: number; stagedCost: number;
+    blockedTransfer?: K; oversizedTransfer?: K; installElapsed: number; installOverrun: number;
+  };
   readonly stats: {cost: number; resident: number; pending: number};
 }
 export function resourceStream<K, V>(options: {
@@ -14,6 +18,9 @@ export function resourceStream<K, V>(options: {
   onError?(key: K, error: unknown): void;
   cost?(key: K): number;
   budget?: number;
+  transferSize?(key: K): number;
+  transferBudget?: number;
+  installMs?: number;
   externalResidency?: boolean;
   idleMs?: number;
   retryMs?: number;

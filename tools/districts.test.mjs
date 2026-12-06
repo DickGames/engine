@@ -277,3 +277,25 @@ test("group export is deterministic, survives corrupt cache and skips already in
   entities[1].asset=entities[0].asset;
   assert.equal((await bake()).groups,undefined);
 });
+
+test("district byte pressure serializes oversized support without losing the standing floor",async t=>{
+  const {build}=await fixture(t),world=await build("a","lamp");
+  const stream=districtStream(world,{transferBudget:1,limit:8,installs:8,
+    load:async k=>k,install:k=>k,unload(){},activate:()=>true,deactivate(){}});
+  t.after(()=>stream.dispose());
+  for(const id of ["west","east","west"]){
+    const previous=id==="west"?"east":"west";
+    const pinned=stream.canEnter(previous);
+    for(let i=0;i<8&&!stream.canEnter(id);i++){
+      const r=stream.update({support:[id]});
+      if(pinned)assert.ok(stream.canEnter(previous));
+      assert.ok(r.pressure.transfers<=1);
+      if(r.pressure.inFlight>1){
+        assert.equal(world.resources[r.pressure.oversizedTransfer].bytes,r.pressure.inFlight);
+      }
+      await flush();
+    }
+    assert.ok(stream.standOn(id));
+    stream.update({});
+  }
+});

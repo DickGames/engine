@@ -113,7 +113,7 @@ export function districtStream(manifest,options) {
   };
   let disposed=false,standing;
   const queue=resourceStream({...options,load,budget:Infinity,externalResidency:false,idleMs:0,
-    cost,
+    cost,transferSize:key=>world.resources[key].bytes,
     install(key,value) {
       const handle=install(key,value);
       if (handle===false) return false;
@@ -172,7 +172,7 @@ export function districtStream(manifest,options) {
     });
     const transferBytes=[...owners.keys()].reduce((n,k)=>n+world.resources[k].bytes,0);
     return {visuals,standing,transferBytes,ready:[...active],reserved,overBudget:Math.max(0,reserved-budget),skipped,
-      ...queue.stats,resources:Array.from(owners,([key,ids])=>({
+      ...queue.stats,pressure:queue.pressure,resources:Array.from(owners,([key,ids])=>({
         key,owners:[...ids],bytes:world.resources[key].bytes,estimatedBytes:cost(key),resident:resident.has(key)
       }))};
   }

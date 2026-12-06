@@ -4,13 +4,15 @@
 export function resourceStream({
   load, install, unload, discard, claim, onError, cost = () => 1, budget = Infinity,
   externalResidency = false, idleMs = 0, retryMs = 1000, timeoutMs = 45000, limit = 2, installs = 1,
+  transferSize = () => 0, transferBudget = Infinity, installMs = Infinity,
   clock = () => performance.now()
 }) {
-  if (!(budget >= 0 && idleMs >= 0 && retryMs >= 0 && timeoutMs >= 0) ||
+  if (!(transferBudget > 0 && installMs > 0 && budget >= 0 && idleMs >= 0 && retryMs >= 0 && timeoutMs >= 0) ||
       ![limit, installs].every(n => Number.isInteger(n) && n > 0))
     throw new RangeError('Invalid resource limits')
   const resident = new Map(), pending = new Map(), retry = new Map()
-  let disposed = false
+  let disposed = false, inFlight = 0, transfers = 0, installElapsed = 0
+  let blockedTransfer, oversizedTransfer
 
   function forget(key) {
     retry.delete(key)
@@ -31,9 +33,12 @@ export function resourceStream({
     onError?.(key, error)
   }
 
-  async function start(key) {
+  async function start(key, bytes, size) {
     const controller = new AbortController()
-    const job = {controller, ready:false}
+    const job = {controller, ready:false, size, bytes}
+    inFlight += bytes
+    transfers++
+    if (bytes > transferBudget) oversizedTransfer = key
     pending.set(key, job)
     if (timeoutMs) job.timer = setTimeout(() => fail(key, job, Error('Resource timed out')), timeoutMs)
     try {
@@ -44,6 +49,11 @@ export function resourceStream({
       job.ready = true
     } catch (error) {
       fail(key, job, error)
+    } finally {
+      // Aborting a request does not necessarily release its buffers immediately.
+      inFlight -= bytes
+      transfers--
+      if (bytes > transferBudget) oversizedTransfer = undefined
     }
   }
 
@@ -77,11 +87,14 @@ export function resourceStream({
       else reserved += size
     }
 
+    installElapsed = 0
+    blockedTransfer = undefined
     let remaining = installs
     for (const [key, size] of wanted) {
       const job = pending.get(key)
       if (!job?.ready) continue
-      if (claim && !claim()) break
+      if (installElapsed >= installMs || (claim && !claim())) break
+      const began = clock()
       try {
         // A rejected install may become possible after another page is evicted.
         const accepted = install(key, job.value) !== false
@@ -93,6 +106,7 @@ export function resourceStream({
       } catch (error) {
         fail(key, job, error)
       }
+      installElapsed += Math.max(0, clock() - began)
       if (!--remaining) break
     }
     // Reserve transfer slots for missing support before speculative work.
@@ -111,8 +125,26 @@ export function resourceStream({
     for (const key of wanted.keys()) {
       if (disposed || pending.size >= limit) break
       if (resident.has(key) || pending.has(key) || retry.get(key) > now) continue
+      const bytes = transferSize(key)
+      if (!Number.isSafeInteger(bytes) || bytes < 0) throw new RangeError('Invalid transfer size')
+      // Preserve ordering and allow one oversized asset alone to ensure progress.
+      if (transfers && inFlight + bytes > transferBudget) {
+        if (urgent?.has(key)) {
+          // Count only jobs that will still occupy bytes after prior aborts settle.
+          const live = [...pending].filter(([,job]) => !job.ready)
+          let held = live.reduce((n,[,job]) => n + job.bytes, 0)
+          for (const [other,job] of live.reverse()) {
+            if (held + bytes <= transferBudget) break
+            if (urgent.has(other) || (!job.bytes && bytes <= transferBudget)) continue
+            held -= job.bytes
+            forget(other)
+          }
+        }
+        blockedTransfer = key
+        break
+      }
       retry.delete(key)
-      start(key)
+      start(key, bytes, wanted.get(key))
     }
   }
 
@@ -125,6 +157,15 @@ export function resourceStream({
 
   return {
     update, forget, dispose,
+    get pressure() {
+      let staged = 0, stagedCost = 0
+      for (const job of pending.values()) if (job.ready) {
+        staged++
+        stagedCost += job.size
+      }
+      return {inFlight, transfers, staged, stagedCost, blockedTransfer, oversizedTransfer,
+        installElapsed, installOverrun:Math.max(0, installElapsed - installMs)}
+    },
     get stats() {
       let cost = 0
       for (const entry of resident.values()) cost += entry.size

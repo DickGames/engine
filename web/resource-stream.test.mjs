@@ -99,3 +99,65 @@ test('urgent keys win a tight budget and uninstalled decoded values are released
   assert.deepEqual(unloaded,['floor'])
   assert.deepEqual(discarded,['rejected','cancelled'])
 })
+
+test('cancelled transfers retain their byte reservation until settled, oversized support runs alone',async()=>{
+  const jobs=[],discarded=[],installed=[]
+  const q=resourceStream({limit:4,timeoutMs:0,transferBudget:10,transferSize:k=>k,
+    cost:k=>2*k,load:(k,signal)=>new Promise(resolve=>jobs.push({k,signal,resolve})),
+    install:k=>installed.push(k),discard:k=>discarded.push(k)})
+  q.update([6,4,1])
+  assert.equal(q.pressure.inFlight,10)
+  assert.equal(q.pressure.blockedTransfer,1)
+  q.update([12,1],0,new Set([12]))
+  assert.ok(jobs.every(j=>j.signal.aborted))
+  assert.equal(q.pressure.inFlight,10)
+  jobs.forEach(j=>j.resolve(j.k))
+  await Promise.resolve()
+  q.update([12,1])
+  assert.deepEqual(discarded,[6,4])
+  assert.equal(q.pressure.oversizedTransfer,12)
+  assert.equal(q.pressure.transfers,1)
+  jobs[2].resolve(12)
+  await Promise.resolve()
+  assert.equal(q.pressure.stagedCost,24)
+  assert.equal(q.pressure.inFlight,0)
+  q.update([12,1])
+  assert.deepEqual(installed,[12])
+  assert.equal(q.pressure.inFlight,1)
+  q.dispose()
+  jobs[3].resolve(1)
+})
+
+test('one expensive synchronous install reports its overrun and defers remaining work',async()=>{
+  let now=0
+  const q=resourceStream({clock:()=>now,installMs:2,installs:5,load:async k=>k,
+    install:()=>{now+=3}})
+  q.update(['a','b'])
+  await Promise.resolve()
+  q.update(['a','b'])
+  assert.equal(q.pressure.installOverrun,1)
+  assert.equal(q.pressure.staged,1)
+  q.update(['a','b'])
+  assert.equal(q.stats.resident,2)
+  q.dispose()
+})
+
+test('urgent floor reclaims only the necessary speculative bytes even with free slots',async()=>{
+  const jobs=new Map()
+  const q=resourceStream({limit:5,timeoutMs:0,transferBudget:10,transferSize:()=>5,
+    load:(k,signal)=>new Promise(resolve=>jobs.set(k,{resolve,signal})),install:()=>true})
+  q.update(['near','far'])
+  const tick=()=>q.update(['near','far','floor'],0,new Set(['floor']))
+  tick()
+  tick()
+  assert.ok(jobs.get('far').signal.aborted)
+  assert.ok(!jobs.get('near').signal.aborted)
+  assert.ok(!jobs.has('floor'))
+  jobs.get('far').resolve()
+  await Promise.resolve()
+  tick()
+  assert.ok(jobs.has('floor'))
+  assert.equal(q.pressure.inFlight,10)
+  q.dispose()
+  for(const j of jobs.values())j.resolve()
+})
