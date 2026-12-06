@@ -1,6 +1,8 @@
 //! Shared indexed forward renderer used by browser and native hosts.
 pub mod asset;
 mod crowd_quality;
+mod pose_points;
+pub use pose_points::PosePoint;
 mod model_cost;
 mod compact_vertices;
 mod rigid_bounds;
@@ -193,6 +195,7 @@ pub struct Renderer {
     shadow: Shadow,
     exposure: engine_embedded::environment::Exposure,
     crowd: crowd_quality::CrowdQuality,
+    points:pose_points::Points,
     palette_cache: Vec<Vec<Palette>>,
     palette_upload_bytes: usize,
     pose_scratch: asset::PoseScratch,
@@ -523,6 +526,7 @@ impl Renderer {
             white,
             shadow,
             crowd: Default::default(),
+            points:Default::default(),
             palette_cache: Vec::new(),
             palette_upload_bytes: 0,
             pose_scratch: Default::default(),
@@ -747,6 +751,8 @@ impl Renderer {
     pub fn clear_physics_debug(&mut self) {
         self.debug_lines = Default::default();
     }
+    pub fn set_pose_points(&mut self,points:HashMap<String,PosePoint>)->Result<(),String>{self.points.replace(points)}
+    pub fn pose_points(&self)->Option<&HashMap<String,Option<[f32;3]>>>{self.points.read()}
     /// Replace contact windows in render seconds. A window covers the entire outfit.
     pub fn set_pose_contacts(&mut self,windows:HashMap<String,Vec<[f32;2]>>)->Result<(),String>{
         self.crowd.contacts(windows)
@@ -827,6 +833,7 @@ impl Renderer {
         self.exposure = Default::default();
     }
     pub fn draw(&mut self, view: &TextureView, frame: &Frame, time: f32) -> Result<(), String> {
+        self.points.begin();
         let cam = &frame.camera;
         let eye = Vec3::from(cam.eye);
         let target = Vec3::from(cam.target);
@@ -942,6 +949,7 @@ impl Renderer {
                     &mut self.pose_scratch,&e.id,key,sk,e.animation.as_deref(),
                     &e.animation_layers,time,eye.distance(Vec3::from(e.position)),
                 )?;
+                self.points.record(&e.id,world,Some((poses,&sk.order)));
                 for &i in &sk.order {
                     let node = sk.nodes[i];
                     if let Some(mi) = node.mesh {
@@ -967,6 +975,7 @@ impl Renderer {
                     }
                 }
             } else {
+                self.points.record(&e.id,world,None);
                 append(0, world, 0, true,None);
             }
             let cost=&mut self.costs[model.cost_slot];
@@ -1213,6 +1222,7 @@ impl Renderer {
         if let Some(i) = timing {
             self.timer.as_ref().unwrap().submitted(i)
         }
+        self.points.finish();
         Ok(())
     }
 }

@@ -165,6 +165,11 @@ mod web {
                 near,far,hysteresis,middle_hz,far_hz,far_shadows,
             }).map_err(|e|JsValue::from_str(&e))
         }
+        pub fn set_pose_points(&mut self,json:&str)->Result<(),JsValue>{
+            let points=serde_json::from_str(json).map_err(|e|JsValue::from_str(&e.to_string()))?;
+            self.render.set_pose_points(points).map_err(|e|JsValue::from_str(&e))
+        }
+        pub fn pose_points(&self)->String{serde_json::to_string(&self.render.pose_points()).unwrap()}
         pub fn set_pose_contacts(&mut self,windows_json:&str)->Result<(),JsValue>{
             let windows=serde_json::from_str(windows_json).map_err(|e|JsValue::from_str(&e.to_string()))?;
             self.render.set_pose_contacts(windows).map_err(|e|JsValue::from_str(&e))

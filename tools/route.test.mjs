@@ -136,3 +136,18 @@ test("native host failures retain the completed part of a batch",async()=>{
   assert.equal(r.failure.lastCompletedTick,3);
   assert.equal(r.frames[0].tick,3);
 });
+
+test("pose distances include depth, reject missing points and stop at the failed capture",async()=>{
+  const check={from:{entity:"actor",node:9,offset:[0,-.2,0]},to:{entity:"handle"},max:.01};
+  for(const z of [0,.12,null]){
+    const s=fixture();
+    s.setPosePoints=p=>assert.deepEqual(p,{"0-0a":check.from,"0-0b":check.to});
+    s.posePoints=()=>({"0-0a":[1,2,0],"0-0b":z===null?null:[1,2,z]});
+    const result=await inspectRoute(s,[{ticks:3,distances:[check]},{ticks:1}],save);
+    assert.equal(result.passed,z===0);
+    assert.equal(result.distances[0].actual,z);
+    assert.equal(result.tick,z===0?4:3);
+    if(z!==0)assert.equal(result.failure.missing,z===null);
+  }
+  await assert.rejects(inspectRoute(fixture(),[{ticks:1,distances:[{...check,max:-1}]}],save),/Invalid route distance/);
+});

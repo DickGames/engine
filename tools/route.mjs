@@ -5,15 +5,25 @@ import { normalizeInput, preview } from "./preview.mjs";
 import { atomicWrite, projectPath } from "./files.mjs";
 import { builtRevision, revisionStatus } from "./revisions.mjs";
 
+function validPoint(p){
+  return p&&typeof p.entity==="string"&&p.entity.length>0&&
+    Object.keys(p).every(k=>["entity","node","offset"].includes(k))&&
+    (p.node===undefined||Number.isSafeInteger(p.node)&&p.node>=0)&&
+    (p.offset===undefined||Array.isArray(p.offset)&&p.offset.length===3&&p.offset.every(Number.isFinite));
+}
 function validate(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length > 512) throw Error("Expected 1..512 route steps");
   for (const s of steps) {
     if (!Number.isInteger(s.ticks) || s.ticks < 1 || s.ticks > 3600 ||
-        Object.keys(s).some(k=>!["ticks","input","walk","checks","capture","district","camera","includeUI"].includes(k)) ||
+        Object.keys(s).some(k=>!["ticks","input","walk","checks","distances","capture","district","camera","includeUI"].includes(k)) ||
         (s.district !== undefined && (typeof s.district!=="string" || !s.district.length)) ||
         (s.includeUI !== undefined && typeof s.includeUI!=="boolean") ||
         (s.capture !== undefined && typeof s.capture !== "boolean") ||
         (s.checks !== undefined && !Array.isArray(s.checks))) throw Error("Invalid route step");
+    if(s.distances!==undefined&&(!Array.isArray(s.distances)||s.distances.some(d=>
+      !validPoint(d?.from)||!validPoint(d?.to)||Object.keys(d).some(k=>!["from","to","min","max"].includes(k))||
+      (d.min===undefined&&d.max===undefined)||[d.min,d.max].some(v=>v!==undefined&&(!Number.isFinite(v)||v<0))||
+      d.min>d.max)))throw Error("Invalid route distance");
     if (s.camera!=null) {
       const {eye,target,fov=50}=s.camera;
       if (![eye,target].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) ||
@@ -38,7 +48,13 @@ function validate(steps) {
 
 export async function inspectRoute(session, steps, save, checkpoint) {
   validate(steps);
-  const frames=[],walks=[];
+  const frames=[],walks=[],distances=[];
+  const points={};
+  steps.forEach((s,i)=>s.distances?.forEach((d,j)=>{
+    points[i+"-"+j+"a"]=d.from;
+    points[i+"-"+j+"b"]=d.to;
+  }));
+  if(Object.keys(points).length)await session.setPosePoints(points);
   let tick=0;
   for (const [index,s] of steps.entries()) {
     session.input(s.input ?? {});
@@ -54,6 +70,19 @@ export async function inspectRoute(session, steps, save, checkpoint) {
       } else {
         state=await session.step(s.ticks);
         tick+=s.ticks;
+      }
+      if(!failure&&s.distances?.length){
+        const positions=await session.posePoints();
+        for(const [j,check] of s.distances.entries()){
+          const from=positions?.[index+"-"+j+"a"]??null,to=positions?.[index+"-"+j+"b"]??null;
+          const actual=from&&to?Math.hypot(...from.map((v,k)=>v-to[k])):null;
+          const measurement={index,tick,check,from,to,actual};
+          distances.push(measurement);
+          if(!Number.isFinite(actual)||actual<(check.min??0)||actual>(check.max??Infinity)){
+            failure={distance:measurement,missing:actual===null};
+            break;
+          }
+        }
       }
       if (session.errors.length) failure={errors:session.errors.slice(0,5)};
     } catch (error) {
@@ -73,9 +102,9 @@ export async function inspectRoute(session, steps, save, checkpoint) {
     }
     if (failure || s.capture || index===steps.length-1)
       frames.push({index,tick,path:await save(index,await session.capture(s.includeUI ?? false))});
-    if (failure) return {passed:false,index,tick,failure,frames,...(walks.length?{walks}:{})};
+    if (failure) return {passed:false,index,tick,failure,frames,...(distances.length?{distances}:{}),...(walks.length?{walks}:{})};
   }
-  return {passed:true,tick,frames,...(walks.length?{walks}:{})};
+  return {passed:true,tick,frames,...(distances.length?{distances}:{}),...(walks.length?{walks}:{})};
 }
 
 export async function runRoute(root,steps,options={}) {
@@ -86,6 +115,7 @@ export async function runRoute(root,steps,options={}) {
     await atomicWrite(await projectPath(root,path),data);
     return path;
   }
+  if(options.renderer==="native"&&steps.some(s=>s.distances?.length))throw Error("Pose distance checks require a browser route");
   if(options.renderer==="native")return (await import("./native-route.mjs")).nativeRoute(root,steps,options,save,inspectRoute);
   const running=await builtRevision(root);
   const {renderer,width,height,trace=true}=options;

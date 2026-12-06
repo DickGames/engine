@@ -31,7 +31,7 @@ export async function preview(
   project,
   { renderer = "auto", width = 960, height = 540, trace = false } = {},
 ) {
-  if (!["auto", "webgl2"].includes(renderer)) throw Error("Unknown renderer");
+  if (!["auto", "webgl2","webgpu"].includes(renderer)) throw Error("Unknown renderer");
   for (const size of [width, height])
     if (!Number.isInteger(size) || size < 1 || size > 4096)
       throw Error("Invalid viewport");
@@ -95,12 +95,18 @@ export async function preview(
     failStart = undefined;
     const failure = await page.evaluate(() => window.engineError);
     if (failure) throw Error(failure);
+    if(renderer==="webgpu"){
+      const backend=await page.evaluate(()=>window.engine.backend());
+      if(backend!=="BrowserWebGpu")throw Error("Requested WebGPU but received "+backend);
+    }
     let input = normalizeInput();
     return {
       page,
       url: server.url,
       memory: () => page.evaluate(() => window.engine.traceReport?.(true) ?? null),
       traceReport: () => page.evaluate(() => window.engine.traceReport?.() ?? null),
+      setPosePoints: points=>page.evaluate(p=>window.engine.setPosePoints(p),points),
+      posePoints: ()=>page.evaluate(()=>window.engine.posePoints()),
       characterOnFloor: actor=>page.evaluate(id=>window.engine.characterOnFloor?.(id)??null,actor),
       physicsRecording: enabled=>page.evaluate(enabled=>window.engine.setPhysicsDebug(enabled),enabled),
       actorSweeps: actor=>page.evaluate(actor=>{

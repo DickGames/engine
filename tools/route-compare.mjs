@@ -78,6 +78,7 @@ export async function compareRoutes(root, { before, after, changes = [] }) {
  @media(max-width:650px){div{grid-template-columns:1fr}}
  </style><h1>Route comparison</h1><p>${sameSteps ? "Same replay steps" : "Warning · Replay steps differ"} · ${paired} of ${keys.length} captures paired by step and tick</p>
  <div>${status(a, "Before")}${status(b, "After")}</div>${rows}
+ ${a.report.distances||b.report.distances?"<h2>Measured distances (m)</h2><div>"+[a,b].map(x=>"<pre>"+pretty(x.report.distances??[])+"</pre>").join("")+"</div>":""}
  <h2>Supplied changes</h2>${changes.length ? "<pre>" + pretty(changes) + "</pre>" : "<p>No change list supplied</p>"}
  <details><summary>Replay inputs and revisions</summary><pre>${pretty([a, b].map((x) => ({ revision: x.report.revision, options: { ...x.report.options, trace: Boolean(x.report.options?.trace) }, steps: x.steps })))}</pre></details></html>`;
   const path = "captures/comparison-" + randomUUID() + ".html";

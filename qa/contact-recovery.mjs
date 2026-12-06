@@ -17,11 +17,13 @@ try {
       engine.setCrowd({ ada: false, lev: false }, { near: 0.1, far: 0.2 });
       engine.setPoseSmoothing(true);
       engine.setPoseContactLead(2);
+      engine.setPosePoints({hand:{entity:"ada",node:9,offset:[0,-.2,0]}});
       engine.setPoseContacts({ ada: [[0, 10]] });
     });
     const count = () =>
       page.evaluate(() => {
         engine.step(1 / 60, {});
+        if(!engine.posePoints()?.hand?.every(Number.isFinite))throw Error("Missing tracked hand");
         return engine.stats().graphics.contactSamples;
       });
     async function restore() {

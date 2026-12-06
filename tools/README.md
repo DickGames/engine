@@ -431,6 +431,23 @@ It can change trajectories and computational cost. Keep the same settings
 for replay producers and consumers. Check your own scenes against the
 [paired route examples](../qa/results/engine-2026-12-06/native-route/README.md).
 
+### Check rendered distances
+
+CLI route and MCP game_route accept `distances` on browser steps. For example,
+this Switchpost step checks the right hand against the other actor's origin.
+
+```json
+[{"ticks":3,"distances":[{"from":{"entity":"ada","node":9,"offset":[0,-0.2,0]},"to":{"entity":"lev"},"min":7,"max":8}]}]
+```
+
+Each endpoint uses a glTF node index or the entity transform when omitted.
+Offsets are local XYZ before scaling. At the end of the step, the report records
+both world positions and their Euclidean distance in metres. Supply at least
+one inclusive bound. Missing points fail the check and trigger a capture.
+Split the route into steps to check several moments. Native routes currently
+reject this check. For browser previews and routes select `webgpu` to require
+that backend, `webgl2` to request WebGL2 or `auto` for automatic selection.
+
 ### Compare two route runs
 
 Pass the relative `report` paths from two game_route calls to MCP

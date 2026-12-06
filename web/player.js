@@ -41,7 +41,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   let graphicsState="ready", graphicsEpoch=0, restores=0, recoveryError=null;
   let reflections=options.reflections!==false, lightmap=options.lightmap!==false,
     incremental=options.incrementalUploads!==false, smoothing=!!options.poseSmoothing, crowd;
-  let poseContacts,contactLead=0;
+  let poseContacts,posePoints,contactLead=0;
   const samples=options.samples ?? Number(new URLSearchParams(location.search).get("samples") ?? 1);
   function configureViewer(){
     viewer.set_reflections(reflections);
@@ -49,6 +49,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     viewer.set_incremental_uploads(incremental);
     if(smoothing)viewer.set_pose_smoothing(true);
     if(crowd)viewer.set_crowd(...crowd);
+    if(posePoints)viewer.set_pose_points(posePoints);
     if(contactLead)viewer.set_pose_contact_lead(contactLead);
     if(poseContacts)viewer.set_pose_contacts(poseContacts);
     if(inspectionCamera)viewer.inspection_camera(JSON.stringify(inspectionCamera));
@@ -969,6 +970,12 @@ export async function startGame(canvas, sceneURL, options = {}) {
         }
         crowd=args;
       },
+      setPosePoints(points) {
+        const json=JSON.stringify(points);
+        viewer.set_pose_points(json);
+        posePoints=json;
+      },
+      posePoints:()=>JSON.parse(viewer.pose_points()),
       setPoseContactLead(seconds) {
         if(!Number.isFinite(seconds)||seconds<0)throw Error("Expected finite nonnegative contact lead");
         viewer.set_pose_contact_lead(seconds);
