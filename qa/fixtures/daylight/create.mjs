@@ -67,6 +67,12 @@ if(process.argv.includes("--reflection-pair")){
 if(process.argv.includes("--atlas")||process.argv.includes("--dense-atlas"))await (await import("../../../tools/atlas-fixture.mjs")).atlasFixture(root,scene,process.argv.includes("--dense-atlas"));
 if(process.argv.includes("--shared-hdr"))await (await import("../../../tools/hdr-fixture.mjs")).addSharedHDR(root,scene);
 if(process.argv.includes("--directional"))scene.lighting.environment.directional=true;
+if(process.argv.includes("--window-probe")){
+ const zones=scene.lighting.environment.zones,window=structuredClone(zones[0]);
+ Object.assign(window,{min:[1.85,.8,-1.4],max:[2.85,2,-.5],fade:.5});
+ window.bake.position=[2.25,1.22,-.95];
+ zones.push(window);
+}
 const seat={version:1,entities:[
   {id:"seat",position:[0,0.23,0],scale:[0.45,0.46,0.45],color:[...teal,1],
    components:{actions:{sit:{approach:[-1,0.5,0],reach:0.8,

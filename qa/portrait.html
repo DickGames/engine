@@ -1,0 +1,13 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Свет у окна</title>
+<style>body{margin:2em auto;max-width:640px;background:#172129;color:#fff;font:16px system-ui}canvas{width:100%}pre{white-space:pre-wrap}button,input{min-height:44px;font:inherit}button{padding:0 .8em;margin:.2em;border:0;border-radius:.45em}button[aria-pressed=true]{background:#97e7cc}input{width:100%}</style>
+<h1>Свет у окна</h1><canvas width="640" height="480"></canvas>
+<section hidden>
+<div><button data-mode="legacy">Две полусферы</button><button data-mode="room">Свет комнаты</button><button data-mode="window">Свет у окна</button></div>
+<label>Поворот у окна<input id="yaw" type="range" min="-60" max="60" value="0"></label>
+<label>Выход из комнаты<input id="step" type="range" min="0" max="60" value="0"></label>
+<button id="save">Сохранить замеры</button>
+</section>
+<p>Идёт проверка. Оставьте страницу открытой.</p><pre></pre>
+<script type="module" src="./portrait.mjs"></script></html>

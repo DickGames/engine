@@ -1,10 +1,14 @@
 """Original articulated observatory uniform; rebuild with Python's standard library."""
+import argparse
 import json
 import math
 import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument("--portrait", type=Path, help="Write an unmasked lighting test variant here")
+portrait = parser.parse_args().portrait
 nodes = [{"name": "Surveyor", "mesh": 0, "skin": 0}]
 bones, origins, joints = {}, {}, []
 positions, normals, colors, joint_ids, weights, indices = [], [], [], [], [], []
@@ -59,11 +63,27 @@ capsule("hips",(0,0,0),.16,.22,.145,rubber)
 solid("chest",(0,0,0),[(-.05,.19,.14),(.025,.235,.18),(.27,.25,.17),(.33,.16,.12)],uniform)
 capsule("chest",(0,.13,-.15),.28,.15,.09,rubber)
 capsule("chest",(0,.19,.161),.06,.10,.026,trim)
-capsule("head",(0,.072,0),.31,.212,.197,uniform)
-capsule("head",(0,.05,.145),.135,.169,.088,lens)
-capsule("head",(-.068,.059,.219),.026,.043,.014,(.85,1.,1.))
-capsule("head",(.069,.059,.219),.026,.043,.014,(.85,1.,1.))
-solid("head",(0,.19,0),[(-.019,.222,.216),(.01,.222,.216),(.033,.191,.186)],trim)
+if portrait:
+    # Use the same head joint and Walk clip. Flat cheek facets provide
+    # repeatable world normals for comparing light from opposite sides.
+    skin=(.62,.29,.16); hair=(.055,.023,.018)
+    solid("head",(0,0,0),[(-.086,.061,.09),(-.044,.119,.126),(.05,.152,.144),
+        (.15,.149,.141),(.205,.103,.108)],skin,16)
+    solid("head",(0,0,-.018),[(.144,.158,.161),(.183,.17,.167),
+        (.226,.135,.133),(.255,.065,.072)],hair,16)
+    capsule("head",(0,.016,.144),.055,.019,.023,(.56,.235,.13))
+    capsule("head",(0,-.026,.132),.009,.037,.006,(.23,.052,.042))
+    for sign in (-1,1):
+        capsule("head",(sign*.145,.036,0),.064,.022,.023,skin)
+        capsule("head",(sign*.056,.063,.134),.034,.019,.012,hair)
+        capsule("head",(sign*.056-.004,.07,.145),.007,.004,.003,(1.,.92,.8))
+        capsule("head",(sign*.056,.102,.133),.012,.033,.009,hair)
+else:
+    capsule("head",(0,.072,0),.31,.212,.197,uniform)
+    capsule("head",(0,.05,.145),.135,.169,.088,lens)
+    capsule("head",(-.068,.059,.219),.026,.043,.014,(.85,1.,1.))
+    capsule("head",(.069,.059,.219),.026,.043,.014,(.85,1.,1.))
+    solid("head",(0,.19,0),[(-.019,.222,.216),(.01,.222,.216),(.033,.191,.186)],trim)
 for s in ("L","R"):
     capsule("upperArm"+s,(0,-.07,0),.236,.094,.09,uniform)
     capsule("forearm"+s,(0,-.077,0),.20,.084,.08,trim)
@@ -129,4 +149,4 @@ doc={"asset":{"version":"2.0","generator":"Observatory Watch asset generator"},"
      "animations":clips,"accessors":accessors,"bufferViews":views,"buffers":[{"byteLength":len(blob)}]}
 header=json.dumps(doc,separators=(",",":")).encode(); header+=b" "*(-len(header)%4)
 blob.extend(b"\0"*(-len(blob)%4))
-(ROOT/"assets/surveyor.glb").write_bytes(struct.pack("<4sII",b"glTF",2,28+len(header)+len(blob))+struct.pack("<I4s",len(header),b"JSON")+header+struct.pack("<I4s",len(blob),b"BIN\0")+blob)
+(portrait or ROOT/"assets/surveyor.glb").write_bytes(struct.pack("<4sII",b"glTF",2,28+len(header)+len(blob))+struct.pack("<I4s",len(header),b"JSON")+header+struct.pack("<I4s",len(blob),b"BIN\0")+blob)
