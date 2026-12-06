@@ -1,0 +1,106 @@
+{
+  "steps": [
+    {
+      "ticks": 150,
+      "checks": [
+        {
+          "entity": "player",
+          "path": [
+            "position",
+            "2"
+          ],
+          "max": -1
+        }
+      ]
+    }
+  ],
+  "area": {
+    "min": [
+      -0.31,
+      0.18,
+      -2
+    ],
+    "max": [
+      0.31,
+      0.78,
+      3
+    ]
+  },
+  "hits": [
+    {
+      "id": "west/chair",
+      "bounds": {
+        "min": [
+          -0.38,
+          0,
+          -0.38
+        ],
+        "max": [
+          0.38,
+          0.64,
+          0.38
+        ]
+      },
+      "visible": true,
+      "asset": null,
+      "body": "fixed"
+    },
+    {
+      "id": "west/back",
+      "bounds": {
+        "min": [
+          -0.38,
+          0.64,
+          0.26
+        ],
+        "max": [
+          0.38,
+          1.08,
+          0.38
+        ]
+      },
+      "visible": true,
+      "asset": null,
+      "body": "fixed"
+    }
+  ],
+  "operations": [
+    {
+      "op": "override",
+      "id": "west",
+      "entity": "chair",
+      "values": {
+        "position": [
+          -1.5,
+          0.32,
+          -1
+        ]
+      }
+    },
+    {
+      "op": "override",
+      "id": "west",
+      "entity": "back",
+      "values": {
+        "position": [
+          -1.5,
+          0.86,
+          -0.6799999999999999
+        ]
+      }
+    }
+  ],
+  "blocked": {
+    "check": {
+      "entity": "player",
+      "path": [
+        "position",
+        "2"
+      ],
+      "max": -1
+    },
+    "actual": 0.675955593585968,
+    "missing": false
+  },
+  "clear": true
+}
