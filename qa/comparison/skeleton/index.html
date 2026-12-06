@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>*{margin:0}</style>
+<canvas width="960" height="540"></canvas>
+<script type="module">
+const params=new URLSearchParams(location.search),n=Number(params.get('n'))
+const canvas=document.querySelector('canvas')
+const cols=n===1?1:Math.ceil(Math.sqrt(n*1.6)),rows=Math.ceil(n/cols)
+const z=Math.max(rows*2.5,cols*2*9/16)/(2*Math.tan(25*Math.PI/180))
+const positions=Array.from({length:n},(_,i)=>[(i%cols-(cols-1)/2)*2,((rows-1)/2-Math.floor(i/cols))*2.5-1,0])
+let render
+if(params.get('engine')==='engine'){
+ const {default:init,Viewer}=await import('/sdk/game_viewer.js')
+ await init()
+ const viewer=await Viewer.create(canvas,true)
+ viewer.install_glb('actor',new Uint8Array(await (await fetch('/assets/surveyor.glb')).arrayBuffer()))
+ const entities=positions.map((position,i)=>({id:String(i),position,shape:'mesh',asset:'actor',
+   animation_layers:[{clip:'Wave',time:0,weight:1,looping:true}]}))
+ const camera={eye:[0,0,z],target:[0,0,0],fov:50}
+ render=t=>{
+   for(const e of entities)e.animation_layers[0].time=t
+   viewer.render(JSON.stringify({version:1,tick:window.frame,camera,entities,hud:{}}),t)
+ }
+}else{
+ const p=await import('/pc/playcanvas.min.mjs')
+ const app=new p.Application(canvas,{graphicsDevice:new p.WebglGraphicsDevice(canvas,{antialias:false})})
+ const camera=new p.Entity()
+ camera.addComponent('camera',{fov:50})
+ camera.setPosition(0,0,z)
+ app.root.addChild(camera)
+ const light=new p.Entity()
+ light.addComponent('light',{type:'directional'})
+ light.setEulerAngles(55,25,0)
+ app.root.addChild(light)
+ app.scene.ambientLight=new p.Color(.55,.55,.55)
+ const asset=await new Promise((ok,bad)=>app.assets.loadFromUrl('/assets/surveyor.glb','container',(err,a)=>err?bad(err):ok(a)))
+ const clip=asset.resource.animations.map(a=>a.resource).find(a=>a.name==='Wave')
+ if(!clip)throw Error('Missing Wave')
+ const actors=positions.map(position=>{
+   const actor=asset.resource.instantiateRenderEntity()
+   actor.setPosition(...position)
+   app.root.addChild(actor)
+   actor.addComponent('anim',{activate:true})
+   actor.anim.assignAnimation('Wave',clip)
+   actor.anim.baseLayer.play('Wave')
+   actor.anim.speed=0
+   return actor
+ })
+ render=t=>{
+   for(const actor of actors)actor.anim.baseLayer.activeStateCurrentTime=t
+   app.update(1/60)
+   app.render()
+ }
+}
+window.done=window.frame=-1
+window.draw=t=>{window.frame++;render(t);window.done=window.frame}
+window.actors=n
+</script>
