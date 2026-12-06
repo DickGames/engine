@@ -163,3 +163,34 @@ fn carrier_motion_and_respawn_do_not_create_false_locomotion_transitions() {
     game.world.spawn(reborn).unwrap();
     assert_eq!(driver.apply(&mut game.world, "body", ride).unwrap(), Idle);
 }
+
+#[test]
+fn manual_clip_interpolates_committed_ticks_in_both_directions_then_holds() {
+    let mut body = actor();
+    body["animator"]["states"]["idle"]["speed"] = json!(0);
+    let mut game =
+        Runtime::<Game>::from_json(&json!({"version":1,"entities":[body]}).to_string()).unwrap();
+    let displayed = |g: &Runtime<Game>| {
+        let frame: Value = serde_json::from_str(&g.render_frame_json()).unwrap();
+        frame["entities"][0]["animation_layers"][0]["time"]
+            .as_f64()
+            .unwrap()
+    };
+    game.world.seek_animation("body", 0.2).unwrap();
+    game.step(1.5 / 60., Input::default());
+    game.world.seek_animation("body", 0.4).unwrap();
+    game.world.seek_animation("body", 0.8).unwrap();
+    assert!((displayed(&game) - 0.5).abs() < 1e-5);
+    assert!((layers(&game, "body")[0]["time"].as_f64().unwrap() - 0.8).abs() < 1e-5);
+    game.step(1. / 60., Input::default());
+    game.world.seek_animation("body", 0.).unwrap();
+    assert!((displayed(&game) - 0.4).abs() < 1e-5);
+    game.step(1. / 60., Input::default());
+    assert_eq!(displayed(&game), 0.);
+    for t in [-1., f32::NAN, f32::INFINITY] {
+        assert!(game.world.seek_animation("body", t).is_err());
+    }
+    game.world.set_animation_state("body", "walk").unwrap();
+    assert!(game.world.seek_animation("body", 1.).is_err());
+    assert!(game.world.seek_animation("missing", 0.).is_err());
+}
