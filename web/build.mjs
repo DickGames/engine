@@ -11,10 +11,12 @@ const destination = resolve(out);
 const env = {...process.env, PATH:[join(homedir(),'.cargo','bin'),process.env.PATH].join(delimiter)};
 const cargo = env.CARGO || 'cargo';
 const cwd = sdk;
+const profile = env.ENGINE_VIEWER_PROFILE ?? 'web-viewer';
+if (!['release','web-viewer'].includes(profile)) throw Error('ENGINE_VIEWER_PROFILE must be release or web-viewer');
 await mkdir(destination,{recursive:true});
-await run(cargo,['+stable','build','--locked','--release','--target','wasm32-unknown-unknown','-p','engine-viewer','--lib','--no-default-features'],{cwd,env});
+await run(cargo,['+stable','build','--locked','--profile',profile,'--target','wasm32-unknown-unknown','-p','engine-viewer','--lib','--no-default-features'],{cwd,env});
 const metadata = JSON.parse(await run(cargo,['+stable','metadata','--no-deps','--format-version','1'],{cwd,env,quiet:true}));
-const wasm = join(metadata.target_directory,'wasm32-unknown-unknown','release','game_viewer.wasm');
+const wasm = join(metadata.target_directory,'wasm32-unknown-unknown',profile,'game_viewer.wasm');
 await run(env.WASM_BINDGEN || 'wasm-bindgen',['--target','web','--out-dir',destination,'--out-name','game_viewer',wasm],{cwd,env});
 for(const file of ['adaptive-profile.mjs','diagnostics.js','player.js','player-ui.js','player-audio.mjs','ui-layout.mjs','save-slots.js','input-bindings.mjs']) await copyFile(join(sdk,'web',file),join(destination,file));
 

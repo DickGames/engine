@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "gzipLevel": 6,
+  "gzipBytes": {
+    "viewer": 1047223,
+    "game": 184030,
+    "player": 42063,
+    "total": 1273316
+  },
+  "limits": {
+    "viewer": 1150000
+  },
+  "files": [
+    {
+      "path": "game_viewer_bg.wasm",
+      "group": "viewer",
+      "bytes": 3251899,
+      "gzip": 1026652
+    },
+    {
+      "path": "game_bg.wasm",
+      "group": "game",
+      "bytes": 573865,
+      "gzip": 180689
+    },
+    {
+      "path": "game_viewer.js",
+      "group": "viewer",
+      "bytes": 134407,
+      "gzip": 20571
+    },
+    {
+      "path": "player.js",
+      "group": "player",
+      "bytes": 36365,
+      "gzip": 10754
+    },
+    {
+      "path": "msgpack/Decoder.mjs",
+      "group": "player",
+      "bytes": 24749,
+      "gzip": 4243
+    },
+    {
+      "path": "player-ui.js",
+      "group": "player",
+      "bytes": 11267,
+      "gzip": 3909
+    },
+    {
+      "path": "game.js",
+      "group": "game",
+      "bytes": 18790,
+      "gzip": 3341
+    },
+    {
+      "path": "ui-layout.mjs",
+      "group": "player",
+      "bytes": 9355,
+      "gzip": 3118
+    },
+    {
+      "path": "adaptive-profile.mjs",
+      "group": "player",
+      "bytes": 7683,
+      "gzip": 2891
+    },
+    {
+      "path": "msgpack/Encoder.mjs",
+      "group": "player",
+      "bytes": 15235,
+      "gzip": 2816
+    },
+    {
+      "path": "input-bindings.mjs",
+      "group": "player",
+      "bytes": 6271,
+      "gzip": 2103
+    },
+    {
+      "path": "diagnostics.js",
+      "group": "player",
+      "bytes": 4003,
+      "gzip": 1781
+    },
+    {
+      "path": "player-audio.mjs",
+      "group": "player",
+      "bytes": 4319,
+      "gzip": 1619
+    },
+    {
+      "path": "msgpack/utils/utf8.mjs",
+      "group": "player",
+      "bytes": 5858,
+      "gzip": 1337
+    },
+    {
+      "path": "msgpack/timestamp.mjs",
+      "group": "player",
+      "bytes": 3510,
+      "gzip": 1072
+    },
+    {
+      "path": "index.html",
+      "group": "player",
+      "bytes": 2017,
+      "gzip": 957
+    },
+    {
+      "path": "save-slots.js",
+      "group": "player",
+      "bytes": 2056,
+      "gzip": 954
+    },
+    {
+      "path": "msgpack/CachedKeyDecoder.mjs",
+      "group": "player",
+      "bytes": 2348,
+      "gzip": 849
+    },
+    {
+      "path": "msgpack/ExtensionCodec.mjs",
+      "group": "player",
+      "bytes": 2410,
+      "gzip": 710
+    },
+    {
+      "path": "msgpack/decode.mjs",
+      "group": "player",
+      "bytes": 1036,
+      "gzip": 380
+    },
+    {
+      "path": "msgpack/utils/int.mjs",
+      "group": "player",
+      "bytes": 985,
+      "gzip": 355
+    },
+    {
+      "path": "msgpack/utils/stream.mjs",
+      "group": "player",
+      "bytes": 692,
+      "gzip": 322
+    },
+    {
+      "path": "msgpack/decodeAsync.mjs",
+      "group": "player",
+      "bytes": 1268,
+      "gzip": 320
+    },
+    {
+      "path": "msgpack/encode.mjs",
+      "group": "player",
+      "bytes": 483,
+      "gzip": 318
+    },
+    {
+      "path": "msgpack/index.mjs",
+      "group": "player",
+      "bytes": 1049,
+      "gzip": 311
+    },
+    {
+      "path": "msgpack/utils/typedArrays.mjs",
+      "group": "player",
+      "bytes": 628,
+      "gzip": 272
+    },
+    {
+      "path": "msgpack/DecodeError.mjs",
+      "group": "player",
+      "bytes": 461,
+      "gzip": 259
+    },
+    {
+      "path": "msgpack/ExtData.mjs",
+      "group": "player",
+      "bytes": 265,
+      "gzip": 186
+    },
+    {
+      "path": "msgpack/utils/prettyByte.mjs",
+      "group": "player",
+      "bytes": 162,
+      "gzip": 160
+    },
+    {
+      "path": "msgpack/context.mjs",
+      "group": "player",
+      "bytes": 47,
+      "gzip": 67
+    }
+  ]
+}

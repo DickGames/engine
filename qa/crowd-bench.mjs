@@ -1,4 +1,4 @@
-// node qa/crowd-bench.mjs DIST OUTPUT_DIR [webgl2|webgpu] [frames]
+// node qa/crowd-bench.mjs DIST OUTPUT_DIR [webgl2|webgpu] [frames] [population]
 import {createRequire} from "node:module";
 import {mkdir,writeFile,readFile} from "node:fs/promises";
 import {join,resolve} from "node:path";
@@ -7,8 +7,9 @@ import {createHash} from "node:crypto";
 import {serveRoots} from "./http.mjs";
 import {populations,policies} from "./crowd-runner.mjs";
 const {chromium}=createRequire(new URL("../tools/package.json",import.meta.url))("playwright-core");
-const [dist,out,backend="webgl2",rawFrames="240"]=process.argv.slice(2);
+const [dist,out,backend="webgl2",rawFrames="240",only]=process.argv.slice(2);
 if (!dist || !out) throw Error("Pass built viewer directory and output directory");
+if(only!==undefined&&!populations.includes(Number(only)))throw Error("Unknown population");
 const frames=Number(rawFrames),qa=fileURLToPath(new URL("./",import.meta.url));
 const assets=resolve(qa,"../examples/switchpost/assets");
 const hash=async path=>createHash("sha256").update(await readFile(path)).digest("hex");
@@ -30,6 +31,7 @@ try {
     (process.platform==="darwin"?"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome":undefined),
     headless:true,ignoreDefaultArgs:["--enable-unsafe-swiftshader"]});
   for(const [index,count] of populations.entries()) {
+    if(only!==undefined&&count!==Number(only))continue;
     for(const policy of index%2 ? [...policies].reverse() : policies) {
       const name=[backend,count,policy].join("-");
       const page=await browser.newPage({viewport:{width:960,height:540}});

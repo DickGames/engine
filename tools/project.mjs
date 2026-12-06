@@ -1,3 +1,4 @@
+import { webSize } from "./web-size.mjs";
 import { sourceRevision } from "./revisions.mjs";
 import {
   copyFile,
@@ -177,6 +178,8 @@ export async function buildProject(path) {
     );
     const districts = await (await import("./districts.mjs")).bakeDistricts(root,stage,sceneEntries,dist);
     await exportPlayerUI(root, stage, sdk);
+    const sizes = await webSize(root, stage);
+    await atomicWrite(join(stage, "web-size.json"), JSON.stringify(sizes, null, 2) + "\n");
     if (inputs !== await sourceRevision(root)) throw Error("Project changed during build. Retry.");
     await atomicWrite(join(stage,"author-revision.txt"), inputs+"\n");
     await atomicWrite(join(stage, marker), "1\n");
@@ -191,7 +194,7 @@ export async function buildProject(path) {
       throw e;
     }
     if (previous) await rm(previous, { recursive: true, force: true });
-    return { project: root, dist, reimported: updated, compilation, districts };
+    return { project: root, dist, reimported: updated, compilation, districts, gzipBytes: sizes.gzipBytes };
   } finally {
     if (stage) await rm(stage, { recursive: true, force: true });
     await rm(lock, { recursive: true, force: true });

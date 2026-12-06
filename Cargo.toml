@@ -14,3 +14,11 @@ incremental = false
 [profile.release]
 opt-level = "s"
 strip = true
+
+# Keep cross-crate optimization isolated from native builds and game workspaces.
+[profile.web-viewer]
+opt-level = "z"
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
