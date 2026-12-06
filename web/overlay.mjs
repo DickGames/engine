@@ -49,7 +49,11 @@ export function overlayRenderer(canvas, Surface, invalidate, fail) {
     if(full)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
     else gl.texSubImage2D(gl.TEXTURE_2D,0,x,y,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
   }
-  function mesh(id,vertices,indices){
+  let scale=1
+  function mesh(id,vertices,indices,clip){
+    const [l,t,r,b]=Array.from(clip,v=>Math.round(v*scale))
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(l,canvas.height-b,Math.max(0,r-l),Math.max(0,b-t))
     gl.bindTexture(gl.TEXTURE_2D,textures[id])
     gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STREAM_DRAW)
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STREAM_DRAW)
@@ -86,6 +90,8 @@ export function overlayRenderer(canvas, Surface, invalidate, fail) {
       if(canvas.height!==y)canvas.height=y
       gl.viewport(0,0,x,y)
       gl.uniform2f(size,w,h)
+      scale=dpr
+      gl.disable(gl.SCISSOR_TEST)
       gl.clear(gl.COLOR_BUFFER_BIT)
       return JSON.parse(surface.draw(JSON.stringify(frame),dpr,atlas,mesh))
     },

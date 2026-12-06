@@ -1,5 +1,6 @@
 //! Portable overlay primitives. Hosts bind semantic controls to the returned
 //! logical hit rectangles and supply icons as premultiplied user textures.
+pub mod dialog;
 use egui::*;
 use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
@@ -53,6 +54,7 @@ pub struct Item {
     pub focus: bool,
     pub badge: String,
     pub dot: bool,
+    pub disabled: bool,
 }
 #[derive(Serialize)]
 pub struct Hit {

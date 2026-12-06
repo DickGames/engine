@@ -31,6 +31,8 @@ impl OverlaySurface {
         #[derive(Deserialize)]
         struct Frame {
             safe: [f32; 4],
+            dialog: Option<dialog::Dialog>,
+            size: Option<[f32; 2]>,
             #[serde(flatten)]
             overlay: Overlay,
         }
@@ -38,8 +40,10 @@ impl OverlaySurface {
             serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let [l, t, r, b] = frame.safe;
         let safe = Rect::from_min_max(pos2(l, t), pos2(r, b));
+        let bounds =
+            Rect::from_min_size(Pos2::ZERO, Vec2::from(frame.size.unwrap_or([r + l, b + t])));
         let mut input = RawInput {
-            screen_rect: Some(Rect::from_min_max(Pos2::ZERO, pos2(r + l, b + t))),
+            screen_rect: Some(bounds),
             ..Default::default()
         };
         input
@@ -48,9 +52,13 @@ impl OverlaySurface {
             .unwrap()
             .native_pixels_per_point = Some(scale);
         let mut hits = vec![];
-        let out = self
-            .0
-            .run(input, |ctx| hits = frame.overlay.show(ctx, safe));
+        let out = self.0.run(input, |ctx| {
+            hits = if let Some(d) = &frame.dialog {
+                d.show(ctx, &frame.overlay.theme, bounds, safe)
+            } else {
+                frame.overlay.show(ctx, safe)
+            }
+        });
         for (_, delta) in out.textures_delta.set {
             let ImageData::Color(image) = delta.image;
             let bytes: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
@@ -76,11 +84,15 @@ impl OverlaySurface {
                     data.extend([v.pos.x, v.pos.y, v.uv.x, v.uv.y]);
                     data.extend(v.color.to_array().map(|x| x as f32 / 255.));
                 }
-                mesh.call3(
+                let clip = prim.clip_rect.intersect(bounds);
+                mesh.call4(
                     &JsValue::NULL,
                     &id.into(),
                     &Float32Array::from(data.as_slice()),
                     &Uint32Array::from(m.indices.as_slice()),
+                    &Float32Array::from(
+                        [clip.left(), clip.top(), clip.right(), clip.bottom()].as_slice(),
+                    ),
                 )?;
             }
         }
