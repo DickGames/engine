@@ -23,6 +23,7 @@ import {
 } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { precompress, representation } from "./web-compression.mjs";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { atomicWrite, exists, inside, projectPath, run } from "./files.mjs";
@@ -179,6 +180,7 @@ export async function buildProject(path) {
     const districts = await (await import("./districts.mjs")).bakeDistricts(root,stage,sceneEntries,dist);
     await exportPlayerUI(root, stage, sdk);
     const sizes = await webSize(root, stage);
+    if (env.ENGINE_BROTLI === "1") await precompress(stage, sizes);
     await atomicWrite(join(stage, "web-size.json"), JSON.stringify(sizes, null, 2) + "\n");
     if (inputs !== await sourceRevision(root)) throw Error("Project changed during build. Retry.");
     await atomicWrite(join(stage,"author-revision.txt"), inputs+"\n");
@@ -194,7 +196,7 @@ export async function buildProject(path) {
       throw e;
     }
     if (previous) await rm(previous, { recursive: true, force: true });
-    return { project: root, dist, reimported: updated, compilation, districts, gzipBytes: sizes.gzipBytes };
+    return { project: root, dist, reimported: updated, compilation, districts, gzipBytes: sizes.gzipBytes, ...(sizes.brotliBytes ? {brotliBytes:sizes.brotliBytes} : {}) };
   } finally {
     if (stage) await rm(stage, { recursive: true, force: true });
     await rm(lock, { recursive: true, force: true });
@@ -289,13 +291,23 @@ export async function serve(dist, port = 0) {
       if (name.split("/").some((s) => s.startsWith(".")))
         throw Error("Invalid path");
       const path = await projectPath(root, name);
-      if (!(await stat(path)).isFile()) throw Error("Missing");
+      const info = await stat(path);
+      if (!info.isFile()) throw Error("Missing");
+      const variant = await representation(root, name, path, req.headers["accept-encoding"]);
+      if (!variant) {
+        res.writeHead(406, { Vary: "Accept-Encoding" }).end();
+        return;
+      }
+      const body = variant.body ?? (req.method === "HEAD" ? undefined : await readFile(path));
       res.writeHead(200, {
+        Vary: "Accept-Encoding",
+        "Content-Length": body?.length ?? info.size,
+        ...(variant.encoding ? { "Content-Encoding": variant.encoding } : {}),
         "Content-Type": types[extname(path)] || "application/octet-stream",
         "Cache-Control": "no-cache",
         "X-Content-Type-Options": "nosniff",
       });
-      res.end(req.method === "HEAD" ? undefined : await readFile(path));
+      res.end(req.method === "HEAD" ? undefined : body);
     } catch {
       if (!res.headersSent) res.writeHead(404);
       res.end();

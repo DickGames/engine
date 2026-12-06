@@ -1,0 +1,73 @@
+{
+  "chrome": "158.0.8127.108",
+  "gzipBytes": {
+    "viewer": 1079410,
+    "game": 189316,
+    "player": 49475,
+    "total": 1318201
+  },
+  "brotliBytes": {
+    "viewer": 817480,
+    "game": 147667,
+    "player": 42506,
+    "total": 1007653
+  },
+  "runs": [
+    {
+      "compressed": false,
+      "assets": [
+        {
+          "path": "game_viewer_bg.wasm",
+          "decoded": 3355525,
+          "encoded": 3355525,
+          "gzip": 1058627,
+          "sha256": "5aa128a8b0606ff8099890f17bb0b2e8c34c7a2f02de2125c550d5db640aa1ec"
+        },
+        {
+          "path": "game_viewer.js",
+          "decoded": 138639,
+          "encoded": 138639,
+          "gzip": 20783,
+          "sha256": "2ff1f215c1c10b4fd72bc6b6699c4588a301eb5fbff6e3a4a24bc6c110a74168"
+        }
+      ],
+      "trace": [
+        "40,76,205,241,",
+        280
+      ],
+      "images": [
+        "e9a2c9393ccb3dc34b9c0d86aa204840dbcd19add3c041b552fbe0aaa7b7c872",
+        "351c25be9e1ae7b2b1c5755c235b1a695f6ef2279c1d7ca8a79acfcdcc1e8a74",
+        "b14e02db875b791d338e1f680424494914d78a4b2495a17082a3f7ca15261ee4"
+      ]
+    },
+    {
+      "compressed": true,
+      "assets": [
+        {
+          "path": "game_viewer_bg.wasm",
+          "decoded": 3355525,
+          "encoded": 800527,
+          "gzip": 1058627,
+          "sha256": "5aa128a8b0606ff8099890f17bb0b2e8c34c7a2f02de2125c550d5db640aa1ec"
+        },
+        {
+          "path": "game_viewer.js",
+          "decoded": 138639,
+          "encoded": 16953,
+          "gzip": 20783,
+          "sha256": "2ff1f215c1c10b4fd72bc6b6699c4588a301eb5fbff6e3a4a24bc6c110a74168"
+        }
+      ],
+      "trace": [
+        "40,76,205,241,",
+        280
+      ],
+      "images": [
+        "e9a2c9393ccb3dc34b9c0d86aa204840dbcd19add3c041b552fbe0aaa7b7c872",
+        "351c25be9e1ae7b2b1c5755c235b1a695f6ef2279c1d7ca8a79acfcdcc1e8a74",
+        "b14e02db875b791d338e1f680424494914d78a4b2495a17082a3f7ca15261ee4"
+      ]
+    }
+  ]
+}

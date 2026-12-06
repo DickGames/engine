@@ -27,3 +27,40 @@ test('web code budgets include nested modules, exclude content and reject invali
     await assert.rejects(webSize(root,stage),/web-budget/)
   }
 })
+
+test('Brotli preview negotiates GET and HEAD and rejects stale or corrupt sidecars',async t=>{
+  const {serve}=await import('./project.mjs')
+  const {precompress}=await import('./web-compression.mjs')
+  const root=await mkdtemp(join(tmpdir(),'web-br-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const path=join(root,'game.wasm'),source='abc'.repeat(4096)
+  await writeFile(path,source)
+  const report={files:[{path:'game.wasm',group:'game'}]}
+  await precompress(root,report)
+  await writeFile(join(root,'web-size.json'),JSON.stringify(report))
+  assert.ok(report.brotliBytes.total<source.length)
+  await assert.rejects(precompress(root,report),/EEXIST/)
+  const site=await serve(root)
+  t.after(()=>site.stop())
+  const get=(encoding,method='GET')=>fetch(site.url+'/game.wasm',{method,headers:{'Accept-Encoding':encoding}})
+  for(const method of ['GET','HEAD']){
+    const r=await get('gzip, BR; q=1',method)
+    assert.equal(r.headers.get('content-type'),'application/wasm')
+    assert.equal(r.headers.get('vary'),'Accept-Encoding')
+    assert.equal(r.headers.get('content-encoding'),'br')
+    assert.equal(+r.headers.get('content-length'),report.brotliBytes.total)
+    assert.equal(await r.text(),method==='HEAD'?'':source)
+  }
+  for(const header of ['gzip','br;q=0, *;q=1','br;q=0.1, identity;q=1']){
+    const r=await get(header)
+    assert.equal(r.headers.get('content-encoding'),null)
+    assert.equal(await r.text(),source)
+  }
+  assert.equal((await get('identity;q=0')).status,406)
+  await writeFile(path,'changed')
+  assert.equal(await (await get('br')).text(),'changed')
+  await writeFile(path,source)
+  await writeFile(path+'.br',Buffer.alloc(report.brotliBytes.total))
+  assert.equal(await (await get('br')).text(),source)
+  assert.equal((await get('br, identity;q=0')).status,406)
+})
