@@ -12,7 +12,7 @@ fn one() -> f32 {
     1.
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IncidentLight {
     pub sky: [f32; 3],
@@ -23,7 +23,7 @@ pub struct IncidentLight {
     pub exposure_ev: f32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LightZone {
     pub min: [f32; 3],
@@ -32,7 +32,7 @@ pub struct LightZone {
     pub light: IncidentLight,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContactShadow {
     pub entity: String,
@@ -43,9 +43,11 @@ pub struct ContactShadow {
     pub strength: f32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Environment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lightmap: Option<PlanarLightmap>,
     #[serde(default)]
     pub contacts: Vec<ContactShadow>,
     #[serde(default)]
@@ -55,6 +57,38 @@ pub struct Environment {
     pub zones: Vec<LightZone>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanarLightmap {
+    pub origin: [f32; 3],
+    pub axis: String,
+    pub size: [f32; 2],
+    pub thickness: f32,
+    pub resolution: u32,
+    pub pixels: Vec<[f32; 3]>,
+}
+impl PlanarLightmap {
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.axis.as_str(), "x" | "y" | "z" | "-x" | "-y" | "-z")
+            || !(2..=16).contains(&self.resolution)
+            || self.pixels.len() != (self.resolution * self.resolution) as usize
+            || !self.origin.iter().all(|v| v.is_finite())
+            || !self
+                .size
+                .into_iter()
+                .chain([self.thickness])
+                .all(|v| v.is_finite() && v > 0.)
+            || !self
+                .pixels
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite() && *v >= 0.)
+        {
+            return Err("Invalid planar lightmap".into());
+        }
+        Ok(())
+    }
+}
 impl IncidentLight {
     fn valid(self) -> bool {
         self.sky
@@ -88,6 +122,9 @@ impl LightZone {
 
 impl Environment {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(map) = &self.lightmap {
+            map.validate()?;
+        }
         if !self.outside.valid() || self.zones.len() > MAX_ZONES {
             return Err("Invalid outside light or too many light zones".into());
         }
@@ -216,6 +253,7 @@ mod tests {
             exposure_ev: 2.,
         };
         let mut env = Environment {
+            lightmap: None,
             contacts: vec![],
             adaptation_seconds: 0.,
             outside,

@@ -56,3 +56,30 @@ test("a changed GLB invalidates the baked probe cache",async t=>{
   await model(4);
   assert.equal((await build()).reused,false);
 });
+
+test("planar irradiance tracks orientation, spatial occlusion and cache invalidation",async t=>{
+  const {root,scene,save}=await fixture(t);
+  const env=scene.lighting.environment;
+  delete env.zones;
+  env.lightmap={origin:[0,0,0],axis:"y",size:[10,1],thickness:.1,resolution:2,
+    bake:{samples:128,occluders:["roof"]}};
+  scene.entities.push({id:"roof",position:[0,.1,0],scale:[4,.05,4],color:[0,0,0,1]});
+  await save();
+  const build=async()=>(await sceneCompiler(root))("scene.json");
+  const first=await build(),map=first.scene.lighting.environment.lightmap;
+  assert.equal(map.bake,undefined);
+  assert.equal(map.pixels.length,4);
+  assert.ok(map.pixels[0][0]<.02&&map.pixels[1][0]>.98);
+  assert.ok((await build()).reused);
+  scene.entities[0].position[0]=10;
+  await save();
+  const next=await build();
+  assert.equal(next.reused,false);
+  assert.ok(next.scene.lighting.environment.lightmap.pixels[1][0]<.02);
+  env.lightmap.axis="-y";
+  await save();
+  assert.ok((await build()).scene.lighting.environment.lightmap.pixels.every(p=>p[0]===1));
+  delete env.lightmap.bake;
+  await save();
+  await assert.rejects(build(),/complete pixels/);
+});

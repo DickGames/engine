@@ -121,7 +121,7 @@ function direction(i,count,sign) {
   const r=Math.sqrt((i+0.5)/count),angle=i*2.399963229728653;
   return [r*Math.cos(angle),sign*Math.sqrt(1-r*r),r*Math.sin(angle)];
 }
-function bake(zone,lighting,root) {
+function bake(zone,lighting,root,normalAxis) {
   const {position:p,samples=256}=zone.bake;
   const outside=lighting.environment.outside;
   const sun=unit(lighting.direction??[0.35,0.85,0.5]);
@@ -153,26 +153,58 @@ function bake(zone,lighting,root) {
     for (let i=0;i<samples;i++) sum=add(sum,radiance(direction(i,samples,sign),i));
     return scale(sum,1/samples);
   }
+  if(normalAxis!==undefined){
+    const axis="xyz".indexOf(normalAxis.at(-1)),sign=normalAxis.startsWith("-")?-1:1;
+    let sum=zero;
+    for(let i=0;i<samples;i++){
+      const [x,y,z]=direction(i,samples,sign),d=[];
+      d[axis]=y;d[(axis+1)%3]=x;d[(axis+2)%3]=z;
+      sum=add(sum,radiance(d,i));
+    }
+    return scale(sum,1/samples);
+  }
   return {sky:integrate(1),ground:integrate(-1),sun:hit(root,p,sun)?0:outside.sun??1,
     exposure_ev:zone.light.exposure_ev??0};
 }
 
 export async function bakeProbes(root,entry,scene,dependencies) {
-  const zones=scene.lighting?.environment?.zones;
-  if (!zones?.some(z=>z.bake)) return;
+  const env=scene.lighting?.environment;
+  if (!env?.lightmap&&!env?.zones?.some(z=>z.bake)) return;
   const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
   scene.lighting=structuredClone(scene.lighting);
-  for (const zone of scene.lighting.environment.zones) {
+  async function geometryTree(ids){
+    const triangles=[];
+    for(const id of ids){
+      if(!entities.has(id))throw Error("Unknown probe occluder: "+id);
+      if(!cache.has(id))cache.set(id,await geometry(root,entry,entities.get(id),entities,dependencies));
+      for(const t of cache.get(id))triangles.push(t);
+    }
+    return tree(triangles);
+  }
+  for (const zone of scene.lighting.environment.zones??[]) {
     if (!zone.bake) continue;
     if (zone.bake.position.some((x,i)=>x<zone.min[i] || x>zone.max[i]))
       throw Error("Probe position outside its zone");
-    const triangles=[];
-    for (const id of zone.bake.occluders) {
-      if (!entities.has(id)) throw Error("Unknown probe occluder: "+id);
-      if (!cache.has(id)) cache.set(id,await geometry(root,entry,entities.get(id),entities,dependencies));
-      for (const t of cache.get(id)) triangles.push(t);
-    }
-    zone.light=bake(zone,scene.lighting,tree(triangles));
+    zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders));
     delete zone.bake;
   }
+  const map=scene.lighting.environment.lightmap;
+  if(!map)return;
+  const n=map.resolution;
+  if(!map.bake){
+    if(map.pixels?.length!==n*n)throw Error("Lightmap requires a recipe or complete pixels");
+    return;
+  }
+  if(map.pixels)throw Error("Choose lightmap recipe or pixels");
+  const geometryRoot=await geometryTree(map.bake.occluders);
+  const axis="xyz".indexOf(map.axis.at(-1)),uv=axes.filter(i=>i!==axis);
+  map.pixels=[];
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const position=[...map.origin];
+    position[axis]+=(map.axis.startsWith("-")?-1:1)*epsilon*8;
+    position[uv[0]]+=map.size[0]*x/(n-1);
+    position[uv[1]]+=map.size[1]*y/(n-1);
+    map.pixels.push(bake({bake:{position,samples:map.bake.samples}},scene.lighting,geometryRoot,map.axis));
+  }
+  delete map.bake;
 }

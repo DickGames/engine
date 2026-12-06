@@ -288,14 +288,14 @@ impl Default for Hud {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct PointLight {
     pub position: V3,
     pub color: V3,
     pub intensity: f32,
     pub range: f32,
 }
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Lighting {
     pub direction: V3,

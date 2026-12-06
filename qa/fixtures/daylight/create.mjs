@@ -43,6 +43,10 @@ const scene={
   instances:[{id:"indoor",source:"prefabs/seat.json",position:[0.45,0.04,-1.5]}],
   entities
 };
+if(process.argv.includes("--lightmap")){
+  scene.lighting.environment.lightmap={origin:[-2.89,.04,-4.39],axis:"y",
+    size:[5.78,4.88],thickness:.08,resolution:16,bake:{occluders,samples:256}};
+}
 const seat={version:1,entities:[
   {id:"seat",position:[0,0.23,0],scale:[0.45,0.46,0.45],color:[...teal,1],
    components:{actions:{sit:{approach:[-1,0.5,0],reach:0.8,

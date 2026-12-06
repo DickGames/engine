@@ -477,7 +477,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       entities[index] = { ...entities[index], position, rotation, scale };
     }
     const {version, tick, camera, lighting, hud, game_events} = delta;
-    frame = {version, tick, camera, lighting, hud, game_events, entities};
+    frame = {version, tick, camera, lighting:delta.reuse_lighting?frame.lighting:lighting, hud, game_events, entities};
     if (debugEnabled && (delta.reset || tick !== debugTick)) {
       const bytes = source.physics_debug_bytes();
       viewer.set_physics_debug(bytes);
@@ -741,6 +741,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       viewer = await Viewer.createSampled(canvas, true,samples);
       if (timeline) gpu=gpuTimer(canvas.getContext("webgl2"));
     }
+    viewer.set_lightmap_enabled(options.lightmap!==false);
     viewer.set_incremental_uploads(options.incrementalUploads !== false);
     resize();
     synchronize(game, false, true);
@@ -804,6 +805,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
           throw error;
         }
       },
+      setLightmap(enabled){viewer.set_lightmap_enabled(!!enabled);present();},
       setPhysicsDebug,
       physicsDebug: () => debugPacket ? decode(debugPacket) : null,
       setMuted: value => audio.setMuted(value),

@@ -8,7 +8,9 @@ struct Delta {
     sequence: u32,
     reset: bool,
     camera: Camera,
-    lighting: Lighting,
+    lighting: Option<Lighting>,
+    #[serde(default)]
+    reuse_lighting: bool,
     order: Option<Vec<String>>,
     updates: Vec<(usize, Entity)>,
     poses: Vec<(usize, [f32; 3], [f32; 4], [f32; 3])>,
@@ -23,6 +25,9 @@ pub(crate) struct Presentation {
 impl Presentation {
     pub fn apply(&mut self, bytes: &[u8]) -> Result<(), String> {
         let d: Delta = rmp_serde::from_slice(bytes).map_err(|e| e.to_string())?;
+        if d.reuse_lighting != d.lighting.is_none() || (d.reset && d.reuse_lighting) {
+            return Err("Invalid lighting delta".into());
+        }
         if d.version != 1
             || (d.reset && (d.order.is_none() || d.sequence != 1))
             || (!d.reset
@@ -76,7 +81,9 @@ impl Presentation {
             (e.position, e.rotation, e.scale) = (position, rotation, scale);
         }
         self.frame.camera = d.camera;
-        self.frame.lighting = d.lighting;
+        if let Some(light) = d.lighting {
+            self.frame.lighting = light;
+        }
         self.sequence = d.sequence;
         Ok(())
     }
@@ -90,6 +97,48 @@ mod tests {
     struct Rules;
     impl GameLogic for Rules {
         fn fixed_update(&mut self, _: &mut World, _: Input, _: &[Contact]) {}
+    }
+    #[test]
+    fn static_lightmap_is_sent_on_reset_and_change_only() {
+        let scene = serde_json::json!({"version":1,"entities":[],"lighting":{"environment":{
+            "outside":{"sky":[1,1,1],"ground":[0,0,0]},
+            "lightmap":{"origin":[0,0,0],"axis":"y","size":[1,1],"thickness":0.1,
+                "resolution":16,"pixels":vec![[1.,0.,0.];256]}
+        }}});
+        let mut game = Runtime::<Rules>::from_json(&scene.to_string()).unwrap();
+        let mut history = FrameHistory::default();
+        let mut view = Presentation::default();
+        let full = history.encode(&game, false, true);
+        view.apply(&full).unwrap();
+        let idle = history.encode(&game, false, false);
+        assert!(idle.len() * 4 < full.len());
+        view.apply(&idle).unwrap();
+        game.world
+            .lighting
+            .environment
+            .as_mut()
+            .unwrap()
+            .lightmap
+            .as_mut()
+            .unwrap()
+            .pixels[0] = [0., 1., 0.];
+        view.apply(&history.encode(&game, false, false)).unwrap();
+        assert_eq!(
+            view.frame
+                .lighting
+                .environment
+                .as_ref()
+                .unwrap()
+                .lightmap
+                .as_ref()
+                .unwrap()
+                .pixels[0],
+            [0., 1., 0.]
+        );
+        view.apply(&history.encode(&game, false, true)).unwrap();
+        game.world.lighting.environment = None;
+        view.apply(&history.encode(&game, false, false)).unwrap();
+        assert!(view.frame.lighting.environment.is_none());
     }
     #[test]
     fn incremental_state_matches_snapshot_through_motion_and_membership_changes() {

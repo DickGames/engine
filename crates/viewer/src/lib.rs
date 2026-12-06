@@ -68,6 +68,7 @@ mod web {
             render.configure(&surface);
             Ok(Self { render, surface, presentation: Default::default(), inspection_camera: None })
         }
+        pub fn set_lightmap_enabled(&mut self,enabled:bool){self.render.set_lightmap_enabled(enabled);}
         pub fn resize(&mut self, w: u32, h: u32) {
             self.render.resize(w, h);
             self.render.configure(&self.surface);

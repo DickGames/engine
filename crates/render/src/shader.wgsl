@@ -1,5 +1,6 @@
 struct PointLamp {pos:vec4<f32>, power:vec4<f32>};
-struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>,points:array<PointLamp,4>,environment:EnvironmentLight };
+struct PlanarMap { origin_count:vec4<f32>, extent_axis:vec4<f32>, pixels:array<vec4<f32>,256> };
+struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>,points:array<PointLamp,4>,environment:EnvironmentLight, baked:PlanarMap };
 struct Model { model:mat4x4<f32>, normal:mat4x4<f32>, tint:vec4<f32> };
 struct Mat { color:vec4<f32>, params:vec4<f32>, flags:vec4<f32> };
 struct Bones { m:array<mat4x4<f32>,64> };
@@ -26,6 +27,29 @@ struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @l
 @fragment fn fs_shadow(i:Out){
     let alpha=textureSample(tex,samp,i.uv).a*i.color.a*mat.color.a;
     if (alpha<mat.params.w){discard;}
+}
+// Replace only the diffuse environment term. Direct lamps, sun, specular
+// response and contacts remain dynamic. UV axes follow world XYZ order.
+fn mapped_diffuse(p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
+    let count=u32(scene.baked.origin_count.w);
+    if(count<2u){return fallback;}
+    let delta=p-scene.baked.origin_count.xyz;
+    let extent=scene.baked.extent_axis;
+    let axis=u32(abs(extent.w))-1u;
+    var uv=delta.xy;
+    if(axis==0u){uv=delta.yz;}
+    if(axis==1u){uv=delta.xz;}
+    uv=uv/extent.xy;
+    let weight=max(0.,n[axis]*sign(extent.w))*(1.-smoothstep(0.,extent.z,abs(delta[axis])));
+    if(weight<=0. || any(uv<vec2<f32>(0.)) || any(uv>vec2<f32>(1.))){return fallback;}
+    let grid=uv*f32(count-1u);
+    let cell=min(vec2<u32>(grid),vec2<u32>(count-2u));
+    let t=grid-vec2<f32>(cell);
+    let a=cell.y*count+cell.x;
+    let b=a+count;
+    let row0=mix(scene.baked.pixels[a].xyz,scene.baked.pixels[a+1u].xyz,t.x);
+    let row1=mix(scene.baked.pixels[b].xyz,scene.baked.pixels[b+1u].xyz,t.x);
+    return mix(fallback,mix(row0,row1,t.y),weight);
 }
 @fragment fn fs(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     let base=textureSample(tex,samp,i.uv)*i.color*mat.color;
@@ -67,7 +91,7 @@ struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @l
             let reflected=reflect(-v,n);
             let environment_fresnel=f0+(max(vec3<f32>(1.-rough),f0)-f0)*pow(1.-nv,5.);
             let reflected_light=mix(hemisphere(incoming,reflected),(incoming.sky+incoming.ground)*0.5,rough*rough);
-            indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*hemisphere(incoming,n)
+            indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*mapped_diffuse(i.world,n,hemisphere(incoming,n))
                 +environment_fresnel*reflected_light*(1.-0.5*rough);
         }
         rgb=indirect+(diffuse+dist*vis*fres)*scene.light.w*sun*nl*shade;

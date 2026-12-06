@@ -80,6 +80,31 @@ impl Lighting {
         data
     }
 }
+// Two vec4 headers followed by a row-major RGB grid padded to vec4.
+pub const LIGHTMAP_BYTES: u64 = 16 * (2 + 16 * 16);
+pub fn lightmap_data(
+    map: Option<&engine_embedded::environment::PlanarLightmap>,
+) -> Result<Vec<[f32; 4]>, String> {
+    let Some(m) = map else {
+        return Ok(vec![[0.; 4]]);
+    };
+    m.validate()?;
+    let [x, y, z] = m.origin;
+    let axis = match m.axis.as_str() {
+        "x" => 1.,
+        "y" => 2.,
+        "z" => 3.,
+        "-x" => -1.,
+        "-y" => -2.,
+        _ => -3.,
+    };
+    let mut data = vec![
+        [x, y, z, m.resolution as f32],
+        [m.size[0], m.size[1], m.thickness, axis],
+    ];
+    data.extend(m.pixels.iter().map(|&[r, g, b]| [r, g, b, 0.]));
+    Ok(data)
+}
 pub const SCENE_BYTES: u64 = 304 + 4 * engine_embedded::environment::UNIFORM_FLOATS as u64;
 pub struct Shadow {
     pub layout: BindGroupLayout,
@@ -155,7 +180,7 @@ impl Shadow {
             multiview: None,
             cache: None,
         });
-        let ub = uniform(device, "Shadow scene", SCENE_BYTES);
+        let ub = uniform(device, "Shadow scene", SCENE_BYTES + LIGHTMAP_BYTES);
         let group = bind_block(device, camera, &ub);
         let sampler = device.create_sampler(&SamplerDescriptor {
             compare: Some(CompareFunction::LessEqual),

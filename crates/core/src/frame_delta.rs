@@ -36,6 +36,7 @@ impl Changes {
 
 #[derive(Default)]
 pub struct FrameHistory {
+    mapped_light: Option<Lighting>,
     slots: HashMap<String, Previous>,
     sequence: u32,
     scene: u64,
@@ -95,7 +96,9 @@ struct Delta<'a> {
     reset: bool,
     tick: u64,
     camera: Camera,
-    lighting: &'a Lighting,
+    lighting: Option<&'a Lighting>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reuse_lighting: bool,
     hud: &'a Hud,
     game_events: &'a [GameEvent],
     order: Option<Vec<&'a str>>,
@@ -221,13 +224,24 @@ impl FrameHistory {
         self.revision = world.presentation_changes.newest;
         self.layout = world.presentation_changes.layout;
         self.alpha = alpha;
+        let mapped = world
+            .lighting
+            .environment
+            .as_ref()
+            .is_some_and(|e| e.lightmap.is_some());
+        let reuse_lighting =
+            !reset && mapped && self.mapped_light.as_ref() == Some(&world.lighting);
+        if !reuse_lighting {
+            self.mapped_light = mapped.then(|| world.lighting.clone());
+        }
         rmp_serde::to_vec_named(&Delta {
             version: 1,
             sequence: self.sequence,
             reset,
             tick: world.tick,
             camera: world.presentation_camera(alpha),
-            lighting: &world.lighting,
+            lighting: (!reuse_lighting).then_some(&world.lighting),
+            reuse_lighting,
             hud: &world.hud,
             game_events: &world.game_events,
             order,

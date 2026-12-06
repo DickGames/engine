@@ -169,6 +169,8 @@ pub struct Renderer {
     format: TextureFormat,
     clear_color: Color,
     camera: (Buffer, BindGroup),
+    lightmap_enabled: bool,
+    lightmap: Option<engine_embedded::environment::PlanarLightmap>,
     camera_layout: BindGroupLayout,
     debug_lines: physics_lines::PhysicsLines,
     mats: BindGroupLayout,
@@ -446,7 +448,7 @@ impl Renderer {
                 }));
             }
         }
-        let ub = uniform(&device, "Scene matrices", lighting::SCENE_BYTES);
+        let ub = uniform(&device, "Scene matrices", lighting::SCENE_BYTES+lighting::LIGHTMAP_BYTES);
         let bind = bind_block(&device, &camera_layout, &ub);
         let skin = uniform(&device, "Skin palette", 4096);
         let bones = bind_block(&device, &skin_layout, &skin);
@@ -497,6 +499,8 @@ impl Renderer {
             format,
             clear_color,
             camera: (ub, bind),
+            lightmap_enabled:true,
+            lightmap:None,
             camera_layout,
             debug_lines: Default::default(),
             mats,
@@ -697,6 +701,7 @@ impl Renderer {
         let textures: u64 = 4 + self.models.values().map(|m| m.texture_bytes).sum::<u64>();
         serde_json::json!({"backend":self.backend,"width":self.width,"height":self.height,
             "samples":self.samples,"extraAttachmentBytesEstimate":if self.samples>1 {self.width as u64*self.height as u64*4*(2*self.samples as u64-1)}else{0},
+            "lightmapTexels":self.lightmap.as_ref().map_or(0,|m|m.pixels.len()),"lightmapUniformCapacityBytes":2*lighting::LIGHTMAP_BYTES,
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
@@ -782,6 +787,7 @@ impl Renderer {
     pub fn set_crowd(&mut self, actors: HashMap<String,bool>, profile:PoseProfile)->Result<(),String>{
         self.crowd.configure(actors,profile)
     }
+    pub fn set_lightmap_enabled(&mut self,enabled:bool){self.lightmap_enabled=enabled;}
     pub fn reset_exposure(&mut self) {
         self.exposure = Default::default();
     }
@@ -906,6 +912,12 @@ impl Renderer {
             }
         }
         self.crowd.finish();
+        let map=frame.lighting.environment.as_ref().and_then(|e|e.lightmap.as_ref()).filter(|_|self.lightmap_enabled);
+        if self.lightmap.as_ref()!=map {
+            let data=lighting::lightmap_data(map)?;
+            self.queue.write_buffer(&self.camera.0,lighting::SCENE_BYTES,bytemuck::cast_slice(&data));
+            self.lightmap=map.cloned();
+        }
         let light_clip = frame.lighting.matrix(lo, hi);
         let mut globals = frame
             .lighting
