@@ -45,6 +45,11 @@ try {
   });
   const names = (await rpc("tools/list", {})).tools.map((t) => t.name);
   assert.ok(names.includes("game_capture"));
+  assert.ok(names.includes("building_layout"));
+  const floors=JSON.parse(await readFile(new URL("../qa/fixtures/two-floors.json",import.meta.url)));
+  const plan=await call("building_layout",floors);
+  assert.equal(plan.ok,true);
+  assert.deepEqual(plan.paths.at(-1).links,["flight"]);
   await call("project_new");
   assert.ok((await call("project_info")).files.includes("src/logic.rs"));
   const code = await call("read_file", { path: "src/logic.rs" });

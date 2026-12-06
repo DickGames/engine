@@ -30,7 +30,10 @@ function routes(bounds,blocks,points,r){
   const paths=[];
   for(const {id,at} of points){
     let i=index(at);
-    if(!prev.has(i))return {error:"unreachable",target:id};
+    if(!prev.has(i)){
+      const blockedBy=blocks.filter((_,j)=>[points[0].at,at].some(([x,z])=>hits([x,z,x,z],walls[j]))).map(b=>b.id);
+      return {error:"unreachable",target:id,...(blockedBy.length?{blockedBy}:{})};
+    }
     const path=[];
     while(i!==null){
       const p=pos(i),a=path.at(-2),b=path.at(-1);
@@ -67,7 +70,7 @@ export function layout({bounds,radius,points,fixed=[],items=[],limit=500}){
       const hit=others.find(b=>hits(rect,box(b)));
       const check=!inside(rect,bounds)?{error:"outside"}:hit?{error:"overlap",other:hit.id}:
         routes(bounds,[...others,item],points,radius);
-      if(check.error){if(rejected.length<24)rejected.push({id,center,...check});continue;}
+      if(check.error){if(rejected.length<24)rejected.push({id,center,...check,...(check.error==="unreachable"?{opensRoute:[id]}:{})});continue;}
       placed.push(item);
       const result=search(i+1,check.paths);
       placed.pop();
@@ -76,13 +79,24 @@ export function layout({bounds,radius,points,fixed=[],items=[],limit=500}){
     }
   }
   const base=routes(bounds,fixed,points,radius);
-  if(base.error)return {ok:false,...base};
+  if(base.error){
+    // Test a single removal at a time. Report only obstacles whose removal
+    // actually reconnects every target, never an arbitrary nearby object.
+    const opensRoute=[];
+    if(base.error==="unreachable"){
+      for(const block of fixed){
+        if(!routes(bounds,fixed.filter(b=>b!==block),points,radius).error)opensRoute.push(block.id);
+      }
+    }
+    return {ok:false,...base,opensRoute};
+  }
   const result=search(0,base.paths);
   return {ok:!!result,attempts,rejected,...(result??{error:exhausted?"limit":"no_candidate_layout"})};
 }
 
 // Rules refer to earlier objects. Geometry comes from measured half extents.
 export function arrange(spec){
+  if(spec.floors)return buildingLayout(spec);
   if(!spec.items?.some(i=>i.rule))return layout(spec);
   const {bounds:[l,t,r,b],radius,items,fixed=[],points}=spec;
   if(![l,t,r,b].every(Number.isFinite)||l>=r||t>=b||items.length>64||items.some(i=>!pair(i.half)||i.half.some(v=>v<=0)))throw Error("Invalid room or dimensions");
@@ -182,4 +196,95 @@ export function rehearsal(spec,plan,assignments,speed=1.2){
     }
   }
   return {hz:30,transferTicks:20,minimum,tracks};
+}
+
+// Floors are independent obstacle planes. Only explicit connectors permit
+// changing elevation, even where two floor plans coincide in XZ.
+export function buildingLayout({floors,links,start,radius,height,maxRise,maxGrade,minTread}){
+  const positive=n=>Number.isFinite(n)&&n>0;
+  const valid=id=>typeof id==="string"&&id.length>0&&!id.includes("/");
+  if(!Array.isArray(floors)||!floors.length||floors.length>32||!Array.isArray(links)||links.length>128||
+     ![radius,height,maxRise,maxGrade,minTread].every(positive))throw Error("Expected floors, links and positive actor dimensions");
+  const nodes=new Map(),graph=new Map(),plans=[],seen=new Set();
+  const length=path=>path.slice(1).reduce((n,p,i)=>n+Math.hypot(...p.map((v,k)=>v-path[i][k])),0);
+  function connect(a,b,path,link){
+    const cost=length(path);
+    graph.get(a).push({to:b,path,cost,link});
+    graph.get(b).push({to:a,path:[...path].reverse(),cost,link});
+  }
+  for(const floor of floors){
+    if(!valid(floor.id)||seen.has(floor.id)||!Number.isFinite(floor.y)||floor.actors||floor.floors)
+      throw Error("Expected unique floor ID, elevation and single-floor geometry");
+    seen.add(floor.id);
+    const plan=arrange({...floor,radius});
+    if(!plan.ok)return {ok:false,error:"floor",floor:floor.id,reason:plan};
+    const points=plan.points??floor.points;
+    const xyz=([x,z])=>[x,floor.y,z];
+    const key=id=>floor.id+"/"+id;
+    for(const p of points){
+      if(!valid(p.id))throw Error("Invalid floor waypoint");
+      nodes.set(key(p.id),xyz(p.at));
+      graph.set(key(p.id),[]);
+    }
+    const blocks=[...(floor.fixed??[]),...plan.placed];
+    // A route via the first waypoint can double back through a doorway.
+    // Compute each pair directly on the same expanded obstacle grid.
+    for(let i=0;i<points.length-1;i++){
+      const ordered=[points[i],...points.slice(i+1),...points.slice(0,i)];
+      const {paths}=routes(floor.bounds,blocks,ordered,radius);
+      for(const p of paths.slice(1,points.length-i))connect(key(points[i].id),key(p.id),p.path.map(xyz));
+    }
+    plans.push({id:floor.id,y:floor.y,placed:plan.placed,
+      seats:(plan.seats??[]).map(s=>({...s,approach:xyz(s.approach),
+        position:[s.position[0],floor.y+s.position[1],s.position[2]]}))});
+  }
+  if(!nodes.has(start))throw Error("Unknown building start");
+  const ids=new Set();
+  for(const l of links){
+    const a=nodes.get(l.from),b=nodes.get(l.to);
+    if(!valid(l.id)||ids.has(l.id)||!a||!b||a[1]===b[1]||!positive(l.width)||!positive(l.clearance))
+      throw Error("Invalid connector or landing");
+    ids.add(l.id);
+    const fail=(error,actual,required)=>({ok:false,error,link:l.id,actual,required});
+    if(l.width<2*radius)return fail("width",l.width,2*radius);
+    if(l.clearance<height)return fail("clearance",l.clearance,height);
+    const run=Math.hypot(b[0]-a[0],b[2]-a[2]),rise=Math.abs(b[1]-a[1]);
+    const path=[a];
+    if(l.kind==="stairs"){
+      if(!Number.isInteger(l.steps)||l.steps<1||l.steps>512)throw Error("Invalid step count");
+      if(rise/l.steps>maxRise+1e-9)return fail("rise",rise/l.steps,maxRise);
+      if(run/l.steps+1e-9<minTread)return fail("tread",run/l.steps,minTread);
+      // Support samples along the controller's continuous stair ramp.
+      for(let i=1;i<l.steps;i++)path.push(a.map((x,j)=>x+(b[j]-x)*i/l.steps));
+    }else if(l.kind==="ramp"){
+      if(!run||rise>maxGrade*run+1e-9)return fail("ramp_run",run,rise/maxGrade);
+    }else throw Error("Expected stairs or ramp");
+    path.push(b);
+    connect(l.from,l.to,path,l.id);
+  }
+  const distance=new Map([[start,0]]),previous=new Map(),pending=new Set([start]);
+  while(pending.size){
+    let u;
+    for(const id of pending)if(u===undefined||distance.get(id)<distance.get(u))u=id;
+    pending.delete(u);
+    for(const edge of graph.get(u)){
+      const d=distance.get(u)+edge.cost;
+      if(d>=(distance.get(edge.to)??Infinity))continue;
+      distance.set(edge.to,d);
+      previous.set(edge.to,{from:u,edge});
+      pending.add(edge.to);
+    }
+  }
+  const paths=[];
+  for(const id of nodes.keys()){
+    if(!distance.has(id))return {ok:false,error:"disconnected",target:id};
+    const edges=[];
+    for(let p=id;p!==start;){
+      const {from,edge}=previous.get(p);edges.push(edge);p=from;
+    }
+    edges.reverse();
+    paths.push({id,metres:distance.get(id),links:edges.flatMap(e=>e.link?[e.link]:[]),
+      path:[nodes.get(start),...edges.flatMap(e=>e.path.slice(1))]});
+  }
+  return {ok:true,floors:plans,paths};
 }

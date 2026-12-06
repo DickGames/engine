@@ -1,0 +1,59 @@
+{
+  "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+  "backend": "Gl",
+  "readyMs": 3661,
+  "width": 345,
+  "height": 611,
+  "secureContext": false,
+  "transitions": [
+    {
+      "elapsedMs": 1050,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1002,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    },
+    {
+      "elapsedMs": 1003,
+      "knownModelBytes": null
+    }
+  ],
+  "firstStepMs": 3735,
+  "pose": "Seated at indoor/seat",
+  "mode": "ordinary scene",
+  "frames": 691,
+  "p50": 17,
+  "p95": 17,
+  "p99": 23,
+  "worst": 67,
+  "over50": 1
+}

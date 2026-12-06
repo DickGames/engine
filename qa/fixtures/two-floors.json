@@ -1,0 +1,13 @@
+{
+  "radius":0.21,"height":1.8,"maxRise":0.2,"maxGrade":0.25,"minTread":0.25,
+  "start":"ground/door",
+  "floors":[
+    {"id":"ground","y":0,"bounds":[0,0,6,5],"points":[
+      {"id":"door","at":[0,2]},{"id":"landing","at":[1,2]}]},
+    {"id":"gallery","y":2.4,"bounds":[0,0,6,5],"points":[
+      {"id":"landing","at":[4.6,2]},{"id":"window","at":[0,2]}],
+      "items":[{"id":"screen","half":[0.12,1],"candidates":[[4.6,2],[2,2]]}]}
+  ],
+  "links":[{"id":"flight","kind":"stairs","steps":12,"width":1,"clearance":2.1,
+    "from":"ground/landing","to":"gallery/landing"}]
+}

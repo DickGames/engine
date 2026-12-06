@@ -251,3 +251,26 @@ Worker hosts may pass a timeline as the fifth pageWorker argument and frame,
 tick and resource metadata as the third prepare argument.
 
 Route screenshots hide overlays by default. Set includeUI:true on a step to inspect the HUD or pause menu. Standalone game_capture keeps the interface visible.
+
+## Stacked floors
+
+Run `node tools/cli.mjs layout qa/fixtures/two-floors.json` or send
+[the same input](../qa/fixtures/two-floors.json) to MCP `building_layout`.
+Each floor has a unique ID, elevation y and flat room inputs. Use floor/point
+for start and landing references. The planner places furniture separately on
+each floor, then connects reachable waypoints through explicit bidirectional
+stairs or ramps. Overlapping XZ positions alone never join two floors.
+
+Lengths are in metres. maxGrade is vertical rise divided by horizontal run.
+Each straight flight has equal steps. Use an intermediate landing floor to
+turn. Width and overhead clearance come from the author. Reserve the flight
+footprint and any floor openings as obstacles where needed. This planner
+checks the supplied dimensions and landing access. Verify actual mesh
+clearance, collision and moving actors in the runtime.
+
+Paths contain XYZ samples, length and ordered connector IDs. Stair samples
+follow a continuous support ramp. The solver chooses the shortest sum among
+the generated floor paths and connectors. Each floor must connect its own
+waypoints. For an unreachable flat layout, opensRoute lists individual
+obstacles whose removal restores access. An empty list can mean multiple
+obstructions. No objects are removed by the planner.

@@ -627,6 +627,9 @@ test("room placement rejects overlap and a thin barrier, then finds a detour", a
   const result=layout(spec);
   assert.equal(result.ok,true);
   assert.deepEqual(result.rejected.map(r=>r.error),["overlap","unreachable"]);
+  assert.deepEqual(result.rejected[1].opensRoute,["screen"]);
+  const blocked=layout({...spec,items:[],fixed:[...spec.fixed,{id:"chair",center:[2,2.2],half:[.01,1.6]}]});
+  assert.ok(blocked.opensRoute.includes("chair"));
   assert.ok(result.paths[1].path.length>2);
   assert.equal(layout({...spec,limit:1}).error,"limit");
 });
@@ -644,4 +647,28 @@ test("relative seats follow translated rooms and reject double booking and cross
   assert.throws(()=>rehearsal(spec,p,[spec.actors[0],{start:"b",seat:"left"}]),/Occupied/);
   const swapped={...p,points:[{id:"a",at:p.seats[1].approach},{id:"b",at:p.seats[0].approach}]};
   assert.throws(()=>rehearsal(spec,swapped,spec.actors),/collide/);
+});
+
+test("stacked rooms route through explicit stairs and diagnose unsafe connections",async()=>{
+  const {arrange}=await import("./layout.mjs");
+  const {readFile}=await import("node:fs/promises");
+  const spec=JSON.parse(await readFile(new URL("../qa/fixtures/two-floors.json",import.meta.url)));
+  const result=arrange(spec);
+  assert.ok(result.ok);
+  assert.deepEqual(result.floors[1].placed[0].center,[2,2]);
+  const route=result.paths.find(p=>p.id==="gallery/window");
+  assert.deepEqual(route.links,["flight"]);
+  assert.deepEqual(route.path[0],[0,0,2]);
+  assert.deepEqual(route.path.at(-1),[0,2.4,2]);
+  assert.ok(route.path.some(([x,y,z])=>y===2.4&&Math.abs(z-2)>1.21));
+  const reverse=arrange({...spec,start:"gallery/window"});
+  assert.deepEqual(reverse.paths[0].path,[...route.path].reverse());
+  assert.equal(arrange({...spec,links:[]}).error,"disconnected");
+  for(const [patch,error] of [[{steps:8},"rise"],[{steps:16},"tread"],[{width:.3},"width"],
+    [{clearance:1.7},"clearance"],[{kind:"ramp"},"ramp_run"]]){
+    const failed=arrange({...spec,links:[{...spec.links[0],...patch}]});
+    assert.equal(failed.error,error);
+    assert.equal(failed.link,"flight");
+  }
+  assert.ok(arrange({...spec,maxGrade:1,links:[{...spec.links[0],kind:"ramp"}]}).ok);
 });
