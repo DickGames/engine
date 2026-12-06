@@ -1,0 +1,202 @@
+{
+  "calls": [
+    "initialize",
+    "read_file",
+    "write_file",
+    "write_file",
+    "write_file",
+    "write_file",
+    "scene_inspect",
+    "scene_inspect",
+    "scene_batch",
+    "scene_inspect",
+    "scene_inspect",
+    "scene_inspect",
+    "scene_inspect",
+    "game_build",
+    "game_route",
+    "scene_inspect",
+    "scene_inspect",
+    "scene_apply",
+    "scene_apply",
+    "scene_inspect",
+    "scene_inspect",
+    "scene_inspect",
+    "scene_inspect",
+    "game_build",
+    "game_route"
+  ],
+  "steps": [
+    {
+      "ticks": 150,
+      "checks": [
+        {
+          "entity": "player",
+          "path": [
+            "position",
+            "2"
+          ],
+          "max": -1
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "op": "override",
+      "id": "west",
+      "entity": "chair",
+      "values": {
+        "position": [
+          -0.8,
+          0.32,
+          -0.6000000000000001
+        ]
+      }
+    },
+    {
+      "op": "override",
+      "id": "west",
+      "entity": "back",
+      "values": {
+        "position": [
+          -0.8,
+          0.86,
+          -0.2800000000000001
+        ]
+      }
+    }
+  ],
+  "runs": [
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    },
+    {
+      "blockedZ": 0.675955593585968,
+      "passed": true,
+      "offset": [
+        -0.8,
+        0,
+        -0.6000000000000001
+      ],
+      "sha256": {
+        "blocked.png": "9e8fd22ccdcff8640c056a6f36ab810004866c224fe67001735d03bf228a2210",
+        "clear.png": "3378518a078f081d644959067bf48a3e5dcc5d0bb3c6dc561e8dc2302222898e"
+      }
+    }
+  ]
+}

@@ -252,3 +252,32 @@ export async function inspectPath(root,path,scene,route){
   matches.sort((a,b)=>a.distance-b.distance);
   return {points,matches};
 }
+
+// Only root poses change. Moving a parent implicitly moves all descendants,
+// so the collision proposal must have included those descendants as well.
+export function placementEdit(source,scene,ids,offset){
+  const selected=new Set(ids);
+  const local=new Set(source.entities.map(e=>e.id));
+  const operations=[];
+  for(const e of scene.entities){
+    if(e.parent){
+      if(selected.has(e.id)!==selected.has(e.parent))
+        throw Error("Select the full moving hierarchy including "+e.id+" and "+e.parent);
+      continue;
+    }
+    if(!selected.has(e.id))continue;
+    const position=add(e.position??zero,offset);
+    if(local.has(e.id)){
+      operations.push({op:"patch",id:e.id,values:{position}});
+      continue;
+    }
+    const owners=(source.instances??[]).filter(i=>e.id.startsWith(i.id+"/"));
+    if(owners.length!==1)throw Error("Ambiguous placement owner for "+e.id);
+    const owner=owners[0],q=owner.rotation??[0,0,0,1];
+    const inverse=[-q[0],-q[1],-q[2],q[3]];
+    const delta=axes.map(i=>position[i]-(owner.position??zero)[i]);
+    const pose=transform({rotation:inverse},delta).map(v=>v/(owner.scale??1));
+    operations.push({op:"override",id:owner.id,entity:e.id.slice(owner.id.length+1),values:{position:pose}});
+  }
+  return operations;
+}

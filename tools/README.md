@@ -392,9 +392,18 @@ For a read-only placement proposal pass this to scene_inspect or CLI scene inspe
 The nearest valid grid translation moves all listed parts together in world
 XZ. Include every moving part. The floor must be an axis-aligned root box.
 Reserved boxes keep paths clear. Other authored bounds count as obstacles.
-A failed search means no fit on this grid within the radius. Convert the
-offset to local coordinates for transformed instances before applying edits.
-Check the resulting route in the game.
+A failed search means no fit on this grid within the radius.
+
+Set `placement.edit` to true and use `expanded:true` to request a ready
+edit. Include every descendant of each moving root. The proposal translates
+each root once and converts world positions into local overrides for nested,
+rotated and scaled instances. Shared prefab files stay unchanged. A null edit
+means either no fit or no movement needed. Check `found` to distinguish them.
+
+Preview the returned `edit` with `scene_apply` and `dryRun:true`, then submit
+the same edit without dryRun. Its revision covers the target file. Repeat
+inspection if referenced prefabs or geometry changed. Replay the route in
+the game to verify physics. See [the CLI and MCP example](cafe-acceptance.mjs).
 
 To locate obstacles along a planned walk, pass the following to scene_inspect.
 

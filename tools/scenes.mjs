@@ -1,4 +1,4 @@
-import {inspectArea,inspectPath,placement,spatialEdit} from "./spatial.mjs";
+import {inspectArea,inspectPath,placement,placementEdit,spatialEdit} from "./spatial.mjs";
 import { createHash } from "node:crypto";
 import { readFile, mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -505,7 +505,16 @@ export async function queryScene(root, args = {}) {
   }
   if(args.placement!==undefined){
     if(args.id!==undefined||args.area!==undefined||args.near!==undefined)throw Error("Choose placement or inspection");
-    return {path:doc.path,revision:doc.revision,...await placement(root,doc.path,doc.compiled??doc.scene,args.placement)};
+    const scene=doc.compiled??doc.scene;
+    const result=await placement(root,doc.path,scene,args.placement);
+    if(args.placement.edit){
+      if(!args.expanded&&doc.scene.instances?.length)throw Error("Use expanded:true to include prefab obstacles");
+      result.edit=result.found&&result.distance>0?{
+        path:doc.path,expectedRevision:doc.revision,
+        operations:placementEdit(doc.scene,scene,args.placement.ids,result.offset)
+      }:null;
+    }
+    return {path:doc.path,revision:doc.revision,...result};
   }
   if(args.area!==undefined||args.near!==undefined){
     if(args.id!==undefined)throw Error("Choose id or spatial query");

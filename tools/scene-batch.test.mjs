@@ -117,3 +117,39 @@ test("route sweeps diagonals and turns in travel order, ignoring floor contact",
   assert.equal((await queryScene(root,{placement})).found,true);
   await assert.rejects(queryScene(root,{route:{...route,targets:[]}}),/targets/);
 });
+
+test("placement edit converts world motion to nested rotated scaled instance coordinates",async t=>{
+  const {queryScene,applyScene}=await import("./scenes.mjs");
+  const root=await mkdtemp(join(tmpdir(),"placement-edit-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(join(root,"prefabs"));
+  const save=(p,v)=>writeFile(join(root,p),JSON.stringify({version:1,entities:[],...v}));
+  await save("prefabs/seat.json",{entities:[{id:"base",position:[0,.5,0]}]});
+  await save("prefabs/room.json",{instances:[{id:"inner",source:"seat.json"}]});
+  const q=Math.SQRT1_2;
+  await save("scene.json",{entities:[{id:"floor",position:[0,-.5,0],scale:[20,1,20]}],
+    instances:[{id:"west",source:"prefabs/room.json",position:[2,0,1],scale:2,rotation:[0,q,0,q]},
+      {id:"east",source:"prefabs/room.json",position:[-6,0,0]}]});
+  const id="west/inner/base";
+  const placement={edit:true,ids:[id],floor:"floor",gap:0,step:.5,reserved:[{min:[1,0,0],max:[3,2,2]}]};
+  const plan=()=>queryScene(root,{expanded:true,placement});
+  const read=async id=>(await queryScene(root,{expanded:true,id})).entity.position;
+  const other=await read("east/inner/base");
+  const {edit,offset}=await plan();
+  assert.equal(edit.operations[0].entity,"inner/base");
+  await applyScene(root,edit);
+  const actual=await read(id);
+  assert.ok(actual.every((v,i)=>Math.abs(v-[2,1,1][i]-offset[i])<1e-6));
+  assert.deepEqual(await read("east/inner/base"),other);
+  assert.equal((await plan()).edit,null);
+  await assert.rejects(applyScene(root,edit),/Revision conflict/);
+});
+
+test("placement edits move complete hierarchies once and refuse partial selections",async()=>{
+  const {placementEdit}=await import("./spatial.mjs");
+  const scene={entities:[{id:"seat"},{id:"back",parent:"seat",position:[0,1,0]}]};
+  const edit=ids=>placementEdit(scene,scene,ids,[1,0,-1]);
+  assert.throws(()=>edit(["seat"]),/full moving hierarchy/);
+  assert.throws(()=>edit(["back"]),/full moving hierarchy/);
+  assert.deepEqual(edit(["seat","back"]),[{op:"patch",id:"seat",values:{position:[1,0,-1]}}]);
+});
