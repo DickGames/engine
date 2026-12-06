@@ -104,7 +104,9 @@ async function geometry(root,entry,entity,entities,dependencies,atlas=false) {
         const uv=atlas&&primitive.getAttribute("TEXCOORD_1");
         if(atlas&&!uv)throw Error("Missing TEXCOORD_1: "+name);
         for (let i=0;i<(indices??positions).getCount();i+=3){
-          const face=triangle(vertex(i),vertex(i+1),vertex(i+2),color);
+          const corners=[vertex(i),vertex(i+1),vertex(i+2)];
+          const face=triangle(...corners,color);
+          if(face&&atlas)face.corners=corners;
           if(face&&atlas)face.uv=[i,i+1,i+2].map(j=>uv.getElement(indices?indices.getScalar(j):j,[]));
           out.push(face);
         }
@@ -320,4 +322,16 @@ function bakeReflection(probe,lighting,tree){
   }
   probe.scale=peak;
   probe.rgb=Buffer.from(values.map(v=>Math.round(255*Math.sqrt(Math.max(0,v)/peak)))).toString("hex");
+}
+
+export async function inspectAtlas(root,entry,scene,{receiver,resolution}){
+ const env=scene.lighting?.environment;
+ const maps=env?.lightmap?[env.lightmap]:env?.lightmaps??[];
+ const n=resolution??maps.find(m=>m.receiver===receiver)?.resolution??16;
+ if(!Number.isInteger(n)||n<2||n>16)throw Error("Expected atlas resolution 2..16");
+ const entities=new Map(scene.entities.map(e=>[e.id,e])),mesh=entities.get(receiver);
+ if(!mesh?.asset)throw Error("Expected GLB atlas receiver: "+receiver);
+ const faces=await geometry(root,entry,mesh,entities,undefined,true);
+ const {atlasQuality}=await import("./uv-atlas.mjs");
+ return {receiver,...atlasQuality(faces,n)};
 }

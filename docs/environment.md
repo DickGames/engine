@@ -176,6 +176,34 @@ node tools/atlas-acceptance.mjs /tmp/daylight-uv/dist /tmp/uv-images
 обе панели освещены одинаково. [Замеры](../qa/results/engine-2026-12-06/atlas/results.json)
 содержат красный канал сверху слева, сверху справа, снизу слева и снизу справа.
 
+### Проверка расстояния между островами
+
+CLI и MCP scene_inspect принимают одинаковый параметр atlas. Проверка
+раскрывает экземпляры и читает геометрию выбранной модели без запекания.
+Можно примерить другое разрешение без изменения сцены. По умолчанию берётся
+размер карты объекта или 16, если карты ещё нет.
+
+```sh
+node qa/fixtures/daylight/create.mjs /tmp/daylight-relief --dense-atlas
+node tools/cli.mjs scene /tmp/daylight-relief inspect '{"atlas":{"receiver":"left","resolution":4}}'
+node tools/cli.mjs scene /tmp/daylight-relief inspect '{"atlas":{"receiver":"left"}}'
+node tools/cli.mjs build /tmp/daylight-relief
+node tools/atlas-acceptance.mjs /tmp/daylight-relief/dist /tmp/relief-images
+```
+
+Остров объединяет грани по целому общему ребру с одинаковыми координатами
+в мире и в развёртке. Координаты текселей начинаются с нуля в порядке U,V.
+Поле mixed показывает, где несколько островов записывают свет в один тексель.
+Поле bleed отмечает занятые тексели, внутри которых билинейная фильтрация
+может захватить соседний остров с учётом расширения краёв. Это риск смешения,
+видимость которого зависит от освещения. При предупреждении увеличьте зазор
+или разрешение и повторите проверку.
+
+На [девяти рельефных плитках](../qa/results/engine-2026-12-06/dense-atlas/webgpu-on.png)
+при [4×4](../qa/results/engine-2026-12-06/dense-atlas/inspect-4.json) нет общих
+текселей, но 12 попадают в зону смешения. При
+[16×16](../qa/results/engine-2026-12-06/dense-atlas/inspect-16.json) оба списка пусты.
+
 ## Локальные отражения
 
 Для блестящих предметов добавьте в lighting.environment одну область reflection.

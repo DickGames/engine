@@ -46,7 +46,7 @@ export function rasterAtlas(faces,n){
     }
     const u=side(c,a,p)/det,v=side(a,b,p)/det;
     const position=face.a.map((t,k)=>t+u*face.u[k]+v*face.v[k]);
-    cell.push({poly,weight,position,normal:face.n});
+    cell.push({face,poly,weight,position,normal:face.n});
    }
  }
  if(!cells.some(c=>c.length))throw Error("Empty UV atlas");
@@ -66,6 +66,9 @@ export function shadeAtlas(faces,n,sample){
   }
   return sum.map(v=>v/total);
  });
+ return pad(pixels,n,[0,0,0]);
+}
+function pad(pixels,n,empty){
  return pixels.map((value,i)=>{
   if(value)return value;
   const x=i%n,y=Math.floor(i/n);
@@ -74,6 +77,47 @@ export function shadeAtlas(faces,n,sample){
    const near=pixels[i+dy*n+dx];
    if(near)return near;
   }
-  return [0,0,0];
+  return empty;
  });
+}
+
+// Connect triangles sharing a full UV and world edge. A point contact is not a seam
+// across which filtering is safe. Report actual shared and filtered texels.
+export function atlasQuality(faces,n){
+ const cells=rasterAtlas(faces,n);
+ const parent=faces.map((_,i)=>i),edges=new Map();
+ function root(i){
+  while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i]}
+  return i;
+ }
+ faces.forEach(({uv,corners,a,u,v},i)=>{
+  const points=corners??[a,a.map((x,k)=>x+u[k]),a.map((x,k)=>x+v[k])];
+  const keys=uv.map((p,k)=>[...p,...points[k]].join(","));
+  for(let j=0;j<3;j++){
+   const key=[keys[j],keys[(j+1)%3]].sort().join("/");
+   if(edges.has(key))parent[root(i)]=root(edges.get(key));
+   else edges.set(key,i);
+  }
+ });
+ const ids=new Map(faces.map((face,i)=>[face,root(i)]));
+ const owners=cells.map(cell=>cell.length?new Set(cell.map(t=>ids.get(t.face))):null);
+ const padded=pad(owners,n,null),mixed=[],bleed=[];
+ cells.forEach((cell,i)=>{
+  const x=i%n,y=Math.floor(i/n);
+  if(owners[i]?.size>1)mixed.push([x,y]);
+  const risk=cell.some(({face,poly})=>{
+   for(let v=Math.max(0,y-1);v<=Math.min(n-1,y+1);v++)
+    for(let u=Math.max(0,x-1);u<=Math.min(n-1,x+1);u++){
+     const src=padded[v*n+u];
+     if(!src||src.size===1&&src.has(ids.get(face)))continue;
+     // Positive bilinear weight extends one texel either side of the centre.
+     const a=u-.5,b=v-.5;
+     if(area(intersect(poly,[[a,b],[a+2,b],[a+2,b+2],[a,b+2]]))>1e-12)return true;
+    }
+   return false;
+  });
+  if(risk)bleed.push([x,y]);
+ });
+ return {resolution:n,triangles:faces.length,islands:new Set(ids.values()).size,
+  occupied:owners.filter(Boolean).length,mixed,bleed};
 }

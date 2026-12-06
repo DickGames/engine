@@ -48,3 +48,37 @@ test("GLB secondary UVs follow world rotation and record source dependencies",as
  prim.setAttribute("TEXCOORD_1",null);
  await assert.rejects(run,/Missing TEXCOORD_1/);
 });
+
+test("shared UV edges require matching world endpoints and point contacts stay separate",async()=>{
+ const {atlasQuality}=await import("./uv-atlas.mjs");
+ const g={...f,a:[6,0,3],u:[0,0,-2],v:[-4,0,0],uv:[[1,1],[1,0],[0,1]]};
+ assert.equal(atlasQuality([f,g],4).islands,1);
+ const split=atlasQuality([f,{...g,a:[6,1,3]}],4);
+ assert.equal(split.islands,2);
+ assert.equal(split.mixed.length,4);
+ assert.ok(split.bleed.length>split.mixed.length);
+ const touching=[{...f,uv:[[0,0],[.5,0],[.5,.5]]},{...f,uv:[[.5,.5],[1,.5],[1,1]]}];
+ assert.equal(atlasQuality(touching,4).islands,2);
+});
+
+test("scene inspection detects filtering across gutters before baking",async t=>{
+ const {mkdtemp,writeFile,rm}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os");
+ const {join}=await import("node:path");
+ const {atlasFixture}=await import("./atlas-fixture.mjs");
+ const {queryScene}=await import("./scenes.mjs");
+ const root=await mkdtemp(join(tmpdir(),"atlas-query-"));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const scene={version:1,entities:[]};
+ await atlasFixture(root,scene,true);
+ // This would fail if inspection tried to bake unrelated lighting.
+ scene.lighting.environment.lightmaps[1].bake.occluders=["missing"];
+ await writeFile(join(root,"scene.json"),JSON.stringify(scene));
+ const inspect=async resolution=>(await queryScene(root,{atlas:{receiver:"left",resolution}})).atlas;
+ const fine=await inspect();
+ assert.deepEqual(fine,{receiver:"left",resolution:16,triangles:2592,islands:9,occupied:144,mixed:[],bleed:[]});
+ const coarse=await inspect(4);
+ assert.deepEqual(coarse.mixed,[]);
+ assert.equal(coarse.bleed.length,12);
+ await assert.rejects(inspect(17),/resolution/);
+});

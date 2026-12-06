@@ -482,6 +482,14 @@ export async function undoScene(root, {checkpoint}) {
 
 export async function queryScene(root, args = {}) {
   const doc = await inspectScene(root, args.path);
+  if(args.atlas!==undefined){
+    if([args.id,args.area,args.near,args.route,args.placement].some(v=>v!==undefined))
+      throw Error("Choose atlas or another query");
+    const {composeScene}=await import("./compose.mjs");
+    const scene=await composeScene(root,doc.path,doc.scene,new Map(),undefined,{bake:false});
+    const {inspectAtlas}=await import("./probe-bake.mjs");
+    return {path:doc.path,revision:doc.revision,atlas:await inspectAtlas(root,doc.path,scene,args.atlas)};
+  }
   if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
   if(args.route!==undefined){
     if([args.id,args.area,args.near,args.placement].some(v=>v!==undefined))throw Error("Choose route or another query");
