@@ -1,14 +1,30 @@
-<!doctype html><meta charset="utf-8"><style>*{margin:0}</style><canvas width="960" height="540"></canvas>
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>*{margin:0}</style><canvas width="960" height="540"></canvas>
 <script type="module">
 import {entities,cameras} from './scene.mjs'
 const canvas=document.querySelector('canvas')
+const door=location.hash==='#door'
+let phase=0,opening=false
+if(door)window.doorTrace=''
+function advance(camera,i){
+ if(i<0)return -i-1
+ if(!door)return i/60
+ const near=Math.abs(camera.eye[2])<=4
+ if(near!==opening){opening=near;window.doorTrace+=i+','}
+ phase=Math.max(0,Math.min(1,phase+(opening ? .1 : -.1)))
+ if(Math.abs(camera.eye[2])<.5&&phase<.99)throw Error('Closed passage')
+ return phase
+}
 let draw
 if(location.search==='?engine'){
  const {default:init,Viewer}=await import('/sdk/game_viewer.js')
  await init()
  const v=await Viewer.create(canvas,true)
  window.backend=v.backend()
- draw=(camera,tick)=>v.render(JSON.stringify({version:1,tick,camera,entities,hud:{}}),tick/60)
+ if(door){
+   v.install_glb('door',new Uint8Array(await (await fetch('/model/door.glb')).arrayBuffer()))
+   entities.push({id:'door',shape:'mesh',asset:'door',animation:'Slide',position:[0,0,0]})
+ }
+ draw=(camera,tick)=>v.render(JSON.stringify({version:1,tick,camera,entities,hud:{}}),advance(camera,tick))
 }else{
  const p=await import('/pc/playcanvas.min.mjs')
  const device=new p.WebglGraphicsDevice(canvas,{antialias:false})
@@ -37,13 +53,27 @@ if(location.search==='?engine'){
    node.setLocalScale(...e.scale)
    app.root.addChild(node)
  }
- draw=({eye,target})=>{
+ let panel
+ if(door){
+   const asset=await new Promise((ok,bad)=>app.assets.loadFromUrl('/model/door.glb','container',(err,a)=>err?bad(err):ok(a)))
+   panel=asset.resource.instantiateRenderEntity()
+   app.root.addChild(panel)
+   panel.addComponent('anim',{activate:true})
+   panel.anim.assignAnimation('Slide',asset.resource.animations[0].resource)
+   panel.anim.baseLayer.play('Slide')
+   panel.anim.speed=0
+ }
+ draw=({eye,target},tick)=>{
+   const time=advance({eye},tick)
+   if(panel)panel.anim.baseLayer.activeStateCurrentTime=time
    camera.setPosition(...eye)
    camera.lookAt(...target)
    app.update(1/60)
    app.render()
+   if(panel&&Math.abs(panel.findByName('Panel').getLocalPosition().x-time*2.1)>.01)throw Error('Clip mismatch')
  }
 }
+if(door)window.probeDoor=t=>draw(cameras[40],-1-t)
 draw(cameras[0],0)
 requestAnimationFrame(()=>{
  window.ready=performance.now()
