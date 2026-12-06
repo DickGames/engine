@@ -288,6 +288,9 @@ impl Channel {
 }
 impl Asset {
     pub fn load(bytes: &[u8]) -> Result<Self, String> {
+        Self::load_marked(bytes,&mut Vec::new())
+    }
+    pub(crate) fn load_marked(bytes: &[u8],marked:&mut Vec<usize>) -> Result<Self, String> {
         let (doc, buffers, images) = gltf::import_slice(bytes).map_err(|e| e.to_string())?;
         if let Some(ext) = doc
             .extensions_required()
@@ -361,6 +364,8 @@ impl Asset {
         let mut primitives = Vec::new();
         let mut meshes = Vec::new();
         for m in doc.meshes() {
+            if m.extras().as_ref().and_then(|raw|serde_json::from_str::<serde_json::Value>(raw.get()).ok())
+                .is_some_and(|v|v["rigidJointBounds"]==true) { marked.push(m.index()); }
             let mut ids = Vec::new();
             for p in m.primitives() {
                 if p.mode() != Mode::Triangles {

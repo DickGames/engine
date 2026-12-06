@@ -65,6 +65,7 @@ const definitions = [
     { path: str, content: str },
     ["path", "content"],
   ],
+  ["asset_pack_rigid","Pack rigid animated GLB nodes into a skin. Writes a new file only.",{path:str,output:str},["path","output"]],
   [
     "asset_import",
     "Import GLB, glTF, Blender or a self-contained .forma recipe. For Forma set preview=true for a studio PNG.",
@@ -218,6 +219,7 @@ export async function startMcp(project) {
         await atomicWrite(await projectPath(root, args.path), args.content);
         return { saved: args.path };
       }
+      case "asset_pack_rigid": return (await import("./rigid-outfit.mjs")).packFile(await projectPath(root,args.path),await projectPath(root,args.output));
       case "asset_import": {
         const { previewPng, ...result } = await importAsset(
           root,

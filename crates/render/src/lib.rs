@@ -3,6 +3,7 @@ pub mod asset;
 mod crowd_quality;
 mod model_cost;
 mod compact_vertices;
+mod rigid_bounds;
 use model_cost::ModelCost;
 mod gpu_time;
 mod lighting;
@@ -149,6 +150,7 @@ struct SurfaceMaterial {
     mode: usize,
 }
 struct Model {
+    rigid_bounds: rigid_bounds::Bounds,
     cost_slot: usize,
     texture_bytes: u64,
     meshes: Vec<Mesh>,
@@ -566,6 +568,7 @@ impl Renderer {
             key.into(),
             Model {
                 cost_slot: usize::MAX,
+                rigid_bounds: Default::default(),
                 texture_bytes: 0,
                 meshes: vec![mesh],
                 mats: vec![material],
@@ -622,7 +625,9 @@ impl Renderer {
         }
     }
     pub fn install_glb(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
-        let asset = Asset::load(bytes)?;
+        let mut marked=Vec::new();
+        let asset = Asset::load_marked(bytes,&mut marked)?;
+        let rigid_bounds=rigid_bounds::Bounds::build(&asset,&marked);
         self.crowd.invalidate(key);
         let mut image_usage = HashMap::<(usize, bool), bool>::new();
         let mut samplers = HashMap::new();
@@ -665,6 +670,7 @@ impl Renderer {
             key.into(),
             Model {
                 cost_slot: usize::MAX,
+                rigid_bounds,
                 texture_bytes,
                 meshes,
                 mats,
@@ -890,7 +896,7 @@ impl Renderer {
             let atlas=map.iter().position(|m|m.receiver.as_deref()==Some(e.id.as_str()))
                 .map_or(0.,|i|(i+1) as f32);
             let (mut forward_entity,mut shadow_entity)=(false,false);
-            let mut append = |index: usize, matrix: Mat4, palette: usize, casts_shadow:bool| {
+            let mut append = |index: usize, matrix: Mat4, palette: usize, casts_shadow:bool, bounds:Option<(Vec3,Vec3)>| {
                 let mesh = &model.meshes[index];
                 let center = matrix.transform_point3(mesh.center);
                 // Transform the local bounding sphere into a conservative world-space box.
@@ -906,8 +912,9 @@ impl Renderer {
                     return;
                 }
                 if casts_shadow {
-                    lo = lo.min(center - spread);
-                    hi = hi.max(center + spread);
+                    let (min,max)=bounds.unwrap_or((center-spread,center+spread));
+                    lo = lo.min(min);
+                    hi = hi.max(max);
                 }
                 forward_entity |= visible;
                 shadow_entity |= self.shadow.enabled && casts_shadow && model.mats[mesh.mat].mode < 2;
@@ -947,12 +954,13 @@ impl Renderer {
                             0
                         };
                         for &pi in &sk.roots_meshes[mi] {
-                            append(pi, world * pose, palette, casts_shadow);
+                            let bounds=node.skin.and_then(|si|model.rigid_bounds.world(si,pi,world,poses));
+                            append(pi, world * pose, palette, casts_shadow,bounds);
                         }
                     }
                 }
             } else {
-                append(0, world, 0, true);
+                append(0, world, 0, true,None);
             }
             let cost=&mut self.costs[model.cost_slot];
             cost.forward.entities+=usize::from(forward_entity);

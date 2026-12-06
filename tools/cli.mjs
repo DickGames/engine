@@ -8,9 +8,10 @@ import { atomicWrite, run } from "./files.mjs";
 const [command, folder, ...rest] = process.argv.slice(2);
 const project = resolve(folder || ".");
 const usage =
-  "Commands: ui-snapshot DIR STATE.json OUTPUT.png [WIDTH HEIGHT] | route DIR STEPS.json [OPTIONS_JSON] | layout FILE.json | scene DIR inspect|apply|batch|undo|status [JSON] | new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR [--capture OUTPUT.png] | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
+  "Commands: pack-rigid SOURCE.glb OUTPUT.glb | ui-snapshot DIR STATE.json OUTPUT.png [WIDTH HEIGHT] | route DIR STEPS.json [OPTIONS_JSON] | layout FILE.json | scene DIR inspect|apply|batch|undo|status [JSON] | new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR [--capture OUTPUT.png] | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
 async function main() {
   switch (command) {
+    case "pack-rigid": return (await import("./rigid-outfit.mjs")).packFile(project,rest[0]);
     case "ui-snapshot": {
       if (![2,4].includes(rest.length) || !rest[1].endsWith(".png")) throw Error(usage);
       const {snapshot}=await import("./ui-snapshot.mjs");

@@ -416,3 +416,35 @@ Rapier enhanced determinism and physics even with default features disabled.
 It can change trajectories and computational cost. Keep the same settings
 for replay producers and consumers. Check your own scenes against the
 [paired route examples](../qa/results/engine-2026-12-06/native-route/README.md).
+
+### Packing animated rigid parts
+
+Use `node tools/cli.mjs pack-rigid source.glb packed.glb` or the MCP tool
+`asset_pack_rigid` with project-relative `path` and `output`. The destination
+must be new. Compare both files before choosing which one to import.
+
+The converter makes each mesh node a joint, retains its animation channels,
+and combines compatible triangle primitives. Equivalent materials may share
+one name. Keep the original for editing, material overrides and attachment
+metadata. This is an opt-in runtime derivative for a fixed outfit.
+
+Use a self-contained GLB with one scene, at most 64 rigid mesh nodes, normals,
+positive uniform scales and opaque or masked triangles. Existing skins, morphs,
+extensions, blended surfaces and cubic scale curves are unsupported. The
+output marks the mesh for per-joint shadow bounds in compatible renderers.
+
+For upright human-scale characters run these commands from the engine root.
+The comparison uses a fixed camera, both shadow settings, two views, three
+times per named clip and five populations of identical actors.
+
+```sh
+node qa/rigid-outfit.mjs "$DIST" source.glb packed.glb gl.json webgl2
+node qa/rigid-outfit.mjs "$DIST" source.glb packed.glb gpu.json webgpu
+node qa/rigid-summary.mjs gl.json gpu.json
+```
+
+Inspect pixel differences and the intended population. Repeated rigid actors
+can share draws across instances. A packed skin can cost more at high counts.
+The reported submission time includes JavaScript serialization and statistics
+readback. It is not a GPU timer. The summary checks inputs and triangle counts
+and reports differences without silently accepting a visual tolerance.
