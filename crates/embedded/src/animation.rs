@@ -158,6 +158,8 @@ pub struct Pose {
     pub overlay: Option<f32>,
     pub action: Option<Action>,
     pub head_yaw: f32,
+    /// Bend the legs into a chair pose in the +Z facing convention.
+    pub seated: bool,
 }
 
 pub struct Joint {
@@ -429,6 +431,12 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         }
     }
 
+    /// Mean bind hip height for aligning a modular outfit to a seat anchor.
+    pub fn hip_height(&self) -> Option<f32> {
+        (!self.legs.is_empty()).then(|| self.legs.iter()
+            .map(|leg| self.joints[leg[0]].origin.y).sum::<f32>() / self.legs.len() as f32)
+    }
+
     pub fn sample_part(&self, part: usize, pose: Pose, palette: &mut [Transform; MAX_JOINTS]) {
         self.sample_until(part, pose, palette, self.joints.len());
     }
@@ -441,7 +449,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw,
+            head_yaw, seated,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -460,6 +468,21 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 rotation: turn.to_array(),
                 shift: shift.extend(0.).to_array(),
             };
+            return;
+        }
+        if part == 2 && seated && !self.legs.is_empty() {
+            for &[hip, knee, ankle] in &self.legs {
+                let [a,b,c] = [hip,knee,ankle].map(|i|self.joints[i].origin);
+                if a.distance_squared(b)<1e-12 || b.distance_squared(c)<1e-12 { continue; }
+                let thigh = Quat::from_rotation_arc((b-a).normalize_or_zero(), Vec3::Z);
+                let shin = Quat::from_rotation_arc((c-b).normalize_or_zero(), Vec3::NEG_Y);
+                let bent = a + Vec3::Z * a.distance(b);
+                let foot = bent - Vec3::Y * b.distance(c);
+                for (i,q,t) in [(hip,thigh,a-thigh*a),(knee,shin,bent-shin*b),
+                                (ankle,Quat::IDENTITY,foot-c)] {
+                    palette[i]=Transform{rotation:q.to_array(),shift:t.extend(0.).to_array()};
+                }
+            }
             return;
         }
         if part == 2 && !self.legs.is_empty() && weight > 0.0001 {
@@ -551,6 +574,24 @@ mod tests {
         assert!(gait.phase > std::f32::consts::PI);
         gait.advance(Vec2::Y * 2., 0., 0.016);
         assert!(gait == Gait::default());
+    }
+    #[test]
+    fn seated_preserves_leg_lengths_and_flat_foot() {
+        let joints = [1.,0.6,0.1].into_iter().enumerate().map(|(i,y)|Joint {
+            parent:i.checked_sub(1), origin:Vec3::Y*y, bind:Quat::IDENTITY, local:Quat::IDENTITY,
+            track:Track{times:vec![0.,1.],rotations:vec![Quat::IDENTITY;2]},
+            part:2,knee:i==1,elbow:false,overlay:None
+        }).collect();
+        let rig=Rig::<3>{actions:vec![],nodes:HashMap::new(),duration:1.,overlay_seconds:1.,
+            fade_seconds:0.1,head_parent:None,head:None,legs:vec![[0,1,2]],joints};
+        assert_eq!(rig.hip_height(),Some(1.));
+        let mut bones=[<Transform as bytemuck::Zeroable>::zeroed();3];
+        rig.sample_part(2,Pose{seated:true,..Default::default()},&mut bones);
+        let point=|i:usize,p:Vec3|Quat::from_array(bones[i].rotation)*p+Vec3::from_slice(&bones[i].shift);
+        for (i,target) in [(1,Vec3::new(0.,1.,0.4)),(2,Vec3::new(0.,0.5,0.4))] {
+            for j in [i-1,i] {assert!(point(j,rig.joints[i].origin).distance(target)<1e-5);}
+        }
+        assert_eq!(bones[2].rotation,Quat::IDENTITY.to_array());
     }
     #[test]
     fn stationary_palette_reuses_upload_until_a_mesh_is_replaced() {
