@@ -1,0 +1,173 @@
+{
+  "inputs": {
+    "viewer": "65a01f7feed91a4231d9e01d88f087f2b66b71899b9ec8f517be009cb4526bc2",
+    "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+    "runner": "42159d6d5b74d0226573f34ece9e26ed459864542bf3774abeff3be97a8824c6"
+  },
+  "control": {
+    "visibility": {
+      "visible": 1,
+      "pixels": [
+        44944,
+        0,
+        0
+      ]
+    },
+    "cost": {
+      "forward": {
+        "draws": 1,
+        "entities": 2,
+        "instances": 2,
+        "triangles": 24
+      },
+      "paletteReuses": 0,
+      "paletteUploadBytes": 0,
+      "palettes": 0,
+      "shadow": {
+        "draws": 2,
+        "entities": 3,
+        "instances": 3,
+        "triangles": 36
+      }
+    }
+  },
+  "passed": {
+    "full": {
+      "p95Within17ms": 100,
+      "p95Within34ms": 100
+    },
+    "cadence": {
+      "p95Within17ms": 100,
+      "p95Within34ms": 100
+    },
+    "cadence-and-shadows": {
+      "p95Within17ms": 100,
+      "p95Within34ms": 100
+    }
+  },
+  "results": [
+    {
+      "name": "webgl2-100-full",
+      "count": 100,
+      "policy": "full",
+      "backend": "Gl",
+      "visible": 100,
+      "minPixels": 594,
+      "cost": {
+        "forward": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        },
+        "paletteReuses": 0,
+        "paletteUploadBytes": 70400,
+        "palettes": 100,
+        "shadow": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.800000000000182,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 3.300000011920929,
+        "p95": 3.899999976158142,
+        "p99": 4.200000047683716,
+        "max": 4.399999976158142,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-100-cadence",
+      "count": 100,
+      "policy": "cadence",
+      "backend": "Gl",
+      "visible": 100,
+      "minPixels": 593,
+      "cost": {
+        "forward": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        },
+        "paletteReuses": 0,
+        "paletteUploadBytes": 8448,
+        "palettes": 100,
+        "shadow": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.799999999999955,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 3.199999988079071,
+        "p95": 3.600000023841858,
+        "p99": 3.799999952316284,
+        "max": 3.800000011920929,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-100-cadence-and-shadows",
+      "count": 100,
+      "policy": "cadence-and-shadows",
+      "backend": "Gl",
+      "visible": 100,
+      "minPixels": 593,
+      "cost": {
+        "forward": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        },
+        "paletteReuses": 0,
+        "paletteUploadBytes": 8448,
+        "palettes": 100,
+        "shadow": {
+          "draws": 54,
+          "entities": 54,
+          "instances": 54,
+          "triangles": 67176
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 2.800000011920929,
+        "p95": 3.199999988079071,
+        "p99": 3.400000035762787,
+        "max": 3.400000035762787,
+        "over100": 0
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import {delimiter, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {homedir} from 'node:os';
 import {run} from '../tools/files.mjs';
+import {compactViewer} from './compact-wasm.mjs';
 const sdk = fileURLToPath(new URL('../', import.meta.url));
 const out = process.argv[2];
 if(!out) throw Error('Pass an output directory');
@@ -18,6 +19,7 @@ await run(cargo,['+stable','build','--locked','--profile',profile,'--target','wa
 const metadata = JSON.parse(await run(cargo,['+stable','metadata','--no-deps','--format-version','1'],{cwd,env,quiet:true}));
 const wasm = join(metadata.target_directory,'wasm32-unknown-unknown',profile,'game_viewer.wasm');
 await run(env.WASM_BINDGEN || 'wasm-bindgen',['--target','web','--out-dir',destination,'--out-name','game_viewer',wasm],{cwd,env});
+if(env.ENGINE_COMPACT_WASM==='1')console.error('Viewer WASM',await compactViewer(join(destination,'game_viewer_bg.wasm'),env));
 for(const file of ['resource-stream.mjs','resource-stream.d.mts','outfit-plan.mjs','outfit-plan.d.mts','appearance-pool.mjs','appearance-pool.d.mts','district-cache.mjs','adaptive-profile.mjs','diagnostics.js','player.js','player-ui.js','player-audio.mjs','ui-layout.mjs','save-slots.js','input-bindings.mjs']) await copyFile(join(sdk,'web',file),join(destination,file));
 
 const codec = join(sdk, 'tools/node_modules/@msgpack/msgpack');
