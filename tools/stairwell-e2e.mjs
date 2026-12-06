@@ -130,6 +130,8 @@ async function buildAndCheck() {
     await writeFile(join(root,"districts.json"),JSON.stringify({version:1,id:"blocks",revision:1,start:"b0",districts}));
   }
   await buildProject(root);
+  if(city)for(const file of ["city-motion.html","city-motion.mjs"])
+    await copyFile(new URL("../qa/"+file,import.meta.url),join(root,"dist",file));
   if(support&&!streamed)return (await import("./support-e2e.mjs")).checkSupport(root);
   if(districts && !keepDistricts)return (await import("./district-transition-e2e.mjs")).checkTransitions(root);
   if (buildDemo || keepFlight) return;

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Проверка движения между районами</title>
+<style>
+body{font:17px/1.5 system-ui;margin:2em auto;padding:0 1em;max-width:42em;color:#163133;background:#f5faf8}
+button,select{font:inherit;padding:.6em;margin:.3em 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<h1>Движение между районами</h1>
+<p>Оставьте страницу открытой до возвращения персонажа. На девятой границе загрузка пола задержится на 3,2 секунды. Результаты останутся на устройстве.</p>
+<label>Рендер <select id="backend"><option value="gl">WebGL2</option><option value="gpu">WebGPU</option></select></label>
+<label>Прогноз <select id="ahead"><option value="1">1 секунда</option><option value="0">Выключен</option></select></label>
+<button id="run">Начать проход</button>
+<pre id="report" role="status"></pre>
+<script type="module">
+import {runCity} from "./city-motion.mjs";
+const button=document.querySelector("#run"),output=document.querySelector("#report");
+button.onclick=async()=>{
+  button.disabled=true;
+  output.textContent="Идёт проверка…";
+  try{
+    const result=await runCity({gl:document.querySelector("#backend").value==="gl",
+      ahead:Number(document.querySelector("#ahead").value)});
+    output.textContent=JSON.stringify(result,null,2);
+  }catch(error){output.textContent=String(error)}
+  finally{button.disabled=false}
+};
+</script>
+</html>

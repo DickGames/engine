@@ -422,3 +422,54 @@ export function districtWorldStream(manifest,game,viewer,options={}) {
   return {update,dispose,replaceViewer,releaseSupport:stream.releaseSupport,
     canEnter:id=>current()&&stream.canEnter(id),standOn:id=>current()&&stream.standOn(id)};
 }
+
+// Clip one intended XZ step to the union of installed district rectangles.
+// A square footprint conservatively encloses a round character. Internal seams
+// must not be inset independently or adjoining districts could never be crossed.
+export function supportedStep(world,{position,delta,radius,ready}){
+  if(![position,delta].every(v=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite))||
+     !Number.isFinite(radius)||radius<=0||!ready||typeof ready[Symbol.iterator]!=="function")
+    throw Error("Invalid district step");
+  const active=ready instanceof Set?ready:new Set(ready);
+  const end=position.map((p,i)=>p+delta[i]);
+  const low=position.map((p,i)=>Math.min(p,end[i])-radius);
+  const high=position.map((p,i)=>Math.max(p,end[i])+radius);
+  if(![...low,...high].every(Number.isFinite)||low.some((v,i)=>v>=high[i]))
+    throw Error("Invalid swept bounds");
+  const boxes=world.districts.filter(d=>active.has(d.id)).map(d=>d.bounds)
+    .filter(b=>b[0]<high[0]&&b[2]>low[0]&&b[1]<high[1]&&b[3]>low[1])
+    .sort((a,b)=>a[1]-b[1]);
+  const cuts=[...new Set([low[0],high[0],...boxes.flatMap(b=>[b[0],b[2]])
+    .filter(x=>x>low[0]&&x<high[0])])].sort((a,b)=>a-b);
+  let fraction=1,covered=true;
+  // Entering an open gap expanded by the radius is exactly when the footprint
+  // starts protruding. Tangency is safe, including motion along the outer edge.
+  function gap(x0,z0,x1,z1){
+    let enter=-Infinity,exit=Infinity;
+    for(let i=0;i<2;i++){
+      const lo=(i?z0:x0)-radius,hi=(i?z1:x1)+radius;
+      if(!delta[i]){
+        if(position[i]<=lo||position[i]>=hi)return;
+        continue;
+      }
+      const a=(lo-position[i])/delta[i],b=(hi-position[i])/delta[i];
+      enter=Math.max(enter,Math.min(a,b));
+      exit=Math.min(exit,Math.max(a,b));
+    }
+    if(enter>=exit||exit<=0||enter>=1)return;
+    if(enter<0)covered=false;
+    fraction=Math.min(fraction,Math.max(0,enter));
+  }
+  for(let i=1;i<cuts.length;i++){
+    const left=cuts[i-1],right=cuts[i];
+    let z=low[1];
+    for(const b of boxes){
+      if(b[0]>=right||b[2]<=left||b[3]<=z)continue;
+      if(b[1]>z)gap(left,z,right,b[1]);
+      z=Math.max(z,b[3]);
+      if(z>=high[1])break;
+    }
+    if(z<high[1])gap(left,z,right,high[1]);
+  }
+  return {covered,fraction,delta:delta.map(v=>fraction?v*fraction:0)};
+}

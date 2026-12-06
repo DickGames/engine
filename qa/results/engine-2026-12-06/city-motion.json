@@ -1,0 +1,159 @@
+{
+  "desktop": [
+    {
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "backend": "Gl",
+      "ahead": 0,
+      "last": 15,
+      "frames": 1352,
+      "changes": 30,
+      "blocked": 137,
+      "partial": 1,
+      "movingWithPending": 357,
+      "waitMs": 2283.2,
+      "waits": {
+        "b8": 137
+      },
+      "failures": 1,
+      "cancelled": 3,
+      "peak": 320760,
+      "cache": {
+        "budget": 524288,
+        "bytes": 517674,
+        "entries": 31,
+        "hits": 37,
+        "evictions": 27,
+        "reserve": 98304,
+        "baseBytes": 214954
+      },
+      "p50": 16.69999999999891,
+      "p95": 16.700000000000728,
+      "p99": 16.800000000000182,
+      "worst": 16.80000000000109
+    },
+    {
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "backend": "BrowserWebGpu",
+      "ahead": 0,
+      "last": 15,
+      "frames": 1352,
+      "changes": 30,
+      "blocked": 137,
+      "partial": 1,
+      "movingWithPending": 358,
+      "waitMs": 2283.2,
+      "waits": {
+        "b8": 137
+      },
+      "failures": 1,
+      "cancelled": 3,
+      "peak": 320760,
+      "cache": {
+        "budget": 524288,
+        "bytes": 517674,
+        "entries": 31,
+        "hits": 37,
+        "evictions": 27,
+        "reserve": 98304,
+        "baseBytes": 214954
+      },
+      "p50": 16.699999999999818,
+      "p95": 16.700000000000728,
+      "p99": 16.800000000000182,
+      "worst": 16.80000000000291
+    },
+    {
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "backend": "Gl",
+      "ahead": 1,
+      "last": 15,
+      "frames": 1292,
+      "changes": 30,
+      "blocked": 77,
+      "partial": 1,
+      "movingWithPending": 545,
+      "waitMs": 1283.2000000000007,
+      "waits": {
+        "b8": 77
+      },
+      "failures": 1,
+      "cancelled": 2,
+      "peak": 330983,
+      "cache": {
+        "budget": 524288,
+        "bytes": 518660,
+        "entries": 33,
+        "hits": 35,
+        "evictions": 28,
+        "reserve": 98304,
+        "baseBytes": 215940
+      },
+      "p50": 16.699999999999818,
+      "p95": 16.700000000000728,
+      "p99": 16.800000000000182,
+      "worst": 16.80000000000291
+    },
+    {
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "backend": "BrowserWebGpu",
+      "ahead": 1,
+      "last": 15,
+      "frames": 1292,
+      "changes": 30,
+      "blocked": 77,
+      "partial": 1,
+      "movingWithPending": 545,
+      "waitMs": 1283.3999999999996,
+      "waits": {
+        "b8": 77
+      },
+      "failures": 1,
+      "cancelled": 2,
+      "peak": 330983,
+      "cache": {
+        "budget": 524288,
+        "bytes": 518660,
+        "entries": 33,
+        "hits": 35,
+        "evictions": 28,
+        "reserve": 98304,
+        "baseBytes": 215940
+      },
+      "p50": 16.699999999999818,
+      "p95": 16.700000000000728,
+      "p99": 16.800000000000182,
+      "worst": 16.80000000000291
+    }
+  ],
+  "desktopNarrowPage": {
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "backend": "Gl",
+    "ahead": 1,
+    "last": 15,
+    "frames": 1292,
+    "changes": 30,
+    "blocked": 77,
+    "partial": 1,
+    "movingWithPending": 545,
+    "waitMs": 1283.3000000000002,
+    "waits": {
+      "b8": 77
+    },
+    "failures": 1,
+    "cancelled": 2,
+    "peak": 330983,
+    "cache": {
+      "budget": 524288,
+      "bytes": 518660,
+      "entries": 33,
+      "hits": 35,
+      "evictions": 28,
+      "reserve": 98304,
+      "baseBytes": 215940
+    },
+    "p50": 16.69999999999891,
+    "p95": 16.700000000000728,
+    "p99": 16.80000000000109,
+    "worst": 16.80000000000291
+  }
+}

@@ -389,3 +389,34 @@ test("custom cached loads reject corrupt bytes and reuse only verified payloads"
   assert.equal(stream.update(demand).cache.hits,1);
   assert.equal(calls,2);
 });
+
+test("swept district coverage crosses shared seams but clips gaps, corners and fast reverse motion",async()=>{
+  const {supportedStep}=await import("../web/districts.mjs");
+  const world={districts:[[0,0,2,2],[2,0,4,2],[5,0,7,2],[0,2,2,4]].map((bounds,id)=>({bounds,id}))};
+  const step=(position,delta,ready=[0,1,2,3])=>supportedStep(world,{position,delta,radius:.25,ready});
+  assert.equal(step([1,1],[2,0]).fraction,1);
+  assert.equal(step([1,1],[2,0],[0]).fraction,.375);
+  assert.deepEqual(step([1,1],[5,0]).delta,[2.75,0]);
+  assert.deepEqual(step([6,1],[-5,0]).delta,[-.75,0]);
+  assert.deepEqual(step([1,1],[2,2]).delta,[.75,.75]);
+  assert.equal(step([1,.25],[2,0]).fraction,1);
+  assert.equal(step([1.75,1],[1,0],[0]).covered,true);
+  assert.equal(step([1.75,1],[1,0],[0]).fraction,0);
+  assert.equal(step([1.76,1],[0,0],[0]).covered,false);
+  assert.equal(step([1,1],[0,0],[]).covered,false);
+  assert.throws(()=>step([NaN,0],[0,0]),/Invalid/);
+});
+
+test("coverage handles narrow interior holes, tiled corners, overlaps and parallel edge motion",async()=>{
+  const {supportedStep}=await import("../web/districts.mjs");
+  const districts=[[0,0,2,2],[2,0,4,2],[0,2,2,4],[2,2,4,4],[1,1,3,3]].map((bounds,id)=>({bounds,id}));
+  const ready=new Set(districts.map(d=>d.id));
+  const move=(position,delta)=>supportedStep({districts},{position,delta,radius:.125,ready});
+  assert.equal(move([1,1],[2,2]).fraction,1);
+  ready.delete(3);
+  assert.deepEqual(move([1,1],[2,2]).delta,[1.875,1.875]);
+  assert.equal(move([.125,.125],[0,3.75]).fraction,1);
+  districts[4].bounds=[2.00001,2.00001,4,4];
+  assert.deepEqual(move([1,1],[2,2]).delta,[.875,.875]);
+  assert.equal(move([3,3],[0,0]).covered,true);
+});
