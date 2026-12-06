@@ -19,6 +19,7 @@ const str = { type: "string" },
   num = { type: "integer" },
   obj = { type: "object" };
 const definitions = [
+  ["ui_snapshot","Render validated ui.json panels with the shared Rust GPU renderer. Supply a state snapshot. Returns PNG without running project code. Requires Cargo and a GPU adapter.",{state:obj,width:num,height:num},["state"]],
   ["game_revision", "Compare tracked project inputs with export and active session. Does not check SDK or external dependencies.", {}],
   ["building_layout","Plan stacked floors and return XYZ routes. floors use room_layout fields plus id and y. start and link endpoints use floor/point. links have id, from, to, width, clearance, kind ramp or stairs and steps for stairs. Dimensions in metres, maxGrade is rise/run. Connector clearance is supplied by author.",{floors:{type:"array"},links:{type:"array"},start:{type:"string"},radius:{type:"number"},height:{type:"number"},maxRise:{type:"number"},maxGrade:{type:"number"},minTread:{type:"number"}},["floors","links","start","radius","height","maxRise","maxGrade","minTread"]],
   ["room_layout","Plan flat XZ furniture. bounds=[minX,minZ,maxX,maxZ] for actor center, radius in metres, points=[{id,at:[x,z]}] from first to all, fixed=[{id,center,half}], items use candidates or rule {type:free,near?,access?} or {type:along,near,fraction,gap,side,access,seatHeight}. Returns placements, paths or conflicts. No writes.",{bounds:{type:"array"},radius:{type:"number"},points:{type:"array"},fixed:{type:"array"},items:{type:"array"},actors:{type:"array"},grid:{type:"number"},limit:num},["bounds","radius","points"]],
@@ -192,6 +193,11 @@ export async function startMcp(project) {
           files: files.sort(),
           preview: Boolean(session),
         };
+      }
+      case "ui_snapshot": {
+        const {snapshot}=await import("./ui-snapshot.mjs");
+        const png=await snapshot(root,args.state,args.width,args.height);
+        return {content:[{type:"image",mimeType:"image/png",data:png.toString("base64")}]};
       }
       case "project_new":
         return newProject(root);

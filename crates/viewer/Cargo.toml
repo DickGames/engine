@@ -38,7 +38,7 @@ engine-core = { path="../core", default-features=false }
 engine-games = { path="../games", optional=true }
 egui = "0.32.3"
 egui-winit = { version = "0.32.3", default-features = false }
-egui_wgpu_backend = "0.35.0"
+engine-ui = { path = "../ui" }
 
 [target.'cfg(target_os="macos")'.dependencies]
 objc2 = "0.5.3"

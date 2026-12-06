@@ -688,16 +688,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-ui"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_wgpu_backend",
+ "image",
+ "pollster",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "engine-viewer"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "egui",
  "egui-winit",
- "egui_wgpu_backend",
  "engine-core",
  "engine-games",
  "engine-render",
+ "engine-ui",
  "image",
  "objc2",
  "objc2-foundation",
