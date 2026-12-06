@@ -2,7 +2,7 @@
 // set before keeping idle residents. Only install on the caller's frame,
 // and count decoded data awaiting installation against the concurrency cap.
 export function resourceStream({
-  load, install, unload, claim, onError, cost = () => 1, budget = Infinity,
+  load, install, unload, discard, claim, onError, cost = () => 1, budget = Infinity,
   externalResidency = false, idleMs = 0, retryMs = 1000, timeoutMs = 45000, limit = 2, installs = 1,
   clock = () => performance.now()
 }) {
@@ -19,6 +19,7 @@ export function resourceStream({
       pending.delete(key)
       clearTimeout(job.timer)
       job.controller.abort()
+      if (job.ready) discard?.(key,job.value)
     }
     if (resident.delete(key)) unload?.(key)
   }
@@ -37,7 +38,7 @@ export function resourceStream({
     if (timeoutMs) job.timer = setTimeout(() => fail(key, job, Error('Resource timed out')), timeoutMs)
     try {
       const value = await load(key, controller.signal)
-      if (pending.get(key) !== job) return
+      if (pending.get(key) !== job) { discard?.(key,value); return }
       clearTimeout(job.timer)
       job.value = value
       job.ready = true
@@ -46,14 +47,16 @@ export function resourceStream({
     }
   }
 
-  function update(keys, now = clock()) {
+  function update(keys, now = clock(), urgent) {
     if (disposed) return
     // A native pager may evict and request the same key between two frames.
     // Its request list already excludes everything it still owns.
     if (externalResidency) resident.clear()
     const wanted = new Map()
     let reserved = 0
-    for (const key of keys) {
+    const ordered = urgent?.size ? new Set(keys) : keys
+    const priority = urgent?.size ? [...urgent].filter(k=>ordered.has(k)) : []
+    for (const key of priority.length ? [...priority,...ordered] : ordered) {
       if (wanted.has(key)) continue
       const size = cost(key)
       if (!Number.isFinite(size) || size < 0) throw new RangeError('Invalid resource cost')
@@ -85,12 +88,25 @@ export function resourceStream({
         if (pending.get(key) === job) {
           pending.delete(key)
           if (accepted) resident.set(key, {size,last:now})
-          else retry.set(key, clock() + retryMs)
+          else { discard?.(key,job.value); retry.set(key, clock() + retryMs) }
         }
       } catch (error) {
         fail(key, job, error)
       }
       if (!--remaining) break
+    }
+    // Reserve transfer slots for missing support before speculative work.
+    // Keep already running support even if the prediction order changes.
+    let missing = 0
+    for (const key of priority) {
+      if (wanted.has(key) && !resident.has(key) && !pending.has(key) && !(retry.get(key)>now)) missing++
+    }
+    let reclaim = Math.max(0, Math.min(limit,missing) - (limit-pending.size))
+    if (reclaim) for (const key of [...pending.keys()].reverse()) {
+      if (!urgent.has(key)) {
+        forget(key)
+        if (!--reclaim) break
+      }
     }
     for (const key of wanted.keys()) {
       if (disposed || pending.size >= limit) break

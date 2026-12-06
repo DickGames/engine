@@ -137,3 +137,90 @@ test("a corrupt retained manifest cannot silently advance the release window",as
   await writeFile(join(root,"two/districts/objects",(await districtRelease(first)).manifest),"{}");
   await assert.rejects(build("repeat","updated","two"),/Damaged previous district manifest/);
 });
+
+test("swept support includes narrow crossings and excludes empty corners",()=>{
+  const world={districts:[
+    {id:"bridge",bounds:[4.9,4,5.1,6]},
+    {id:"off",bounds:[0,8,1,9]},
+    {id:"edge",bounds:[4,5,4.5,6]},
+  ]};
+  const demand=radius=>planDistricts(world,{position:[0,0],velocity:[10,10],supportRadius:radius});
+  assert.deepEqual(demand(0).support,["bridge"]);
+  assert.deepEqual(new Set(demand(0.36).support),new Set(["bridge","edge"]));
+  assert.deepEqual(planDistricts(world,{position:[0,3],velocity:[10,0],supportRadius:0.99}).support,[]);
+});
+
+test("support preempts a slow optional transfer and discards its late result",async t=>{
+  const {build}=await fixture(t),world=await build("a","lamp");
+  const optional=world.districts[0].far.find(k=>k.endsWith(".glb"));
+  let finish,signal;
+  const discarded=[];
+  const stream=districtStream(world,{limit:1,installs:1,
+    load:(k,s)=>k===optional?new Promise(resolve=>{finish=resolve;signal=s;}):k,
+    install:(_,v)=>v,discard:(_,v)=>discarded.push(v),unload(){},activate:()=>true,deactivate(){}});
+  t.after(()=>stream.dispose());
+  const view={support:["west"],visible:["west"]};
+  for(let i=0;i<4;i++){stream.update(view);await flush();}
+  assert.equal(stream.standOn("west"),true);
+  const late=finish,old=signal;
+  const next={support:["east"],visible:["west"]};
+  stream.update(next);
+  assert.equal(old.aborted,true);
+  assert.equal(stream.standOn("east"),false);
+  late("obsolete");
+  await flush();
+  stream.update(next);
+  assert.deepEqual(discarded,["obsolete"]);
+  assert.equal(stream.standOn("east"),true);
+  assert.deepEqual(stream.update(next).ready,["east"]);
+});
+
+test("1000 reversals retain the current floor and balance every installation",async t=>{
+  const {build}=await fixture(t),world=await build("a","lamp");
+  const live=new Set(),active=new Set();
+  let allow=true;
+  const stream=districtStream(world,{limit:8,installs:8,budget:1,
+    load:async k=>k,install(k){assert.ok(!live.has(k));live.add(k);return k;},
+    unload(k){for(const d of active)assert.ok(!d.required.includes(k));assert.ok(live.delete(k));},
+    activate(d,get){assert.ok(d.required.every(k=>get(k)===k));if(allow)active.add(d);return allow;},
+    deactivate(d){assert.ok(active.delete(d));}});
+  stream.update({support:["west"]});await flush();stream.update({support:["west"]});
+  assert.ok(stream.standOn("west"));
+  for(let i=0;i<1000;i++){
+    const [from,to]=i%2?["east","west"]:["west","east"];
+    allow=false;
+    const demand={support:[to],detail:[to]};
+    stream.update(demand);await flush();
+    const waiting=stream.update(demand);
+    assert.equal(waiting.standing,from);
+    assert.deepEqual(waiting.ready,[from]);
+    assert.equal(stream.standOn(to),false);
+    assert.ok(waiting.overBudget>0);
+    assert.equal(waiting.resources.length,3);
+    allow=true;
+    stream.update(demand);
+    assert.ok(stream.standOn(to));
+    assert.deepEqual(stream.update({}).ready,[to]);
+    assert.equal(live.size,2);
+  }
+  stream.releaseSupport();
+  stream.update({});
+  assert.equal(live.size,0);
+  stream.dispose();
+});
+
+test("decoded reservations charge shared support once and skip unaffordable detail",async t=>{
+  const {build}=await fixture(t),world=await build("a","lamp");
+  const stream=districtStream(world,{limit:8,installs:8,budget:400,
+    estimateBytes:key=>key===world.districts[0].detail[0]?1000:100,
+    load:async k=>k,install:k=>k,unload(){},activate:()=>true,deactivate(){}});
+  t.after(()=>stream.dispose());
+  const demand={support:["west","east"],detail:["west","east"]};
+  stream.update(demand);await flush();
+  const r=stream.update(demand);
+  assert.equal(r.reserved,400);
+  assert.equal(r.cost,400);
+  assert.equal(r.transferBytes,r.resources.reduce((n,k)=>n+k.bytes,0));
+  assert.deepEqual(r.visuals.map(v=>v.level),["far","far"]);
+  assert.equal(r.skipped.length,2);
+});

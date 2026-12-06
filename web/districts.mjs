@@ -76,8 +76,7 @@ export async function fetchDistrictResource(base,key,signal,expectedBytes) {
 }
 
 // The host installs each shared payload once. activate must synchronously
-// confirm collision readiness. Keep the previous support district requested
-// until the host has moved the actor to a ready destination.
+// confirm collision readiness. Pin the occupied floor with standOn after moving.
 export function districtStream(manifest,options) {
   const world=validateDistricts(manifest);
   const districts=new Map(world.districts.map(d=>[d.id,d]));
@@ -86,9 +85,21 @@ export function districtStream(manifest,options) {
     load=(key,signal)=>fetchDistrictResource(options.base,key,signal,world.resources[key].bytes)}=options;
   if (![install,unload,activate,deactivate].every(f=>typeof f==="function") || !(budget>=0))
     throw Error("Expected lifecycle callbacks and a nonnegative byte budget");
-  let disposed=false;
+  // Reserve decoded CPU/GPU costs when the host knows them. File sizes
+  // remain the independent transfer estimate and integrity check.
+  const costs=new Map();
+  const cost=key=>{
+    if (!costs.has(key)) {
+      const bytes=world.resources[key].bytes;
+      const estimate=options.estimateBytes ? options.estimateBytes(key,bytes) : bytes;
+      if (!Number.isSafeInteger(estimate) || estimate<0) throw Error("Invalid district byte estimate: "+key);
+      costs.set(key,estimate);
+    }
+    return costs.get(key);
+  };
+  let disposed=false,standing;
   const queue=resourceStream({...options,load,budget:Infinity,externalResidency:false,idleMs:0,
-    cost:key=>world.resources[key].bytes,
+    cost,
     install(key,value) {
       const handle=install(key,value);
       if (handle===false) return false;
@@ -114,7 +125,7 @@ export function districtStream(manifest,options) {
         const d=districts.get(id);
         if (!d) throw Error("Unknown district: "+id);
         const keys=[...new Set(d[tier])];
-        const extra=keys.reduce((n,k)=>n+(owners.has(k)?0:world.resources[k].bytes),0);
+        const extra=keys.reduce((n,k)=>n+(owners.has(k)?0:cost(k)),0);
         if (!mandatory && reserved+extra>budget) {
           skipped.push({id,tier,extra});
           continue;
@@ -126,13 +137,14 @@ export function districtStream(manifest,options) {
         }
       }
     }
-    const needed=new Set(support);
+    const needed=new Set(standing===undefined ? support : [standing,...support]);
     include(needed,"required",true);
+    const urgent=new Set(owners.keys());
     const views=new Set([...visible,...detail]);
     include(views,"far");
-    include(detail,"detail");
+    include([...detail].filter(id=>districts.get(id).far.every(k=>owners.get(k)?.has(id))),"detail");
     for (const id of active) if (!needed.has(id)) leave(id);
-    queue.update(owners.keys(),now);
+    queue.update(owners.keys(),now,urgent);
     for (const id of needed) {
       const d=districts.get(id);
       if (!active.has(id) && d.required.every(k=>resident.has(k)) &&
@@ -144,12 +156,23 @@ export function districtStream(manifest,options) {
       const far=complete(d,"far");
       return {id,level:far ? (detail.includes(id) && complete(d,"detail") ? "detail" : "far") : "pending"};
     });
-    return {visuals,ready:[...active],reserved,overBudget:Math.max(0,reserved-budget),skipped,
+    const transferBytes=[...owners.keys()].reduce((n,k)=>n+world.resources[k].bytes,0);
+    return {visuals,standing,transferBytes,ready:[...active],reserved,overBudget:Math.max(0,reserved-budget),skipped,
       ...queue.stats,resources:Array.from(owners,([key,ids])=>({
-        key,owners:[...ids],bytes:world.resources[key].bytes,resident:resident.has(key)
+        key,owners:[...ids],bytes:world.resources[key].bytes,estimatedBytes:cost(key),resident:resident.has(key)
       }))};
   }
-  return {update,get:key=>resident.get(key),canEnter:id=>active.has(id),dispose(){
+  return {update,get:key=>resident.get(key),canEnter:id=>active.has(id),
+    // Commit after a successful host movement. Until then, even an entirely
+    // different prediction cannot evict the floor under the actor.
+    standOn(id) {
+      if (disposed || !active.has(id)) return false;
+      standing=id;
+      return true;
+    },
+    releaseSupport(){standing=undefined;},
+    dispose(){
+    standing=undefined;
     for (const id of active) leave(id);
     queue.dispose();
     disposed=true;
@@ -157,7 +180,7 @@ export function districtStream(manifest,options) {
 }
 
 // XZ distances are in world units. Predict support independently of visibility.
-// The caller keeps the current support while waiting for a teleport destination.
+// Retain additional actors explicitly when more than one floor must stay pinned.
 export function planDistricts(world,{position,velocity=[0,0],ahead=1,
   supportRadius=1,visibleRadius=120,detailRadius=30,retain=[],destination}) {
   if (![position,velocity].every(v=>Array.isArray(v) && v.length===2 && v.every(Number.isFinite)) ||
@@ -167,9 +190,34 @@ export function planDistricts(world,{position,velocity=[0,0],ahead=1,
   function distance([x,z],[x0,z0,x1,z1]) {
     return Math.hypot(Math.max(x0-x,0,x-x1),Math.max(z0-z,0,z-z1));
   }
-  const ranked=world.districts.map(d=>({id:d.id,here:distance(position,d.bounds),
+  // Exact distance from the swept centre segment to the rectangle. The
+  // nearest pair is an endpoint, a corner projection, or an intersection.
+  function swept(bounds) {
+    const delta=predicted.map((v,i)=>v-position[i]);
+    const length2=delta[0]**2+delta[1]**2;
+    if (!length2) return distance(position,bounds);
+    let enter=0,exit=1;
+    for (let i=0;i<2;i++) {
+      if (!delta[i]) {
+        if (position[i]<bounds[i] || position[i]>bounds[i+2]) exit=-1;
+        continue;
+      }
+      const a=(bounds[i]-position[i])/delta[i],b=(bounds[i+2]-position[i])/delta[i];
+      enter=Math.max(enter,Math.min(a,b));
+      exit=Math.min(exit,Math.max(a,b));
+    }
+    if (enter<=exit) return 0;
+    let best=Math.min(distance(position,bounds),distance(predicted,bounds));
+    for (const x of [bounds[0],bounds[2]]) for (const z of [bounds[1],bounds[3]]) {
+      const dx=x-position[0],dz=z-position[1];
+      const t=Math.max(0,Math.min(1,(dx*delta[0]+dz*delta[1])/length2));
+      best=Math.min(best,Math.hypot(dx-t*delta[0],dz-t*delta[1]));
+    }
+    return best;
+  }
+  const ranked=world.districts.map(d=>({id:d.id,here:distance(position,d.bounds),swept:swept(d.bounds),
     next:distance(predicted,d.bounds)})).sort((a,b)=>a.here-b.here || a.next-b.next);
-  const near=(radius,predict)=>ranked.filter(d=>d.here<=radius || (predict && d.next<=radius)).map(d=>d.id);
+  const near=(radius,predict)=>ranked.filter(d=>d.here<=radius || (predict && d.swept<=radius)).map(d=>d.id);
   const target=destination===undefined?[]:[destination];
   const unique=ids=>[...new Set(ids)];
   return {support:unique([...retain,...near(supportRadius,false),...target,...near(supportRadius,true)]),
