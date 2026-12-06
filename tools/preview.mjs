@@ -136,12 +136,13 @@ export async function preview(
         input = normalizeInput(value);
         return input;
       },
-      async step(ticks = 1) {
+      stepActor(actor) { return this.step(1,actor); },
+      async step(ticks = 1, actor) {
         if (!Number.isInteger(ticks) || ticks < 1 || ticks > 3600)
           throw Error("ticks must be 1..3600");
         // Edge actions should fire on the first tick of a batch only.
         const frame = await page.evaluate(
-          async ({ ticks, input }) => {
+          async ({ ticks, input, actor }) => {
             const { commands = [], ...controls } = input;
             for (const name of commands) window.engine.command(name);
             for (let i = 0; i < ticks; i++) {
@@ -150,9 +151,14 @@ export async function preview(
                 i === 0 ? controls : { ...controls, interact: false, restart: false },
               );
             }
-            return window.engine.state();
+            const state=window.engine.state();
+            if(actor){
+              const entity=state.entities.find(e=>e.id===actor);
+              return {entities:entity?[{id:actor,position:entity.position}]:[]};
+            }
+            return state;
           },
-          { ticks, input },
+          { ticks, input, actor },
         );
         input = { ...input, interact: false, restart: false };
         delete input.commands;

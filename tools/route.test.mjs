@@ -111,3 +111,28 @@ test("required support distinguishes unavailable physics from a gap before heigh
     assert.equal(result.walks[0].maxVertical,0);
   }
 });
+
+test("reduced walking samples still check the complete arrival frame",async()=>{
+  const s=walker(([x,y,z],v)=>[x+v.x*.1,y,z+v.z*.1]);
+  const state=s.state;
+  s.state=()=>({frame:{...state().frame,hud:{score:s.tick}}});
+  s.stepActor=id=>{assert.equal(id,"player");return s.step(1)};
+  const r=await inspectRoute(s,[{ticks:30,walk,checks:[{path:["hud","score"],equals:20}]}],save);
+  assert.equal(r.passed,true);
+});
+test("native rejects unsupported route features before compiling or advancing",async()=>{
+  const {runRoute}=await import("./route.mjs");
+  for(const step of [{district:"east"},{includeUI:true}]){
+    await assert.rejects(runRoute("missing",[{ticks:1,...step}],{renderer:"native"}),/one scene/);
+  }
+  await assert.rejects(runRoute("missing",[{ticks:1}],{renderer:"native",trace:true}),/traces/);
+  await assert.rejects(runRoute("missing",[{ticks:1}],{renderer:"native",width:0}),/viewport/);
+});
+
+test("native host failures retain the completed part of a batch",async()=>{
+  const s=fixture();
+  s.step=()=>{throw Object.assign(Error("unsupported scene transition"),{completed:3})};
+  const r=await inspectRoute(s,[{ticks:100}],save);
+  assert.equal(r.failure.lastCompletedTick,3);
+  assert.equal(r.frames[0].tick,3);
+});

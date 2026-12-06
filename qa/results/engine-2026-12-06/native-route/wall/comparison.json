@@ -1,0 +1,157 @@
+{
+  "source": "95f5b0ace6b76b2d9089966cf20b05ba37a10c1e59804f6593780dc895d4a0e5",
+  "passed": false,
+  "issues": [
+    "Different progress at step 0",
+    "Waypoint mismatch in index, tick or position beyond 1 mm",
+    "Unaligned captures at step 0",
+    "One or both game routes failed",
+    "Different total tick counts"
+  ],
+  "web": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ],
+    "ticks": 278,
+    "failure": {
+      "reason": "stalled",
+      "actor": "player",
+      "waypoint": 20,
+      "target": [
+        10,
+        3,
+        -0.5
+      ],
+      "feet": [
+        9.28110408782959,
+        3.0140007019042967,
+        -0.5044983625411987
+      ],
+      "remaining": 0.7189099858820144,
+      "sweeps": {
+        "count": 2,
+        "hits": [
+          {
+            "a": "player",
+            "b": "landing",
+            "point": [
+              9.208480834960938,
+              3,
+              -0.46284568309783936
+            ],
+            "normal": [
+              -0.00259739370085299,
+              0.9999966025352478,
+              0
+            ]
+          },
+          {
+            "a": "player",
+            "b": "finish-wall",
+            "point": [
+              9.475000381469727,
+              3.9064104557037354,
+              -0.4628435969352722
+            ],
+            "normal": [
+              -1,
+              1.728152892610524e-05,
+              1.5121338037715759e-05
+            ]
+          }
+        ]
+      }
+    },
+    "floorChecks": 279
+  },
+  "native": {
+    "backend": "Metal",
+    "platform": "darwin",
+    "arch": "arm64",
+    "width": 960,
+    "height": 540,
+    "mode": "native-offscreen",
+    "ticks": 281,
+    "failure": {
+      "reason": "stalled",
+      "actor": "player",
+      "waypoint": 20,
+      "target": [
+        10,
+        3,
+        -0.5
+      ],
+      "feet": [
+        9.280900955200195,
+        3.0140004634857176,
+        -0.500450849533081
+      ],
+      "remaining": 0.7190991861331044,
+      "sweeps": {
+        "count": 2,
+        "hits": [
+          {
+            "a": "player",
+            "b": "landing",
+            "normal": [
+              0,
+              1,
+              8.51484128361335e-06
+            ],
+            "point": [
+              9.208166122436523,
+              3,
+              -0.45920461416244507
+            ]
+          },
+          {
+            "a": "player",
+            "b": "finish-wall",
+            "normal": [
+              -0.9999995827674866,
+              0.00030978184076957405,
+              0.0008988917106762528
+            ],
+            "point": [
+              9.475000381469727,
+              3.906400203704834,
+              -0.45921623706817627
+            ]
+          }
+        ]
+      }
+    },
+    "floorChecks": 282
+  },
+  "waypoints": 20,
+  "maxDistanceMetres": 0.044233221528836596,
+  "firstMismatch": {
+    "step": 0,
+    "web": {
+      "tick": 28,
+      "waypoint": 2,
+      "feet": [
+        0.3114585876464844,
+        0.3473333597183228,
+        -0.5002508163452148
+      ]
+    },
+    "native": {
+      "tick": 27,
+      "waypoint": 2,
+      "feet": [
+        0.3113841712474823,
+        0.347367811203003,
+        -0.49996843934059143
+      ]
+    },
+    "distanceMetres": 0.0002940433267006675
+  },
+  "frames": []
+}

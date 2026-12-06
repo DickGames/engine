@@ -1,0 +1,95 @@
+{
+  "source": "0a8e5077081cf713425f444ec93fd0a3414ef3416c7ef43335926ff2cbb7378c",
+  "passed": true,
+  "issues": [],
+  "web": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ],
+    "ticks": 536,
+    "failure": null,
+    "floorChecks": 533
+  },
+  "native": {
+    "backend": "Metal",
+    "platform": "darwin",
+    "arch": "arm64",
+    "width": 960,
+    "height": 540,
+    "mode": "native-offscreen",
+    "ticks": 536,
+    "failure": null,
+    "floorChecks": 533
+  },
+  "waypoints": 12,
+  "maxDistanceMetres": 3.7155126335431567e-07,
+  "firstMismatch": null,
+  "frames": [
+    {
+      "index": 0,
+      "tick": 1,
+      "meanAbsoluteRGB": [
+        3.858024691358025e-06,
+        0.0,
+        1.9290123456790124e-06
+      ],
+      "peak": 1
+    },
+    {
+      "index": 1,
+      "tick": 120,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak": 0
+    },
+    {
+      "index": 2,
+      "tick": 121,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak": 0
+    },
+    {
+      "index": 5,
+      "tick": 272,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak": 0
+    },
+    {
+      "index": 8,
+      "tick": 534,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        1.9290123456790124e-06
+      ],
+      "peak": 1
+    },
+    {
+      "index": 10,
+      "tick": 536,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak": 0
+    }
+  ]
+}

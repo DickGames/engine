@@ -184,6 +184,35 @@ seat. This is a deterministic offline check of discs, not network arbitration
 or skeletal collision detection. It searches placements, without scheduling
 waits or testing arbitrary rotations.
 
+### Run the same route in a native host
+
+Pass `{"renderer":"native"}` to CLI route or set renderer to native in MCP
+game_route. This compiles the project as a native game, cooks its current
+scene and advances one persistent Rust runtime at 60 Hz. No browser build
+or desktop window is required. State checks, movement, support probes,
+controller hits, input commands and camera overrides use the same route
+format. Captures render the requested scene checkpoints offscreen.
+The report includes backend, dimensions and project source revision.
+
+This path supports one scene. It rejects district switches, UI captures
+and browser tracing. It does not exercise window events, audio, browser
+storage or actual frame pacing. Rendering a checkpoint initializes its
+own renderer, so capture duration is unsuitable for performance comparisons.
+
+```sh
+node tools/cli.mjs route GAME steps.json '{"renderer":"native"}'
+node tools/cli.mjs build GAME
+python3 qa/native-route-parity.py GAME steps.json OUTPUT
+```
+
+The comparison needs Pillow and Chrome. It checks that the browser export
+matches the native project sources, compares arrival ticks, support counts
+and positions, and saves paired PNGs. The default checks allow 1 mm at
+waypoints and a mean absolute difference of 1 per RGB channel on a 0–255
+scale. Peak pixel differences are reported separately. A failing route
+returns nonzero even if both hosts detect the same obstacle. Inspect
+comparison.json for the first mismatched waypoint and both failure reports.
+
 ### Check a route in a fresh browser
 
 Build the project first. Run `node tools/cli.mjs route DIR steps.json` or pass
@@ -380,3 +409,10 @@ object. Horizontal margin widens the sweep. Touching the floor is allowed.
 Pass the same route inside placement to keep all segments free when moving
 furniture. Bounds include decorative geometry and omit animation and custom
 physics shapes. Verify actual movement with game_route.
+
+For cross-target physics replays, opt in with `features = ["deterministic-physics"]`
+on the game's engine-core dependency and rebuild both targets. This enables
+Rapier enhanced determinism and physics even with default features disabled.
+It can change trajectories and computational cost. Keep the same settings
+for replay producers and consumers. Check your own scenes against the
+[paired route examples](../qa/results/engine-2026-12-06/native-route/README.md).

@@ -1,0 +1,55 @@
+{
+  "source": "bfa9606f976d5371ea04048cd9347f75a8d15468756c6e7010663a8bd0d5cc67",
+  "passed": true,
+  "issues": [],
+  "web": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ],
+    "ticks": 351,
+    "failure": null,
+    "floorChecks": 353
+  },
+  "native": {
+    "backend": "Metal",
+    "platform": "darwin",
+    "arch": "arm64",
+    "width": 960,
+    "height": 540,
+    "mode": "native-offscreen",
+    "ticks": 351,
+    "failure": null,
+    "floorChecks": 353
+  },
+  "waypoints": 42,
+  "maxDistanceMetres": 1.2525434199643191e-07,
+  "firstMismatch": null,
+  "frames": [
+    {
+      "index": 0,
+      "tick": 180,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak": 0
+    },
+    {
+      "index": 1,
+      "tick": 351,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak": 0
+    }
+  ]
+}

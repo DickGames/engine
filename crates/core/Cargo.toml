@@ -8,6 +8,7 @@ license = "MIT"
 arena-protobuf = ["dep:arena-wire"]
 default = ["physics"]
 physics = ["dep:rapier3d"]
+deterministic-physics = ["physics", "rapier3d/enhanced-determinism"]
 
 [dependencies]
 arena-wire = { git = "https://github.com/DickGames/multiplayer-sdk.git", rev = "c2354e68c1480bedce267d0134b06d96fab5a86f", optional = true }

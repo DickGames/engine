@@ -1,0 +1,143 @@
+{
+  "source": "bfa9606f976d5371ea04048cd9347f75a8d15468756c6e7010663a8bd0d5cc67",
+  "passed": false,
+  "issues": [
+    "One or both game routes failed"
+  ],
+  "web": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ],
+    "ticks": 278,
+    "failure": {
+      "reason": "stalled",
+      "actor": "player",
+      "waypoint": 20,
+      "target": [
+        10,
+        3,
+        -0.5
+      ],
+      "feet": [
+        9.28110408782959,
+        3.0140007019042967,
+        -0.5044983625411987
+      ],
+      "remaining": 0.7189099858820144,
+      "sweeps": {
+        "count": 2,
+        "hits": [
+          {
+            "a": "player",
+            "b": "landing",
+            "point": [
+              9.208480834960938,
+              3,
+              -0.46284568309783936
+            ],
+            "normal": [
+              -0.00259739370085299,
+              0.9999966025352478,
+              0
+            ]
+          },
+          {
+            "a": "player",
+            "b": "finish-wall",
+            "point": [
+              9.475000381469727,
+              3.9064104557037354,
+              -0.4628435969352722
+            ],
+            "normal": [
+              -1,
+              1.728152892610524e-05,
+              1.5121338037715759e-05
+            ]
+          }
+        ]
+      }
+    },
+    "floorChecks": 279
+  },
+  "native": {
+    "backend": "Metal",
+    "platform": "darwin",
+    "arch": "arm64",
+    "width": 960,
+    "height": 540,
+    "mode": "native-offscreen",
+    "ticks": 278,
+    "failure": {
+      "reason": "stalled",
+      "actor": "player",
+      "waypoint": 20,
+      "target": [
+        10,
+        3,
+        -0.5
+      ],
+      "feet": [
+        9.28110408782959,
+        3.0140007019042967,
+        -0.5044983625411987
+      ],
+      "remaining": 0.7189099858820144,
+      "sweeps": {
+        "count": 2,
+        "hits": [
+          {
+            "a": "player",
+            "b": "landing",
+            "normal": [
+              -0.00259739370085299,
+              0.9999966025352478,
+              0
+            ],
+            "point": [
+              9.208480834960938,
+              3,
+              -0.46284568309783936
+            ]
+          },
+          {
+            "a": "player",
+            "b": "finish-wall",
+            "normal": [
+              -1,
+              1.728152892610524e-05,
+              1.5121338037715759e-05
+            ],
+            "point": [
+              9.475000381469727,
+              3.9064104557037354,
+              -0.4628435969352722
+            ]
+          }
+        ]
+      }
+    },
+    "floorChecks": 279
+  },
+  "waypoints": 20,
+  "maxDistanceMetres": 4.291534461131619e-09,
+  "firstMismatch": null,
+  "frames": [
+    {
+      "index": 0,
+      "tick": 278,
+      "meanAbsoluteRGB": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak": 0
+    }
+  ]
+}

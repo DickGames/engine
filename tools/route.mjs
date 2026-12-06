@@ -57,6 +57,7 @@ export async function inspectRoute(session, steps, save, checkpoint) {
       }
       if (session.errors.length) failure={errors:session.errors.slice(0,5)};
     } catch (error) {
+      if(Number.isInteger(error.completed)&&error.completed>0&&error.completed<=s.ticks)tick+=error.completed;
       failure={error:error.message,lastCompletedTick:tick};
     }
     await checkpoint?.({index,tick});
@@ -85,6 +86,7 @@ export async function runRoute(root,steps,options={}) {
     await atomicWrite(await projectPath(root,path),data);
     return path;
   }
+  if(options.renderer==="native")return (await import("./native-route.mjs")).nativeRoute(root,steps,options,save,inspectRoute);
   const running=await builtRevision(root);
   const {renderer,width,height,trace=true}=options;
   const session=await preview(root,{renderer,width,height,trace});

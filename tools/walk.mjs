@@ -56,13 +56,13 @@ async function follow(session,w,limit,advance){
       summary.reached=++index
       best=Infinity
     }
-    if(index===path.length)return {state,summary}
+    if(index===path.length)return {state:session.stepActor?(await session.state()).frame:state,summary}
     const target=path[index],remaining=distance(feet,target)
     if(remaining<best-.001){best=remaining;lastProgress=tick}
     if(tick-lastProgress>=60)return fail('stalled',{feet,remaining})
     if(tick===limit)return fail('timeout',{feet,remaining})
     session.input(remaining?{x:(target[0]-feet[0])/remaining,z:(target[2]-feet[2])/remaining}:{})
-    state=await session.step(1)
+    state=session.stepActor?await session.stepActor(actor):await session.step(1)
     advance()
   }
 }
