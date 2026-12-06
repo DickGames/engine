@@ -154,3 +154,24 @@ test("two reflection recipes bake independently and reject ambiguous or oversize
   env.reflections.push(probe);
   await assert.rejects(build());
 });
+
+test("atlas recipes compile per instance, cache GLB inputs and reject duplicate receivers",async t=>{
+  const {root,scene,save}=await fixture(t);
+  const {atlasFixture}=await import("./atlas-fixture.mjs");
+  await atlasFixture(root,scene);
+  await save();
+  const build=async()=>(await sceneCompiler(root))("scene.json");
+  const first=await build();
+  assert.ok(first.dependencies.includes("assets/fold.glb"));
+  const [a,b]=first.scene.lighting.environment.lightmaps;
+  assert.equal(a.bake,undefined);
+  assert.equal(a.pixels.length,256);
+  assert.notDeepEqual(a.pixels,b.pixels);
+  assert.equal((await build()).reused,true);
+  scene.lighting.environment.lightmaps=[a,b];
+  await save();
+  assert.deepEqual((await build()).scene.lighting.environment.lightmaps,[a,b]);
+  b.receiver=a.receiver;
+  await save();
+  await assert.rejects(build,/Duplicate atlas receiver/);
+});

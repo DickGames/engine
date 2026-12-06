@@ -16,6 +16,7 @@ pub struct Vertex {
     pub color: [f32; 4],
     pub joints: [u16; 4],
     pub weights: [f32; 4],
+    pub atlas_uv: [f32;2],
 }
 pub struct Primitive {
     pub vertices: Vec<Vertex>,
@@ -376,6 +377,7 @@ impl Asset {
                         color: [1.; 4],
                         joints: [0; 4],
                         weights: [0.; 4],
+                        atlas_uv: [-1.;2],
                     })
                     .collect();
                 let mut indices: Vec<u32> = r
@@ -394,6 +396,9 @@ impl Asset {
                         .flat_map(|it| it.into_f32()),
                 ) {
                     v.uv = x;
+                }
+                if let Some(coords)=r.read_tex_coords(1){
+                    for (v,x) in vertices.iter_mut().zip(coords.into_f32()){v.atlas_uv=x;}
                 }
                 for (v, x) in vertices.iter_mut().zip(
                     r.read_colors(0)

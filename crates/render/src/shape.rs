@@ -5,6 +5,7 @@ fn v(p: Vec3, n: Vec3, uv: [f32; 2]) -> Vertex {
         position: p.to_array(),
         normal: n.to_array(),
         uv,
+        atlas_uv:[-1.;2],
         color: [1.; 4],
         weights: [0.; 4],
         joints: [0; 4],

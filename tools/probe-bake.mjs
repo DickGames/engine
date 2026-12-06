@@ -2,7 +2,7 @@
 // Only explicitly selected static geometry participates. No textures or skinning.
 import {readFile} from "node:fs/promises";
 import {posix} from "node:path";
-import {shadeAtlas} from "./uv-atlas.mjs";
+import {rasterAtlas,shadeAtlas} from "./uv-atlas.mjs";
 import {projectPath} from "./files.mjs";
 
 const axes=[0,1,2], zero=[0,0,0], white=[1,1,1];
@@ -88,12 +88,15 @@ async function geometry(root,entry,entity,entities,dependencies,atlas=false) {
     const doc=await new NodeIO().readBinary(bytes);
     const scene=doc.getRoot().getDefaultScene()??doc.getRoot().listScenes()[0];
     if (!scene) throw Error("Missing GLB scene: "+name);
+    if(atlas&&doc.getRoot().listAnimations().length)throw Error("Animated atlas receiver: "+name);
     scene.traverse(node=>{
       if (node.getSkin()) throw Error("Skinned probe occluder: "+name);
       const m=node.getWorldMatrix();
       for (const primitive of node.getMesh()?.listPrimitives()??[]) {
         if (primitive.getMode()!==4) throw Error("Probe requires triangles: "+name);
         const mat=primitive.getMaterial();
+        if(atlas&&(primitive.listTargets().length||mat&&mat.getAlphaMode()!=="OPAQUE"))
+          throw Error("Atlas requires opaque static primitives: "+name);
         if (mat && mat.getAlphaMode()!=="OPAQUE") continue;
         const color=mul(tint,mat?.getBaseColorFactor()??white);
         const positions=primitive.getAttribute("POSITION"),indices=primitive.getIndices();
@@ -246,7 +249,21 @@ export async function bakeProbes(root,entry,scene,dependencies) {
       throw Error("Incomplete reflection cube");
   }
   const {lightmap,lightmaps=[]}=scene.lighting.environment;
+  const receivers=new Set();
   for(const map of lightmap?[lightmap]:lightmaps){
+    if(map.receiver){
+      if(receivers.has(map.receiver))throw Error("Duplicate atlas receiver: "+map.receiver);
+      receivers.add(map.receiver);
+      if(!entities.get(map.receiver)?.asset)throw Error("Unknown atlas receiver: "+map.receiver);
+      if(map.bake){
+        if(map.pixels)throw Error("Choose lightmap recipe or pixels");
+        map.pixels=await bakeMeshAtlas(root,entry,scene,{...map.bake,receiver:map.receiver,resolution:map.resolution},dependencies);
+        delete map.bake;
+      }else{
+        const faces=await geometry(root,entry,entities.get(map.receiver),entities,dependencies,true);
+        rasterAtlas(faces,map.resolution);
+      }
+    }
     const n=map.resolution;
     if(!map.bake){
       if(map.pixels?.length!==n*n)throw Error("Lightmap requires a recipe or complete pixels");

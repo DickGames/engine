@@ -93,6 +93,7 @@ pub fn lightmap_data(maps: &[PlanarLightmap]) -> Result<Vec<[f32; 4]>, String> {
         m.validate()?;
         let [x, y, z] = m.origin;
         let axis = match m.axis.as_str() {
+            "" => 0.,
             "x" => 1.,
             "y" => 2.,
             "z" => 3.,
@@ -380,6 +381,7 @@ mod environment_tests {
 #[test]
 fn projections_pack_mixed_sizes_without_crossing_the_webgl_uniform_limit() {
     let map = |resolution: u32, axis: &str, value: f32| PlanarLightmap {
+        receiver:None,
         origin: [0.; 3],
         axis: axis.into(),
         size: [2., 3.],

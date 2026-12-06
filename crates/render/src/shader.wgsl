@@ -14,7 +14,7 @@ struct Bones { m:array<mat4x4<f32>,64> };
 @group(1) @binding(5) var mr_sampler:sampler;
 @group(1) @binding(6) var normal_sampler:sampler;
 @group(2) @binding(0) var<uniform> bones:Bones;
-struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) uv:vec2<f32>, @location(3) color:vec4<f32> };
+struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) uv:vec2<f32>, @location(3) color:vec4<f32>, @location(4) atlas:vec3<f32> };
 struct ReflectionBox { low_fade:vec4<f32>, high_scale:vec4<f32>, center_lod:vec4<f32> };
 @group(3) @binding(3) var<uniform> probe:ReflectionBox;
 @group(3) @binding(4) var reflected_cube:texture_cube<f32>;
@@ -47,13 +47,13 @@ fn local_reflection(p:vec3<f32>,ray:vec3<f32>,rough:f32,fallback:vec3<f32>)->vec
 @group(3) @binding(2) var<uniform> baked:PlanarMap;
 @group(3) @binding(0) var shadowmap:texture_depth_2d;
 @group(3) @binding(1) var shadow_sampler:sampler_comparison;
-@vertex fn vs(@location(0) pos:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) color:vec4<f32>,@location(4) j:vec4<u32>,@location(5) w:vec4<f32>,@location(6) m0:vec4<f32>,@location(7) m1:vec4<f32>,@location(8) m2:vec4<f32>,@location(9) m3:vec4<f32>,@location(10) n0:vec4<f32>,@location(11) n1:vec4<f32>,@location(12) n2:vec4<f32>,@location(13) tint:vec4<f32>)->Out{
+@vertex fn vs(@location(0) pos:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) color:vec4<f32>,@location(4) j:vec4<u32>,@location(5) w:vec4<f32>,@location(6) m0:vec4<f32>,@location(7) m1:vec4<f32>,@location(8) m2:vec4<f32>,@location(9) m3:vec4<f32>,@location(10) n0:vec4<f32>,@location(11) n1:vec4<f32>,@location(12) n2:vec4<f32>,@location(13) tint:vec4<f32>,@location(14) uv1:vec2<f32>)->Out{
     var p=vec4<f32>(pos,1.);var norm=n;
     if(dot(w,vec4<f32>(1.))>0.001){
         let s=bones.m[min(j.x,63u)]*w.x+bones.m[min(j.y,63u)]*w.y+bones.m[min(j.z,63u)]*w.z+bones.m[min(j.w,63u)]*w.w;
         p=s*p;norm=(s*vec4<f32>(norm,0.)).xyz;
     }
-    var o:Out;let wp=mat4x4<f32>(m0,m1,m2,m3)*p;o.clip=scene.clip*wp;o.world=wp.xyz;o.normal=mat3x3<f32>(n0.xyz,n1.xyz,n2.xyz)*norm;o.uv=uv;o.color=color*tint;return o;
+    var o:Out;let wp=mat4x4<f32>(m0,m1,m2,m3)*p;o.clip=scene.clip*wp;o.world=wp.xyz;o.normal=mat3x3<f32>(n0.xyz,n1.xyz,n2.xyz)*norm;o.uv=uv;o.atlas=vec3<f32>(uv1,n0.w);o.color=color*tint;return o;
 }
 @fragment fn fs_shadow(i:Out){
     let alpha=textureSample(tex,samp,i.uv).a*i.color.a*mat.color.a;
@@ -66,6 +66,7 @@ fn project_diffuse(plane:Projection,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)-
     if(count<2u){return fallback;}
     let delta=p-plane.origin_count.xyz;
     let extent=plane.extent_axis;
+    if(extent.w==0.){return fallback;}
     let axis=u32(abs(extent.w))-1u;
     var uv=delta.xy;
     if(axis==0u){uv=delta.yz;}
@@ -73,16 +74,25 @@ fn project_diffuse(plane:Projection,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)-
     uv=uv/extent.xy;
     let weight=max(0.,n[axis]*sign(extent.w))*(1.-smoothstep(0.,extent.z,abs(delta[axis])));
     if(weight<=0. || any(uv<vec2<f32>(0.)) || any(uv>vec2<f32>(1.))){return fallback;}
-    let grid=uv*f32(count-1u);
+    return mix(fallback,lookup_diffuse(plane,uv*f32(count-1u)),weight);
+}
+fn lookup_diffuse(plane:Projection,grid:vec2<f32>)->vec3<f32>{
+    let count=u32(plane.origin_count.w);
     let cell=min(vec2<u32>(grid),vec2<u32>(count-2u));
     let t=grid-vec2<f32>(cell);
     let a=u32(plane.start.x)+cell.y*count+cell.x;
     let b=a+count;
     let row0=mix(baked.pixels[a].xyz,baked.pixels[a+1u].xyz,t.x);
     let row1=mix(baked.pixels[b].xyz,baked.pixels[b+1u].xyz,t.x);
-    return mix(fallback,mix(row0,row1,t.y),weight);
+    return mix(row0,row1,t.y);
 }
-fn mapped_diffuse(p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
+fn mapped_diffuse(atlas:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
+    let slot=u32(round(atlas.z));
+    if(slot>0u && slot<=u32(baked.counts.x) && all(atlas.xy>=vec2<f32>(0.))){
+        let plane=baked.planes[slot-1u];
+        let size=plane.origin_count.w;
+        return lookup_diffuse(plane,clamp(atlas.xy*size-0.5,vec2<f32>(0.),vec2<f32>(size-1.)));
+    }
     var result=fallback;
     for(var k=0u;k<8u;k+=1u){
         if(k>=u32(baked.counts.x)){break;}
@@ -130,7 +140,7 @@ fn mapped_diffuse(p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
             let reflected=reflect(-v,n);
             let environment_fresnel=f0+(max(vec3<f32>(1.-rough),f0)-f0)*pow(1.-nv,5.);
             let reflected_light=local_reflection(i.world,reflected,rough,mix(hemisphere(incoming,reflected),(incoming.sky+incoming.ground)*0.5,rough*rough));
-            indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*mapped_diffuse(i.world,n,hemisphere(incoming,n))
+            indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*mapped_diffuse(i.atlas,i.world,n,hemisphere(incoming,n))
                 +environment_fresnel*reflected_light*(1.-0.5*rough);
         }
         rgb=indirect+(diffuse+dist*vis*fres)*scene.light.w*sun*nl*shade;

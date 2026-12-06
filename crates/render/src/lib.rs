@@ -153,6 +153,7 @@ struct Model {
 }
 type Palette = [[f32; 4]; 4];
 struct Draw<'a> {
+    atlas:f32,
     model: &'a Model,
     mesh: usize,
     matrix: Mat4,
@@ -205,7 +206,7 @@ pub struct Renderer {
     height: u32,
 }
 fn vertex_layouts() -> [VertexBufferLayout<'static>; 2] {
-    const ATTR: [VertexAttribute; 6] = vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4,4=>Uint16x4,5=>Float32x4];
+    const ATTR: [VertexAttribute; 7] = vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4,4=>Uint16x4,5=>Float32x4,14=>Float32x2];
     const INST: [VertexAttribute; 8] = vertex_attr_array![6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4,10=>Float32x4,11=>Float32x4,12=>Float32x4,13=>Float32x4];
     [
         VertexBufferLayout {
@@ -835,6 +836,7 @@ impl Renderer {
         {
             self.ensure_primitive(e.shape.as_deref().unwrap_or("box"));
         }
+        let map=frame.lighting.environment.as_ref().filter(|_|self.lightmap_enabled).map(|e|e.maps()).unwrap_or_default();
         self.crowd.begin();
         let mut draws = Vec::new();
         let mut bones: Vec<Vec<Palette>> = Vec::new();
@@ -855,6 +857,8 @@ impl Renderer {
                 q.normalize(),
                 e.position.into(),
             );
+            let atlas=map.iter().position(|m|m.receiver.as_deref()==Some(e.id.as_str()))
+                .map_or(0.,|i|(i+1) as f32);
             let mut append = |index: usize, matrix: Mat4, palette: usize, casts_shadow:bool| {
                 let mesh = &model.meshes[index];
                 let center = matrix.transform_point3(mesh.center);
@@ -875,6 +879,7 @@ impl Renderer {
                     hi = hi.max(center + spread);
                 }
                 draws.push(Draw {
+                    atlas,
                     model,
                     mesh: index,
                     matrix,
@@ -922,7 +927,6 @@ impl Renderer {
             .filter(|_| self.reflections)
             .map(|e| e.probes()).unwrap_or_default();
         self.shadow.reflection(&self.device, &self.queue, reflection)?;
-        let map=frame.lighting.environment.as_ref().filter(|_|self.lightmap_enabled).map(|e|e.maps()).unwrap_or_default();
         if self.lightmap.as_slice()!=map {
             let data=lighting::lightmap_data(map)?;
             self.queue.write_buffer(&self.shadow.lightmaps,0,bytemuck::cast_slice(&data));
@@ -986,11 +990,13 @@ impl Renderer {
         let mut end = 0;
         for (slot, draw) in draws.iter().enumerate() {
             if self.incremental_uploads && self.instance_cache.get(slot).is_some_and(|prior|
-                prior.model == draw.matrix.to_cols_array_2d() && prior.color == draw.color
+                prior.model == draw.matrix.to_cols_array_2d() && prior.color == draw.color && prior.norm[0][3]==draw.atlas
             ) {
                 continue;
             }
-            let instance = InstanceData::new(draw.matrix, draw.color);
+            let mut instance = InstanceData::new(draw.matrix, draw.color);
+            // The normal matrix uses xyz only. Store the one-based atlas slot in padding.
+            instance.norm[0][3]=draw.atlas;
             if slot == self.instance_cache.len() {
                 self.instance_cache.push(instance);
             } else {

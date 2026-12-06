@@ -41,6 +41,10 @@ const planarMap=fields({
             samples:{type:"integer",minimum:16,maximum:1024}},["occluders"]),
           pixels:{type:"array",maxItems:256,items:vector(3,strength)}
         },["origin","axis","size","thickness","resolution"]);
+const surfaceMap={oneOf:[planarMap,fields({
+  receiver:{type:"string",minLength:1},resolution:planarMap.properties.resolution,
+  bake:planarMap.properties.bake,pixels:planarMap.properties.pixels
+},["receiver","resolution"])]};
 const navigationRows = {
   type: "array", minItems: 1,
   items: { type: "array", minItems: 1, items: { type: ["number", "null"] } },
@@ -95,8 +99,8 @@ export const sceneSchema = fields(
         outside:incidentLight,
         reflection:reflectionProbe,
         reflections:{type:"array",maxItems:2,items:reflectionProbe},
-        lightmap:planarMap,
-        lightmaps:{type:"array",maxItems:8,items:planarMap},
+        lightmap:surfaceMap,
+        lightmaps:{type:"array",maxItems:8,items:surfaceMap},
         adaptation_seconds:strength,
         contacts:{type:"array",maxItems:8,items:fields({
           entity:{type:"string",minLength:1},offset:vec3,

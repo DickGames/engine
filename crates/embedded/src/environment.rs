@@ -66,15 +66,29 @@ pub struct Environment {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanarLightmap {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub receiver: Option<String>,
+    #[serde(default)]
     pub origin: [f32; 3],
+    #[serde(default)]
     pub axis: String,
+    #[serde(default)]
     pub size: [f32; 2],
+    #[serde(default)]
     pub thickness: f32,
     pub resolution: u32,
     pub pixels: Vec<[f32; 3]>,
 }
 impl PlanarLightmap {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(id)=&self.receiver {
+            if id.is_empty() || !self.axis.is_empty() || !(2..=16).contains(&self.resolution)
+                || self.pixels.len()!=(self.resolution*self.resolution) as usize
+                || !self.pixels.iter().flatten().all(|v|v.is_finite()&&*v>=0.) {
+                return Err("Invalid UV lightmap".into());
+            }
+            return Ok(());
+        }
         if !matches!(self.axis.as_str(), "x" | "y" | "z" | "-x" | "-y" | "-z")
             || !(2..=16).contains(&self.resolution)
             || self.pixels.len() != (self.resolution * self.resolution) as usize
@@ -188,7 +202,10 @@ impl Environment {
         {
             return Err("Planar lightmap budget exceeded".into());
         }
-        for map in self.maps() {
+        for (i,map) in self.maps().iter().enumerate() {
+            if map.receiver.is_some() && self.maps()[..i].iter().any(|m|m.receiver==map.receiver){
+                return Err("Duplicate atlas receiver".into());
+            }
             map.validate()?;
         }
         if !self.outside.valid() || self.zones.len() > MAX_ZONES {
