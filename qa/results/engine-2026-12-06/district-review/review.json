@@ -1,0 +1,148 @@
+{
+  "before": {
+    "ticks": 544,
+    "compilation": [
+      {
+        "entry": "scene.json",
+        "reused": false,
+        "dependencies": [
+          "prefabs/set.json",
+          "scene.json"
+        ]
+      },
+      {
+        "entry": "scenes/street.json",
+        "reused": false,
+        "dependencies": [
+          "prefabs/set.json",
+          "scenes/street.json"
+        ]
+      }
+    ],
+    "changes": {
+      "added": [
+        "cafe",
+        "street"
+      ],
+      "changed": [],
+      "unchanged": [],
+      "removed": [],
+      "newBytes": 190556,
+      "sharedBytes": 0
+    },
+    "districts": [
+      {
+        "id": "cafe",
+        "content": "c28f50db443b868629b13964ec3d9550722f2e83151b936f192efb0e5999842a",
+        "required": [
+          "8bd91ad0d0a81f4119b8f28d5cea5b9b97846f6094e5b287d4ce5e950a7b1dfb.json"
+        ]
+      },
+      {
+        "id": "street",
+        "content": "5d136a7d48d96a02f7aac3308557335fdc97a13e01b2456b5922db2b02f55e5f",
+        "required": [
+          "d89fc926f5a1743f54c907f190aaaca20858c791f7fcb53a2d3fd9512295c943.json"
+        ]
+      }
+    ]
+  },
+  "edited": {
+    "ticks": 544,
+    "compilation": [
+      {
+        "entry": "scene.json",
+        "reused": false,
+        "dependencies": [
+          "prefabs/set.json",
+          "scene.json"
+        ]
+      },
+      {
+        "entry": "scenes/street.json",
+        "reused": true,
+        "dependencies": [
+          "prefabs/set.json",
+          "scenes/street.json"
+        ]
+      }
+    ],
+    "changes": {
+      "added": [],
+      "changed": [
+        "cafe"
+      ],
+      "unchanged": [
+        "street"
+      ],
+      "removed": [],
+      "newBytes": 19738,
+      "sharedBytes": 170818
+    },
+    "districts": [
+      {
+        "id": "cafe",
+        "content": "f78e3143afdf2c36d3b485dfdaf1e5e28954e6563f789a2c73b12d9e05680644",
+        "required": [
+          "19bae0582193ad29eedab096618ca89a1c063385da37e6e3a0eb276e1071a930.json"
+        ]
+      },
+      {
+        "id": "street",
+        "content": "5d136a7d48d96a02f7aac3308557335fdc97a13e01b2456b5922db2b02f55e5f",
+        "required": [
+          "d89fc926f5a1743f54c907f190aaaca20858c791f7fcb53a2d3fd9512295c943.json"
+        ]
+      }
+    ]
+  },
+  "restored": {
+    "ticks": 544,
+    "compilation": [
+      {
+        "entry": "scene.json",
+        "reused": false,
+        "dependencies": [
+          "prefabs/set.json",
+          "scene.json"
+        ]
+      },
+      {
+        "entry": "scenes/street.json",
+        "reused": true,
+        "dependencies": [
+          "prefabs/set.json",
+          "scenes/street.json"
+        ]
+      }
+    ],
+    "changes": {
+      "added": [],
+      "changed": [
+        "cafe"
+      ],
+      "unchanged": [
+        "street"
+      ],
+      "removed": [],
+      "newBytes": 19738,
+      "sharedBytes": 170818
+    },
+    "districts": [
+      {
+        "id": "cafe",
+        "content": "c28f50db443b868629b13964ec3d9550722f2e83151b936f192efb0e5999842a",
+        "required": [
+          "8bd91ad0d0a81f4119b8f28d5cea5b9b97846f6094e5b287d4ce5e950a7b1dfb.json"
+        ]
+      },
+      {
+        "id": "street",
+        "content": "5d136a7d48d96a02f7aac3308557335fdc97a13e01b2456b5922db2b02f55e5f",
+        "required": [
+          "d89fc926f5a1743f54c907f190aaaca20858c791f7fcb53a2d3fd9512295c943.json"
+        ]
+      }
+    ]
+  }
+}
