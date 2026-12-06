@@ -104,3 +104,32 @@ test("multiple projections share geometry, retain order and enforce the combined
   await save();
   await assert.rejects(composeScene(root),/768 texels/);
 });
+
+test("reflection cube preserves HDR, face order, roughness levels and cache inputs",async t=>{
+  const {root,scene,save}=await fixture(t);
+  const env=scene.lighting.environment;
+  delete env.zones;
+  env.outside.sky=[4,0,0];env.outside.ground=[0,0,1];
+  env.reflection={position:[0,0,0],min:[-2,-2,-2],max:[2,2,2],fade:.25,
+    resolution:4,bake:{occluders:[],samples:64}};
+  await save();
+  const build=async()=>(await sceneCompiler(root))("scene.json");
+  const first=(await build()).scene.lighting.environment.reflection;
+  assert.ok(first.scale>3);
+  assert.equal(first.rgb.length,6*(16+4+1)*6);
+  assert.equal(first.bake,undefined);
+  const bytes=Buffer.from(first.rgb,"hex");
+  const red=i=>first.scale*(bytes[3*i]/255)**2;
+  assert.ok(red(2*16+5)>red(3*16+5)+3);
+  assert.ok(red(120+2)-red(120+3)<red(2*16+5)-red(3*16+5));
+  assert.equal((await build()).reused,true);
+  scene.entities.push({id:"roof",position:[0,1,0],scale:[200,.1,200],color:[0,0,0,1]});
+  env.reflection.bake.occluders.push("roof");
+  await save();
+  const covered=await build();
+  assert.equal(covered.reused,false);
+  assert.notEqual(covered.scene.lighting.environment.reflection.rgb,first.rgb);
+  env.reflection.position[0]=3;
+  await save();
+  await assert.rejects(build(),/inside its box/);
+});

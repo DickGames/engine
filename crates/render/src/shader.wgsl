@@ -15,6 +15,25 @@ struct Bones { m:array<mat4x4<f32>,64> };
 @group(1) @binding(6) var normal_sampler:sampler;
 @group(2) @binding(0) var<uniform> bones:Bones;
 struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) uv:vec2<f32>, @location(3) color:vec4<f32> };
+struct ReflectionBox { low_fade:vec4<f32>, high_scale:vec4<f32>, center_lod:vec4<f32> };
+@group(3) @binding(3) var<uniform> probe:ReflectionBox;
+@group(3) @binding(4) var reflected_cube:texture_cube<f32>;
+@group(3) @binding(5) var reflected_sampler:sampler;
+fn local_reflection(p:vec3<f32>,ray:vec3<f32>,rough:f32,fallback:vec3<f32>)->vec3<f32>{
+    if(probe.high_scale.w<=0.){return fallback;}
+    let low=probe.low_fade.xyz;
+    let high=probe.high_scale.xyz;
+    let edge=min(p-low,high-p);
+    let distance=min(edge.x,min(edge.y,edge.z));
+    if(distance<=0.){return fallback;}
+    // Intersect the outgoing ray with the room and look up that point
+    // relative to the capture position, correcting near-wall parallax.
+    let positive=ray>=vec3<f32>(0.);
+    let travel=select(p-low,high-p,positive)/max(abs(ray),vec3<f32>(0.000001));
+    let wall_hit=p+ray*min(travel.x,min(travel.y,travel.z));
+    let encoded=textureSampleLevel(reflected_cube,reflected_sampler,wall_hit-probe.center_lod.xyz,rough*probe.center_lod.w).rgb;
+    return mix(fallback,encoded*encoded*probe.high_scale.w,smoothstep(0.,probe.low_fade.w,distance));
+}
 @group(3) @binding(2) var<uniform> baked:PlanarMap;
 @group(3) @binding(0) var shadowmap:texture_depth_2d;
 @group(3) @binding(1) var shadow_sampler:sampler_comparison;
@@ -100,7 +119,7 @@ fn mapped_diffuse(p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
             sun=incoming.sun;
             let reflected=reflect(-v,n);
             let environment_fresnel=f0+(max(vec3<f32>(1.-rough),f0)-f0)*pow(1.-nv,5.);
-            let reflected_light=mix(hemisphere(incoming,reflected),(incoming.sky+incoming.ground)*0.5,rough*rough);
+            let reflected_light=local_reflection(i.world,reflected,rough,mix(hemisphere(incoming,reflected),(incoming.sky+incoming.ground)*0.5,rough*rough));
             indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*mapped_diffuse(i.world,n,hemisphere(incoming,n))
                 +environment_fresnel*reflected_light*(1.-0.5*rough);
         }

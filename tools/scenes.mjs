@@ -88,6 +88,11 @@ export const sceneSchema = fields(
     lighting: fields({
       environment:fields({
         outside:incidentLight,
+        reflection:fields({
+          position:vec3,min:vec3,max:vec3,fade:length,resolution:{enum:[4,8,16,32]},
+          bake:fields({occluders:{type:"array",uniqueItems:true,items:str},samples:{type:"integer",minimum:16,maximum:256}},["occluders"]),
+          scale:length,rgb:{type:"string",pattern:"^[0-9a-f]+$"}
+        },["position","min","max","fade","resolution"]),
         lightmap:planarMap,
         lightmaps:{type:"array",maxItems:8,items:planarMap},
         adaptation_seconds:strength,

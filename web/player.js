@@ -741,6 +741,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       viewer = await Viewer.createSampled(canvas, true,samples);
       if (timeline) gpu=gpuTimer(canvas.getContext("webgl2"));
     }
+    viewer.set_reflections(options.reflections!==false);
     viewer.set_lightmap_enabled(options.lightmap!==false);
     viewer.set_incremental_uploads(options.incrementalUploads !== false);
     resize();
@@ -805,6 +806,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
           throw error;
         }
       },
+      setReflections(enabled){viewer.set_reflections(!!enabled);present();},
       setLightmap(enabled){viewer.set_lightmap_enabled(!!enabled);present();},
       setPhysicsDebug,
       physicsDebug: () => debugPacket ? decode(debugPacket) : null,

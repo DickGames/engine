@@ -3,6 +3,7 @@ pub mod asset;
 mod crowd_quality;
 mod gpu_time;
 mod lighting;
+mod reflection;
 pub use engine_embedded::pose_quality::PoseProfile;
 mod physics_lines;
 mod shape;
@@ -169,6 +170,7 @@ pub struct Renderer {
     format: TextureFormat,
     clear_color: Color,
     camera: (Buffer, BindGroup),
+    reflections: bool,
     lightmap_enabled: bool,
     lightmap: Vec<engine_embedded::environment::PlanarLightmap>,
     camera_layout: BindGroupLayout,
@@ -499,7 +501,8 @@ impl Renderer {
             format,
             clear_color,
             camera: (ub, bind),
-            lightmap_enabled:true,
+            reflections: true,
+            lightmap_enabled: true,
             lightmap:vec![],
             camera_layout,
             debug_lines: Default::default(),
@@ -701,7 +704,7 @@ impl Renderer {
         let textures: u64 = 4 + self.models.values().map(|m| m.texture_bytes).sum::<u64>();
         serde_json::json!({"backend":self.backend,"width":self.width,"height":self.height,
             "samples":self.samples,"extraAttachmentBytesEstimate":if self.samples>1 {self.width as u64*self.height as u64*4*(2*self.samples as u64-1)}else{0},
-            "lightmapCount":self.lightmap.len(),"lightmapTexels":self.lightmap.iter().map(|m|m.pixels.len()).sum::<usize>(),"lightmapUniformCapacityBytes":lighting::LIGHTMAP_BYTES,
+            "reflectionBytes":self.shadow.cube.bytes,"reflectionActive":self.shadow.cube.source.is_some(),"lightmapCount":self.lightmap.len(),"lightmapTexels":self.lightmap.iter().map(|m|m.pixels.len()).sum::<usize>(),"lightmapUniformCapacityBytes":lighting::LIGHTMAP_BYTES,
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
@@ -786,6 +789,9 @@ impl Renderer {
     /// Only listed entities use pose LOD. A true value preserves full cadence and shadows.
     pub fn set_crowd(&mut self, actors: HashMap<String,bool>, profile:PoseProfile)->Result<(),String>{
         self.crowd.configure(actors,profile)
+    }
+    pub fn set_reflections(&mut self, enabled: bool) {
+        self.reflections = enabled;
     }
     pub fn set_lightmap_enabled(&mut self,enabled:bool){self.lightmap_enabled=enabled;}
     pub fn reset_exposure(&mut self) {
@@ -912,6 +918,10 @@ impl Renderer {
             }
         }
         self.crowd.finish();
+        let reflection = frame.lighting.environment.as_ref()
+            .filter(|_| self.reflections)
+            .and_then(|e| e.reflection.as_ref());
+        self.shadow.reflection(&self.device, &self.queue, reflection)?;
         let map=frame.lighting.environment.as_ref().filter(|_|self.lightmap_enabled).map(|e|e.maps()).unwrap_or_default();
         if self.lightmap.as_slice()!=map {
             let data=lighting::lightmap_data(map)?;

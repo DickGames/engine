@@ -121,8 +121,7 @@ function direction(i,count,sign) {
   const r=Math.sqrt((i+0.5)/count),angle=i*2.399963229728653;
   return [r*Math.cos(angle),sign*Math.sqrt(1-r*r),r*Math.sin(angle)];
 }
-function bake(zone,lighting,root,normalAxis) {
-  const {position:p,samples=256}=zone.bake;
+function transport(p,samples,lighting,root) {
   const outside=lighting.environment.outside;
   const sun=unit(lighting.direction??[0.35,0.85,0.5]);
   const sunPower=(lighting.intensity??2.7)*(outside.sun??1);
@@ -148,6 +147,11 @@ function bake(zone,lighting,root,normalAxis) {
     }
     return mul(incoming,color);
   }
+  return {radiance,sun,outside};
+}
+function bake(zone,lighting,root,normalAxis) {
+  const {position:p,samples=256}=zone.bake;
+  const {radiance,sun,outside}=transport(p,samples,lighting,root);
   function integrate(sign) {
     let sum=zero;
     for (let i=0;i<samples;i++) sum=add(sum,radiance(direction(i,samples,sign),i));
@@ -169,7 +173,7 @@ function bake(zone,lighting,root,normalAxis) {
 
 export async function bakeProbes(root,entry,scene,dependencies) {
   const env=scene.lighting?.environment;
-  if (!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
+  if (!env?.reflection&&!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
   const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
   scene.lighting=structuredClone(scene.lighting);
   const trees=new Map();
@@ -193,6 +197,18 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders));
     delete zone.bake;
   }
+  const reflection=scene.lighting.environment.reflection;
+  if(reflection){
+    if(axes.some(i=>reflection.position[i]<=reflection.min[i]||reflection.position[i]>=reflection.max[i]))
+      throw Error("Reflection probe must be inside its box");
+    if(reflection.bake){
+      if(reflection.rgb||reflection.scale)throw Error("Choose reflection recipe or baked data");
+      const tree=await geometryTree(reflection.bake.occluders);
+      bakeReflection(reflection,scene.lighting,tree);
+      delete reflection.bake;
+    }else if(!reflection.scale||reflection.rgb?.length!==12*(4*reflection.resolution**2-1))
+      throw Error("Incomplete reflection cube");
+  }
   const {lightmap,lightmaps=[]}=scene.lighting.environment;
   for(const map of lightmap?[lightmap]:lightmaps){
     const n=map.resolution;
@@ -213,4 +229,42 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     }
     delete map.bake;
   }
+}
+
+// Cube layers follow +X,-X,+Y,-Y,+Z,-Z. Rows run from the top down.
+// Integrate a GGX lobe around the reflected direction, with V=N. The sharp
+// level supersamples the texel footprint to reduce single-ray aliasing.
+function cubeDirection(face,u,v){
+  return unit([[1,-v,-u],[-1,-v,u],[u,1,v],[u,-1,-v],[u,-v,1],[-u,-v,-1]][face]);
+}
+function bakeReflection(probe,lighting,tree){
+  const samples=probe.bake.samples??64;
+  const {radiance}=transport(probe.position,samples,lighting,tree);
+  const values=[];
+  let peak=1;
+  for(let size=probe.resolution,level=0;size>=1;size/=2,level++){
+    const rough=level/Math.log2(probe.resolution),a2=rough**4;
+    for(let face=0;face<6;face++)for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const dir=(dx,dy)=>cubeDirection(face,2*(x+dx)/size-1,2*(y+dy)/size-1);
+      const n=dir(.5,.5),t=unit(cross(n,Math.abs(n[1])<.95?[0,1,0]:[1,0,0])),b=cross(n,t);
+      let sum=zero,weight=0;
+      for(let i=0;i<samples;i++){
+        const u=(i+.5)/samples,v=(i*.618033988749895)%1;
+        let d,w=1;
+        if(!level)d=dir(u,v);
+        else{
+          const c=Math.sqrt((1-u)/(1+(a2-1)*u)),s=Math.sqrt(1-c*c),phi=2*Math.PI*v;
+          const h=add(scale(n,c),add(scale(t,s*Math.cos(phi)),scale(b,s*Math.sin(phi))));
+          d=sub(scale(h,2*c),n);
+          w=dot(n,d);
+          if(w<=0)continue;
+        }
+        sum=add(sum,scale(radiance(d,i),w));weight+=w;
+      }
+      const color=scale(sum,1/weight);
+      peak=Math.max(peak,...color);values.push(...color);
+    }
+  }
+  probe.scale=peak;
+  probe.rgb=Buffer.from(values.map(v=>Math.round(255*Math.sqrt(Math.max(0,v)/peak)))).toString("hex");
 }

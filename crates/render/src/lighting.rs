@@ -109,6 +109,7 @@ pub fn lightmap_data(maps: &[PlanarLightmap]) -> Result<Vec<[f32; 4]>, String> {
 }
 pub const SCENE_BYTES: u64 = 304 + 4 * engine_embedded::environment::UNIFORM_FLOATS as u64;
 pub struct Shadow {
+    pub cube: super::reflection::Cube,
     pub lightmaps: Buffer,
     pub layout: BindGroupLayout,
     pub view: TextureView,
@@ -146,6 +147,23 @@ impl Shadow {
                     count: None,
                 },
                 super::block(2, ShaderStages::FRAGMENT),
+                super::block(3, ShaderStages::FRAGMENT),
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -193,12 +211,14 @@ impl Shadow {
             ..Default::default()
         });
         let lightmaps = uniform(device, "Planar lightmaps", LIGHTMAP_BYTES);
-        let (view, bind) = Self::target(device, &layout, &sampler, &lightmaps, 1);
+        let cube = super::reflection::Cube::new(device, None).expect("empty cube");
+        let (view, bind) = Self::target(device, &layout, &sampler, &lightmaps, &cube, 1);
         Self {
             layout,
             view,
             bind,
             lightmaps,
+            cube,
             globals: (ub, group),
             pipeline,
             enabled: false,
@@ -210,6 +230,7 @@ impl Shadow {
         layout: &BindGroupLayout,
         sampler: &Sampler,
         lightmaps: &Buffer,
+        cube: &super::reflection::Cube,
         side: u32,
     ) -> (TextureView, BindGroup) {
         let view = device
@@ -228,13 +249,24 @@ impl Shadow {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        let bind = device.create_bind_group(&BindGroupDescriptor {
+        let bind = Self::bindings(device, layout, sampler, lightmaps, cube, &view);
+        (view, bind)
+    }
+    fn bindings(
+        device: &Device,
+        layout: &BindGroupLayout,
+        sampler: &Sampler,
+        lightmaps: &Buffer,
+        cube: &super::reflection::Cube,
+        view: &TextureView,
+    ) -> BindGroup {
+        device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout,
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: BindingResource::TextureView(&view),
+                    resource: BindingResource::TextureView(view),
                 },
                 BindGroupEntry {
                     binding: 1,
@@ -244,9 +276,39 @@ impl Shadow {
                     binding: 2,
                     resource: lightmaps.as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: cube.params.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(&cube.view),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::Sampler(&cube.sampler),
+                },
             ],
-        });
-        (view, bind)
+        })
+    }
+    pub fn reflection(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        source: Option<&engine_embedded::environment::ReflectionProbe>,
+    ) -> Result<(), String> {
+        if self.cube.source.as_ref() != source {
+            self.cube = super::reflection::Cube::new(device, source.map(|p| (queue, p)))?;
+            self.bind = Self::bindings(
+                device,
+                &self.layout,
+                &self.sampler,
+                &self.lightmaps,
+                &self.cube,
+                &self.view,
+            );
+        }
+        Ok(())
     }
     pub fn set_enabled(&mut self, device: &Device, enabled: bool) {
         if enabled != self.enabled {
@@ -255,6 +317,7 @@ impl Shadow {
                 &self.layout,
                 &self.sampler,
                 &self.lightmaps,
+                &self.cube,
                 if enabled { 1024 } else { 1 },
             );
             self.enabled = enabled;

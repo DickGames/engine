@@ -47,6 +47,8 @@ pub struct ContactShadow {
 #[serde(deny_unknown_fields)]
 pub struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflection: Option<ReflectionProbe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lightmap: Option<PlanarLightmap>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lightmaps: Vec<PlanarLightmap>,
@@ -122,6 +124,38 @@ impl LightZone {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReflectionProbe {
+    pub position: [f32; 3],
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub fade: f32,
+    pub resolution: u32,
+    pub scale: f32,
+    pub rgb: String,
+}
+impl ReflectionProbe {
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.resolution, 4 | 8 | 16 | 32)
+            || self.rgb.len() != 12 * (4 * self.resolution as usize * self.resolution as usize - 1)
+            || !self.rgb.bytes().all(|b| b.is_ascii_hexdigit())
+            || !(self.fade.is_finite()
+                && self.fade > 0.
+                && self.scale.is_finite()
+                && self.scale > 0.)
+            || !(0..3).all(|i| {
+                self.min[i].is_finite()
+                    && self.max[i].is_finite()
+                    && self.min[i] < self.position[i]
+                    && self.position[i] < self.max[i]
+            })
+        {
+            return Err("Invalid reflection cube or bounds".into());
+        }
+        Ok(())
+    }
+}
 pub const MAX_MAPS: usize = 8;
 pub const MAX_TEXELS: usize = 768;
 impl Environment {
@@ -132,6 +166,9 @@ impl Environment {
             .unwrap_or(&self.lightmaps)
     }
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(probe) = &self.reflection {
+            probe.validate()?;
+        }
         if self.lightmap.is_some() && !self.lightmaps.is_empty() {
             return Err("Choose lightmap or lightmaps".into());
         }
@@ -271,6 +308,7 @@ mod tests {
             exposure_ev: 2.,
         };
         let mut env = Environment {
+            reflection: None,
             lightmap: None,
             lightmaps: vec![],
             contacts: vec![],

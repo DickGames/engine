@@ -55,6 +55,7 @@ if(process.argv.includes("--lightmaps")){
     {origin:[-2.9,.04,-4.39],axis:"x",size:[3.05,4.88],thickness,resolution,bake}
   ];
 }
+if(process.argv.includes("--reflections"))await (await import("../../../tools/reflection-fixture.mjs")).addReflections(root,scene,occluders);
 const seat={version:1,entities:[
   {id:"seat",position:[0,0.23,0],scale:[0.45,0.46,0.45],color:[...teal,1],
    components:{actions:{sit:{approach:[-1,0.5,0],reach:0.8,
