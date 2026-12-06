@@ -271,7 +271,9 @@ impl Overlay {
                     bg
                 };
                 let hit = r;
-                let r = if g.kind == Kind::Prompt {
+                let r = if g.kind == Kind::Bar && g.compact && i.text.is_empty() {
+                    compact_icon_rect(hit)
+                } else if g.kind == Kind::Prompt {
                     r.shrink2(vec2(0., if g.compact { 8. } else { 5. }))
                 } else {
                     r
@@ -420,6 +422,11 @@ impl Overlay {
         hits
     }
 }
+// Compact icon bars keep the original pointer target and keyboard geometry.
+fn compact_icon_rect(hit: Rect) -> Rect {
+    Rect::from_center_size(hit.center(), Vec2::splat(32.))
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser;
 
@@ -427,6 +434,22 @@ mod browser;
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn compact_icons_keep_full_touch_targets() {
+        let overlay: Overlay = serde_json::from_value(json!({"theme":{"panel":[0,0,0],"ink":[255,255,255],"hover":[60,60,60],"accent":[255,210,110]},"groups":[
+            {"kind":"bar","compact":true,"anchor":[0,1],"offset":[0,0],"items":[{"id":"jump","icon":1}]}
+        ]})).unwrap();
+        let ctx = Context::default();
+        let safe = Rect::from_min_size(Pos2::ZERO, vec2(390., 844.));
+        let mut hits = vec![];
+        let _ = ctx.run(Default::default(), |ctx| hits = overlay.show(ctx, safe));
+        assert_eq!(hits[0].rect, [0., 796., 48., 48.]);
+        let hit = Rect::from_min_size(pos2(0., 796.), Vec2::splat(48.));
+        let icon = compact_icon_rect(hit);
+        assert_eq!(icon.center(), hit.center());
+        assert_eq!(icon.size(), Vec2::splat(32.));
+    }
+
     #[test]
     fn menu_and_fan_share_safe_coordinates() {
         for (w, h) in [(390., 844.), (568., 320.), (1280., 720.)] {
