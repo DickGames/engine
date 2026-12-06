@@ -2,6 +2,7 @@
 // Only explicitly selected static geometry participates. No textures or skinning.
 import {readFile} from "node:fs/promises";
 import {posix} from "node:path";
+import {shadeAtlas} from "./uv-atlas.mjs";
 import {projectPath} from "./files.mjs";
 
 const axes=[0,1,2], zero=[0,0,0], white=[1,1,1];
@@ -68,7 +69,7 @@ function hit(root,p,d,limit=Infinity) {
   return best;
 }
 
-async function geometry(root,entry,entity,entities,dependencies) {
+async function geometry(root,entry,entity,entities,dependencies,atlas=false) {
   const chain=[];
   for (let e=entity;e;e=entities.get(e.parent)) {
     if (chain.includes(e)) throw Error("Cyclic probe geometry");
@@ -97,8 +98,13 @@ async function geometry(root,entry,entity,entities,dependencies) {
         const color=mul(tint,mat?.getBaseColorFactor()??white);
         const positions=primitive.getAttribute("POSITION"),indices=primitive.getIndices();
         const vertex=i=>world(matrix(m,positions.getElement(indices?indices.getScalar(i):i,[])));
-        for (let i=0;i<(indices??positions).getCount();i+=3)
-          out.push(triangle(vertex(i),vertex(i+1),vertex(i+2),color));
+        const uv=atlas&&primitive.getAttribute("TEXCOORD_1");
+        if(atlas&&!uv)throw Error("Missing TEXCOORD_1: "+name);
+        for (let i=0;i<(indices??positions).getCount();i+=3){
+          const face=triangle(vertex(i),vertex(i+1),vertex(i+2),color);
+          if(face&&atlas)face.uv=[i,i+1,i+2].map(j=>uv.getElement(indices?indices.getScalar(j):j,[]));
+          out.push(face);
+        }
       }
     });
   } else {
@@ -169,6 +175,35 @@ function bake(zone,lighting,root,normalAxis) {
   }
   return {sky:integrate(1),ground:integrate(-1),sun:hit(root,p,sun)?0:outside.sun??1,
     exposure_ev:zone.light.exposure_ev??0};
+}
+
+// Offline secondary UV atlas for a single static receiver. Keep its own
+// surfaces in the visibility tree so concave parts shadow one another.
+export async function bakeMeshAtlas(root,entry,scene,recipe,dependencies){
+  const {receiver,resolution,occluders=[],samples=256}=recipe;
+  if(!Number.isInteger(samples)||samples<1||samples>4096)throw Error("Invalid atlas sample count");
+  const entities=new Map(scene.entities.map(e=>[e.id,e]));
+  const mesh=entities.get(receiver);
+  if(!mesh?.asset)throw Error("Expected GLB atlas receiver: "+receiver);
+  const faces=await geometry(root,entry,mesh,entities,dependencies,true);
+  const surfaces=faces.slice();
+  for(const id of new Set(occluders)){
+    if(id===receiver)continue;
+    if(!entities.has(id))throw Error("Unknown atlas occluder: "+id);
+    for(const face of await geometry(root,entry,entities.get(id),entities,dependencies))surfaces.push(face);
+  }
+  const visibility=tree(surfaces);
+  return shadeAtlas(faces,resolution,(point,n)=>{
+    const origin=add(point,scale(n,epsilon*8));
+    const {radiance}=transport(origin,samples,scene.lighting,visibility);
+    const t=unit(cross(n,Math.abs(n[1])<.95?[0,1,0]:[1,0,0])),b=cross(n,t);
+    let sum=zero;
+    for(let i=0;i<samples;i++){
+      const [x,y,z]=direction(i,samples,1);
+      sum=add(sum,radiance(add(scale(n,y),add(scale(t,x),scale(b,z))),i));
+    }
+    return scale(sum,1/samples);
+  });
 }
 
 export async function bakeProbes(root,entry,scene,dependencies) {
