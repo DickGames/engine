@@ -1,0 +1,642 @@
+[
+  {
+    "trace": false,
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "identicalModelSamples": 60,
+    "jumpAndFlight": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "usedSize": 2949520,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 2981116,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3002156,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3009460,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3019260,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3023212,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3095732,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3103056,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3110892,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3117984,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3118824,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3119808,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3121652,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3132384,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3134992,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3141468,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3144424,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3145388,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3145916,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3146996,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3147160,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3147216,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3147492,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3147832,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3147760,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3148028,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3148196,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3150020,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3150108,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3150164,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3150612,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3150892,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3151076,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3151116,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3151408,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3151676,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3152824,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3154484,
+        "backingStorageSize": 306494
+      },
+      {
+        "usedSize": 3348584,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3349108,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3349036,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3349076,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3349244,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3349776,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3350068,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3350060,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3351200,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3352312,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3352580,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3352620,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3352676,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3352924,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3353200,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3353292,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3353488,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3353528,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3353932,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3370144,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3370744,
+        "backingStorageSize": 312017
+      },
+      {
+        "usedSize": 3370912,
+        "backingStorageSize": 312017
+      }
+    ]
+  },
+  {
+    "trace": false,
+    "backend": "BrowserWebGpu",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "identicalModelSamples": 60,
+    "jumpAndFlight": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "usedSize": 2676944,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2717076,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2745396,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2749716,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2761352,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2765264,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2821088,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2828392,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2836432,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2843852,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2844332,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2846816,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2848528,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2859416,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2862116,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2862304,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2871788,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2872312,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2872684,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2872852,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2873004,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2873200,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2873340,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2874508,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2874676,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2874860,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2875800,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2875968,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2876148,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2876288,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2876456,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2876624,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2879144,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2879464,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2879616,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2879808,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2881072,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2881212,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2881416,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2881872,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2882040,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2883228,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2883684,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2883992,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 2884776,
+        "backingStorageSize": 307443
+      },
+      {
+        "usedSize": 3078836,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3079004,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3080012,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3080280,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3080432,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3080628,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3081240,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3082056,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3082840,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3083008,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3083176,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3083344,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3099808,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3099960,
+        "backingStorageSize": 312966
+      },
+      {
+        "usedSize": 3100128,
+        "backingStorageSize": 312966
+      }
+    ]
+  },
+  {
+    "trace": true,
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "identicalModelSamples": 10,
+    "jumpAndFlight": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "usedSize": 3073592,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3133668,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3183972,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3220268,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3258828,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3298356,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3392548,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3430548,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3467332,
+        "backingStorageSize": 306524
+      },
+      {
+        "usedSize": 3481996,
+        "backingStorageSize": 306524
+      }
+    ]
+  },
+  {
+    "trace": true,
+    "backend": "BrowserWebGpu",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "identicalModelSamples": 10,
+    "jumpAndFlight": [
+      {
+        "loadedAssets": 1,
+        "bytes": 176304,
+        "capacity": 4096
+      },
+      {
+        "loadedAssets": 0,
+        "bytes": 1800,
+        "capacity": 4096
+      }
+    ],
+    "heap": [
+      {
+        "usedSize": 2806596,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 2867496,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 2931540,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 2963928,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 3004488,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 3036672,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 3116268,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 3154656,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 3191952,
+        "backingStorageSize": 307445
+      },
+      {
+        "usedSize": 3203444,
+        "backingStorageSize": 307445
+      }
+    ]
+  }
+]

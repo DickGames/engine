@@ -96,7 +96,15 @@ async function buildAndCheck() {
     course.hud = {title:"Stairwell", objective:"Jump the hurdle and push the crate across the gold line."};
     await writeFile(join(root,"scene.json"), JSON.stringify(course));
   }
+  const districts=process.argv[2]==="--district-test";
+  if(districts)await writeFile(join(root,"districts.json"),JSON.stringify({
+    version:1,id:"stairs",revision:1,start:"flight",districts:[
+      {id:"flight",scene:"scene.json",bounds:[-20,-20,20,20],entry:[0,0,0]},
+      {id:"jump",scene:"scenes/jump.json",bounds:[-20,-20,20,20],entry:[0,0,0]}
+    ]
+  }));
   await buildProject(root);
+  if(districts)return (await import("./district-transition-e2e.mjs")).checkTransitions(root);
   if (buildDemo || keepFlight) return;
   server = await serve(join(root,"dist"));
   browser = await chromium.launch({channel:"chrome", executablePath:process.env.CHROME_PATH,

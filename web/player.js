@@ -18,8 +18,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
   const saveKey = options.saveKey || sceneAddress.pathname;
   const slots = openSaveSlots(saveKey, () => options.saveStorage || window.localStorage);
   const gameAddress = new URL(options.gameURL || "./game.js", import.meta.url);
-  const checked = async (url) => {
-    const response = await fetch(url);
+  const checked = async (url,signal) => {
+    const response = await fetch(url,{signal});
     if (!response.ok)
       throw new Error("Could not load " + url + " (" + response.status + ")");
     return response;
@@ -258,12 +258,13 @@ export async function startGame(canvas, sceneURL, options = {}) {
     return state.desired === state.lowURL ? state.baseURL : state.lowURL;
   }
   let groups=[];
-  const preload = async (frame, address, states, district=traceDistrict, candidates=groups, camera=inspectionCamera??frame.camera) => {
+  const preload = async (frame, address, states, district=traceDistrict, candidates=groups, camera=inspectionCamera??frame.camera, signal) => {
     // Only the initial visible variant is required. Asset uploads are serialized.
     const refs = new Set(),covered=new Set();
     if(candidates.length){
       const byId=new Map(frame.entities.map(e=>[e.id,e]));
       for(const g of candidates){
+        signal?.throwIfAborted();
         if(g.choose(byId,camera.eye,lodMode==="full")!=="far")continue;
         try{
           await ensureAsset(g.href,address,g.members[0].id,district);
@@ -271,6 +272,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
           refs.add(g.href);
           for(const m of g.members)covered.add(m.id);
         }catch(error){
+          signal?.throwIfAborted();
           if(stopped)throw error;
           failed.add(g.href);
           console.warn("Group unavailable, loading individual models",error.message);
@@ -278,6 +280,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       }
     }
     for (const entity of frame.entities) {
+      signal?.throwIfAborted();
       if(covered.has(entity.id))continue;
       if (!entity.visible || !entity.asset) continue;
       const state = selection(entity, camera, address, states);
@@ -286,6 +289,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
         await ensureAsset(state.desired,address,entity.id,district);
         failed.delete(state.desired);
       } catch (error) {
+        signal?.throwIfAborted();
         const alternate = fallback(state);
         if (!alternate || stopped) throw error;
         failed.add(state.desired);
@@ -329,19 +333,25 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const url=sceneFromSave(text,saveKey,gameRoot);
     const ref=JSON.parse(text).districtRelease;
     if (ref===undefined) return installScene(url,text);
-    const request=++districtRequest;
+    const request=beginTransition();
     const {restoreDistrict}=await districtTools();
     const latest=options?.latestDistrict===true;
-    const world=await restoreDistrict(base,ref,latest);
+    const world=await restoreDistrict(base,ref,latest,request);
     return enterDistrict(world,ref.id,request,text,latest ? undefined : url);
   }
   let inspectionCamera=null;
   let districtManifest,activeDistrict,logicalScene=sceneAddress;
-  let districtRequest=0;
+  let transition, installing=Promise.resolve();
+  function beginTransition() {
+    if (stopped) throw Error("Game is closed");
+    transition?.abort();
+    transition=new AbortController();
+    return transition.signal;
+  }
   async function changeDistrict(id) {
-    const request=++districtRequest;
+    const request=beginTransition();
     const {validateDistricts}=await districtTools();
-    const world=districtManifest ?? validateDistricts(await (await checked(base)).json());
+    const world=districtManifest ?? validateDistricts(await (await checked(base,request)).json());
     return enterDistrict(world,id ?? world.start,request);
   }
   async function enterDistrict(world,id,request,saved,expectedURL) {
@@ -356,26 +366,38 @@ export async function startGame(canvas, sceneURL, options = {}) {
     if (district.required.some(key=>key!==district.scene))
       throw Error("External support pages require districtStream activation");
     const key=district.scene;
-    const bytes=await fetchDistrictResource(base,key,undefined,world.resources[key].bytes);
-    if (request!==districtRequest || stopped) throw Error("District change superseded");
+    const bytes=await fetchDistrictResource(base,key,request,world.resources[key].bytes);
+    request.throwIfAborted();
     const logicalURL=new URL(district.source,gameRoot);
     relativeScene(logicalURL,gameRoot);
-    return installScene(url,saved,new TextDecoder().decode(bytes),logicalURL,{world,ref,groups:districtGroups(district,url)});
+    return installScene(url,saved,new TextDecoder().decode(bytes),logicalURL,{world,ref,groups:districtGroups(district,url)},request);
   }
   function changeScene(path) {
     const url=new URL(path,logicalScene);
     const target=districtManifest?.districts.find(d=>new URL(d.source,gameRoot).href===url.href);
     return target ? changeDistrict(target.id) : installScene(url);
   }
-  async function installScene(nextURL, saved, verifiedSource, logicalURL=nextURL, district) {
-    districtRequest++;
+  // Only one candidate may own temporary viewer resources. Roll it back
+  // before starting the next one, including when the previous request failed.
+  function installScene(nextURL,saved,verifiedSource,logicalURL=nextURL,district,signal=beginTransition()) {
+    const result=installing.then(()=>commitScene(nextURL,saved,verifiedSource,logicalURL,district,signal));
+    installing=result.then(()=>{},()=>{});
+    return result;
+  }
+  async function commitScene(nextURL,saved,verifiedSource,logicalURL,district,signal) {
+    signal.throwIfAborted();
     if (changing || stopped) throw Error("Scene change unavailable");
     changing = true;
     const serial = ++generation;
     let nextGame;
     const before = new Set(loaded.keys());
+    const cancelCandidate=()=>{
+      for (const [href,controller] of requests) if (!before.has(href)) controller.abort();
+    };
+    signal.addEventListener("abort",cancelCandidate,{once:true});
     try {
-      const nextSource = verifiedSource ?? await (await checked(nextURL)).text();
+      const nextSource = verifiedSource ?? await (await checked(nextURL,signal)).text();
+      signal.throwIfAborted();
       nextGame = saved === undefined ? new gameModule.Game(nextSource)
         : gameModule.Game.fromSave(nextSource, saveKey, saved);
       const nextSelections = new Map();
@@ -386,8 +408,9 @@ export async function startGame(canvas, sceneURL, options = {}) {
         nextURL,
         nextSelections,
         district?.ref.id ?? null,
-        district?.groups ?? [],
+        district?.groups ?? [],undefined,signal,
       );
+      signal.throwIfAborted();
       if (stopped || serial !== generation)
         throw Error("Scene change cancelled");
       // Submit the candidate surface before releasing the live runtime or its models.
@@ -426,6 +449,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       if (!stopped) evictExcept(before);
       throw e;
     } finally {
+      signal.removeEventListener("abort",cancelCandidate);
       nextGame?.free();
       changing = false;
       profile?.pause();
@@ -651,6 +675,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     );
     if (transition)
       void (transition.kind === "load_game" ? load(transition.name || "quick") : changeScene(transition.name)).catch((e) => {
+        if (e.name==="AbortError") return;
         window.engineError = e.message;
         console.error(e);
       });
@@ -702,6 +727,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     stopDiagnostics?.();
     if (stopped) return;
     stopped = true;
+    transition?.abort();
     cancelAnimationFrame(raf);
     observer?.disconnect();
     profile?.dispose();
@@ -834,7 +860,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       command: (name) => game.command(name),
       state: () => decode(game.frame_bytes(false)),
       traceReport: (memoryOnly=false) => {
-        if (!timeline) return null;
+        if (!timeline && !memoryOnly) return null;
         const {models,instanceCacheCpuCapacityBytes}=JSON.parse(viewer.resource_stats());
         const owners=new Map();
         for (const [id,state] of selections) {

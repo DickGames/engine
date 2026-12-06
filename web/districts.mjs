@@ -56,17 +56,17 @@ export async function districtRelease(world) {
   return {world:world.id,manifest:await digestHex(bytes)+".json",bytes:bytes.length};
 }
 
-export async function restoreDistrict(base,ref,latest=false) {
+export async function restoreDistrict(base,ref,latest=false,signal) {
   if (!ref || !idPattern.test(ref.id) || typeof ref.id!=="string" ||
       !keyPattern.test(ref.manifest) || !ref.manifest.endsWith(".json") ||
       !Number.isSafeInteger(ref.bytes) || ref.bytes<1) throw Error("Invalid district checkpoint");
   let world;
   if (latest) {
-    const response=await fetch(base,{cache:"no-cache"});
+    const response=await fetch(base,{cache:"no-cache",signal});
     if (!response.ok) throw Error("District manifest unavailable");
     world=validateDistricts(await response.json());
   } else {
-    const data=await fetchDistrictResource(base,ref.manifest,undefined,ref.bytes);
+    const data=await fetchDistrictResource(base,ref.manifest,signal,ref.bytes);
     world=validateDistricts(JSON.parse(new TextDecoder().decode(data)));
   }
   if (world.id!==ref.world || !world.districts.some(d=>d.id===ref.id))

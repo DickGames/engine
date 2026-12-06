@@ -97,6 +97,7 @@ export async function preview(
     if (failure) throw Error(failure);
     let input = normalizeInput();
     return {
+      page,
       url: server.url,
       memory: () => page.evaluate(() => window.engine.traceReport?.(true) ?? null),
       traceReport: () => page.evaluate(() => window.engine.traceReport?.() ?? null),
