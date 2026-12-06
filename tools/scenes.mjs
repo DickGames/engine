@@ -1,3 +1,4 @@
+import {inspectArea,spatialEdit} from "./spatial.mjs";
 import { createHash } from "node:crypto";
 import { readFile, mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -439,7 +440,7 @@ export async function applyScene(
         "Revision conflict; current revision: " +
           (current?.revision || "missing"),
       );
-    return editEntities(current.scene, operations);
+    return editEntities(current.scene, operations,root,path);
   }, {transaction:true, dryRun});
 }
 
@@ -459,15 +460,21 @@ export async function undoScene(root, {checkpoint}) {
 export async function queryScene(root, args = {}) {
   const doc = await inspectScene(root, args.path);
   if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
+  if(args.area!==undefined||args.near!==undefined){
+    if(args.id!==undefined)throw Error("Choose id or spatial query");
+    return {path:doc.path,revision:doc.revision,...await inspectArea(root,doc.path,doc.compiled??doc.scene,args.area,args.limit,args.near)};
+  }
   if (args.id === undefined) return doc;
   const entity = (doc.compiled ?? doc.scene).entities?.find(e => e.id === args.id);
   if (!entity) throw Error("Unknown entity " + args.id);
   return {path:doc.path, revision:doc.revision, entity};
 }
 
-export function editEntities(scene, operations) {
+export async function editEntities(scene, operations,root,path) {
+    const cache=new Map();
     scene.entities ??= [];
     for (const op of operations) {
+      if (await spatialEdit(scene,op,root,path,cache))continue;
       if (op.op === "add") {
         scene.entities.push(op.entity);
         continue;

@@ -274,3 +274,25 @@ the generated floor paths and connectors. Each floor must connect its own
 waypoints. For an unreachable flat layout, opensRoute lists individual
 obstacles whose removal restores access. An empty list can mean multiple
 obstructions. No objects are removed by the planner.
+
+### Spatial scene edits
+
+Use `scene_inspect` with `{"expanded":true,"near":"east/cup","limit":10}` to
+rank nearby authored bounds. Optionally restrict hits with
+`"area":{"min":[9,0,-2],"max":[12,2,2]}` in world XYZ. A possible support or
+overlap is a geometric hint. Check movement in the running game.
+
+Operations for scene_apply and scene_batch include the following examples.
+
+```json
+[
+  {"op":"repeat","id":"west","ids":["east"],"step":[10,0,0]},
+  {"op":"override","id":"east","entity":"table","values":{"color":[1,0,0,1]}},
+  {"op":"revert","id":"east","entity":"table"}
+]
+```
+
+Inside the prefab document use
+`{"op":"onTop","id":"cup","anchor":"table","offset":[1,0,0]}`
+for an upright box support, or `relative` for a world-axis offset between
+root origins. Revert clears all overrides for that local entity.

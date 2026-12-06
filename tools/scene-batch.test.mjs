@@ -36,3 +36,44 @@ test("linked rename validates consumers, previews, rejects stale undo and restor
   await undoScene(root,inverse);
   assert.equal(await read(path),changed);
 });
+
+test("repeat cafes, edit shared table, tint one instance, select by world bounds and undo",async t=>{
+  const {queryScene,applyScene}=await import("./scenes.mjs");
+  const root=await mkdtemp(join(tmpdir(),"spatial-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(join(root,"prefabs"));
+  const prefab="prefabs/cafe.json",path="scene.json";
+  await writeFile(join(root,prefab),JSON.stringify({version:1,entities:[
+    {id:"table",position:[0,1,0],scale:[2,.2,1]},{id:"cup",shape:"sphere",scale:[.2,.2,.2]}]}));
+  await writeFile(join(root,path),JSON.stringify({version:1,entities:[],instances:[{id:"west",source:prefab}]}));
+  const rev=async path=>(await inspectScene(root,path)).revision;
+  const edits=[
+    {path:prefab,expectedRevision:await rev(prefab),operations:[
+      {op:"patch",id:"table",values:{scale:[3,.2,1]}},
+      {op:"onTop",id:"cup",anchor:"table",offset:[1,0,0]}]},
+    {path,expectedRevision:await rev(path),operations:[
+      {op:"repeat",id:"west",ids:["east"],step:[10,0,0]},
+      {op:"override",id:"east",entity:"table",values:{color:[1,0,0,1]}}]}
+  ];
+  const {checkpoint}=await applyBatch(root,{edits});
+  const get=async id=>(await queryScene(root,{expanded:true,id})).entity;
+  assert.deepEqual((await get("east/table")).color,[1,0,0,1]);
+  assert.equal((await get("west/table")).color,undefined);
+  assert.equal((await get("west/table")).scale[0],3);
+  assert.ok(Math.abs((await get("east/cup")).position[1]-1.2)<1e-6);
+  const area={min:[10.95,1.05,-.1],max:[11.05,1.3,.1]};
+  const hit=await queryScene(root,{expanded:true,area,limit:1});
+  const nearby=await queryScene(root,{expanded:true,near:"east/cup",limit:1});
+  assert.equal(nearby.matches[0].id,"east/table");
+  assert.equal(nearby.matches[0].possibleSupport,true);
+  assert.equal(nearby.matches[0].boundsOverlap,false);
+  assert.equal(hit.total,2);assert.equal(hit.truncated,true);
+  await assert.rejects(applyScene(root,{path:prefab,expectedRevision:await rev(prefab),
+    operations:[{op:"onTop",id:"cup",anchor:"table",offset:[2,0,0]}]}),/overhangs/);
+  const reverted=await applyScene(root,{path,expectedRevision:await rev(path),
+    operations:[{op:"revert",id:"east",entity:"table"}]});
+  assert.equal((await get("east/table")).color,undefined);
+  await undoScene(root,reverted);
+  await undoScene(root,{checkpoint});
+  assert.equal((await queryScene(root,{expanded:true,area})).total,0);
+});

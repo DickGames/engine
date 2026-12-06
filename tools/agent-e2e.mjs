@@ -162,6 +162,11 @@ try {
   });
   assert.equal(invalid.isError, true);
   assert.equal((await call("scene_inspect")).revision, applied.revision);
+  const area=await call("scene_inspect",{area:{min:[.9,-1,-1],max:[1.1,1,1]}});
+  assert.ok(area.matches.some(e=>e.id==="door"));
+  const snap=await call("scene_apply",{dryRun:true,expectedRevision:applied.revision,
+    operations:[{op:"onTop",id:"player",anchor:"plate"}]});
+  assert.ok(snap.changes[0].after.position[1]>0);
   await call("write_file",{path:"districts.json",content:JSON.stringify({
     version:1,id:"sample",revision:1,start:"first",districts:[
       {id:"first",scene:"scene.json",bounds:[-5,-5,5,5],entry:[0,0,0]},

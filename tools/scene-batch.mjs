@@ -56,7 +56,7 @@ async function transact(root,edits,dryRun,restore) {
       if (revision!==expected) throw Error("Revision conflict: "+path);
       const before=JSON.parse(original);
       const after=restore ? JSON.parse(request.original) :
-        editEntities(structuredClone(before),request.operations);
+        await editEntities(structuredClone(before),request.operations,root,path);
       const text=restore ? request.original : JSON.stringify(after,null,2)+"\n";
       overlay.set(path,after);
       files.push({path,target,original,text,revision,proposedRevision:hash(text),

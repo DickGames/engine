@@ -14,12 +14,7 @@ const cross=(a,b)=>axes.map(i=>a[(i+1)%3]*b[(i+2)%3]-a[(i+2)%3]*b[(i+1)%3]);
 const unit=a=>scale(a,1/Math.hypot(...a));
 const epsilon=1e-5;
 
-function transform(entity,p) {
-  const v=mul(p,entity.scale??white);
-  const q=entity.rotation??[0,0,0,1];
-  const t=scale(cross(q,v),2);
-  return add(entity.position??zero,add(v,add(scale(t,q[3]),cross(q,t))));
-}
+import {transform} from "./spatial.mjs";
 function matrix(m,p) {
   return axes.map(i=>m[i]*p[0]+m[i+4]*p[1]+m[i+8]*p[2]+m[i+12]);
 }

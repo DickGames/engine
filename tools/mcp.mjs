@@ -25,10 +25,10 @@ const definitions = [
   ["scene_batch", "Validate linked scenes together. Each edit needs path, expectedRevision and operations. One checkpoint restores all files.", {edits:{type:"array",items:obj},dryRun:{type:"boolean"}}, ["edits"]],
   ["scene_undo", "Restore a scene_apply checkpoint only if the file still matches. Returns an inverse checkpoint.", {checkpoint:str}, ["checkpoint"]],
   ["scene_schema", "Get scene and registered user-component JSON schemas", {}],
-  ["scene_inspect", "Read one entity by id or full scene or prefab and SHA-256 revision; expanded includes its compiled runtime representation", { path: str, id: str, expanded: {type:"boolean"} }],
+  ["scene_inspect", "Read by id, area {min,max} XYZ bounds, near entity ID, or full scene with revision. expanded includes prefab entities. Area uses conservative world bounds and optional limit 1..500.", { path: str, id: str, area:obj, near:str, limit:num, expanded: {type:"boolean"} }],
   [
     "scene_apply",
-    "Preview with dryRun=true or commit and receive a checkpoint. Operations: add {entity}, patch {id,values}, remove {id}, scene {values} (includes instances).",
+    "Preview with dryRun=true or commit and receive a checkpoint. Operations: add {entity}, patch {id,values}, remove {id}, scene {values}, relative or onTop {id,anchor,offset}, repeat {id,ids,step}, override {id,entity,values}, revert {id,entity}.",
     {
       path: str,
       dryRun: {type:"boolean"}, expectedRevision: str,

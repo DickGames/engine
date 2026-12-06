@@ -1,0 +1,160 @@
+import {readFile} from "node:fs/promises";
+import {posix} from "node:path";
+import {projectPath} from "./files.mjs";
+
+const axes=[0,1,2],zero=[0,0,0],unit=[1,1,1];
+const vec=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+const add=(a,b)=>axes.map(i=>a[i]+b[i]);
+const cross=(a,b)=>axes.map(i=>a[(i+1)%3]*b[(i+2)%3]-a[(i+2)%3]*b[(i+1)%3]);
+export function transform(entity,p){
+  const v=axes.map(i=>p[i]*(entity.scale??unit)[i]);
+  const q=entity.rotation??[0,0,0,1];
+  const t=cross(q,v).map(x=>2*x),u=cross(q,t);
+  return axes.map(i=>(entity.position??zero)[i]+v[i]+q[3]*t[i]+u[i]);
+}
+const cube={min:[-.5,-.5,-.5],max:[.5,.5,.5]};
+function bounds(box,chain){
+  const min=unit.map(()=>Infinity),max=unit.map(()=>-Infinity);
+  for(let mask=0;mask<8;mask++){
+    const corner=axes.map(i=>(mask&(1<<i)?box.max:box.min)[i]);
+    const p=chain.reduce((v,e)=>transform(e,v),corner);
+    for(const i of axes){min[i]=Math.min(min[i],p[i]);max[i]=Math.max(max[i],p[i]);}
+  }
+  if(!vec(min)||!vec(max))throw Error("Invalid geometry bounds");
+  return {min,max};
+}
+async function model(root,path,asset,cache){
+  const name=posix.join(posix.dirname(path),asset);
+  if(!name.startsWith("assets/")||!name.endsWith(".glb"))throw Error("Expected project GLB");
+  if(!cache.has(name)){
+    const {NodeIO,getBounds}=await import("@gltf-transform/core");
+    const doc=await new NodeIO().readBinary(await readFile(await projectPath(root,name)));
+    const source=doc.getRoot().getDefaultScene()??doc.getRoot().listScenes()[0];
+    if(!source)throw Error("Missing model scene: "+name);
+    cache.set(name,{source,bounds:getBounds(source),animated:!!(doc.getRoot().listAnimations().length||doc.getRoot().listSkins().length)});
+  }
+  return cache.get(name);
+}
+async function footprintOf(root,path,item,offset,inverse,cache){
+  const pose={...item,position:offset};
+  const project=p=>transform(inverse,transform(pose,p));
+  if(!item.asset&&item.shape==="sphere"){
+    const centre=project(zero);
+    const basis=axes.map(i=>project(axes.map(j=>i===j ? .5 : 0)));
+    const extent=axes.map(i=>Math.hypot(...basis.map(v=>v[i]-centre[i])));
+    return {min:axes.map(i=>centre[i]-extent[i]),max:add(centre,extent)};
+  }
+  if(!item.asset)return bounds(cube,[pose,inverse]);
+  const geometry=await model(root,path,item.asset,cache);
+  if(geometry.animated)throw Error("onTop requires a rigid model");
+  const min=unit.map(()=>Infinity),max=unit.map(()=>-Infinity);
+  geometry.source.traverse(node=>{
+    const m=node.getWorldMatrix();
+    for(const primitive of node.getMesh()?.listPrimitives()??[]){
+      const positions=primitive.getAttribute("POSITION"),indices=primitive.getIndices();
+      for(let i=0;i<(indices??positions).getCount();i++){
+        const v=positions.getElement(indices?indices.getScalar(i):i,[]);
+        const point=project(axes.map(j=>m[j]*v[0]+m[j+4]*v[1]+m[j+8]*v[2]+m[j+12]));
+        for(const j of axes){min[j]=Math.min(min[j],point[j]);max[j]=Math.max(max[j],point[j]);}
+      }
+    }
+  });
+  if(!vec(min)||!vec(max))throw Error("Missing rigid geometry");
+  return {min,max};
+}
+
+async function measure(root,path,scene){
+  const entities=new Map((scene.entities??[]).map(e=>[e.id,e])),models=new Map(),matches=[];
+  for(const e of entities.values()){
+    const chain=[];
+    for(let p=e;p;p=entities.get(p.parent)){
+      if(chain.includes(p)||p.parent&&!entities.has(p.parent))throw Error("Invalid hierarchy at "+p.id);
+      chain.push(p);
+    }
+    const local=e.asset?(await model(root,path,e.asset,models)).bounds:cube;
+    const box=bounds(local,chain);
+    matches.push({id:e.id,bounds:box,visible:chain.every(p=>p.visible!==false),asset:e.asset??null,body:e.body?.kind??null});
+  }
+  return matches;
+}
+
+export async function inspectArea(root,path,scene,area,limit=100,near){
+  if(!Number.isInteger(limit)||limit<1||limit>500)throw Error("Expected limit 1..500");
+  if(area!==undefined&&(!vec(area?.min)||!vec(area.max)||axes.some(i=>area.min[i]>area.max[i])))
+    throw Error("Expected ordered XYZ min/max");
+  const all=await measure(root,path,scene);
+  const reference=near===undefined?undefined:all.find(e=>e.id===near);
+  if(near!==undefined&&!reference)throw Error("Unknown spatial reference "+near);
+  const matches=[];
+  for(const e of all){
+    const b=e.bounds;
+    if(e===reference||area&&axes.some(i=>b.max[i]<area.min[i]||b.min[i]>area.max[i]))continue;
+    if(reference){
+      const a=reference.bounds;
+      const gaps=axes.map(i=>Math.max(a.min[i]-b.max[i],b.min[i]-a.max[i]));
+      e.boundsDistance=Math.hypot(...gaps.map(v=>Math.max(0,v)));
+      e.boundsOverlap=gaps.every(v=>v< -1e-6);
+      e.possibleSupport=Math.abs(a.min[1]-b.max[1])<=1e-5&&gaps[0]<=0&&gaps[2]<=0;
+    }
+    matches.push(e);
+  }
+  if(reference)matches.sort((a,b)=>a.boundsDistance-b.boundsDistance);
+  return {reference,total:matches.length,matches:matches.slice(0,limit),truncated:matches.length>limit};
+
+}
+
+function instance(scene,id){
+  const item=scene.instances?.find(x=>x.id===id);
+  if(!item)throw Error("Unknown instance "+id);
+  return item;
+}
+export async function spatialEdit(scene,op,root,path,cache){
+  if(op.op==="repeat"){
+    const source=instance(scene,op.id);
+    if(!vec(op.step)||!Array.isArray(op.ids)||!op.ids.length||op.ids.length>256)
+      throw Error("Expected step and 1..256 new instance IDs");
+    const used=new Set(scene.instances.map(x=>x.id));
+    for(const [i,id] of op.ids.entries()){
+      if(typeof id!=="string"||!id||used.has(id))throw Error("Invalid or duplicate instance ID");
+      used.add(id);
+      scene.instances.push({...structuredClone(source),id,
+        position:add(source.position??zero,op.step.map(v=>v*(i+1)))});
+    }
+    return true;
+  }
+  if(op.op==="override"||op.op==="revert"){
+    const target=instance(scene,op.id);
+    if(typeof op.entity!=="string"||!op.entity)throw Error("Expected local entity ID");
+    const patches=new Map(Object.entries(target.overrides??{}));
+    if(op.op==="revert"){
+      if(!patches.delete(op.entity))throw Error("No override for "+op.entity);
+    }else{
+      if(!op.values||typeof op.values!=="object"||Array.isArray(op.values)||Object.hasOwn(op.values,"id"))
+        throw Error("Expected override fields preserving ID");
+      patches.set(op.entity,{...patches.get(op.entity),...op.values});
+    }
+    if(patches.size)target.overrides=Object.fromEntries(patches);
+    else delete target.overrides;
+    return true;
+  }
+  if(!["relative","onTop"].includes(op.op))return false;
+  const item=scene.entities.find(e=>e.id===op.id),anchor=scene.entities.find(e=>e.id===op.anchor);
+  const offset=op.offset??zero;
+  if(!item||!anchor||item===anchor||item.parent||anchor.parent||!vec(offset))
+    throw Error("Expected two distinct root entities and an XYZ offset");
+  const position=add(anchor.position??zero,offset);
+  if(op.op==="onTop"){
+    if(anchor.asset||(anchor.shape??"box")!=="box"||offset[1]!==0)
+      throw Error("onTop requires a horizontal box, rigid item and zero vertical offset");
+    const [x,y,z,w]=anchor.rotation??[0,0,0,1];
+    if(Math.abs(x)+Math.abs(z)>1e-7)throw Error("Tilted support");
+    const base=anchor.scale??unit;
+    const inverse={rotation:[0,-y,0,w]};
+    const footprint=await footprintOf(root,path,item,offset,inverse,cache);
+    if([0,2].some(i=>Math.max(Math.abs(footprint.min[i]),Math.abs(footprint.max[i]))>base[i]/2+1e-6))
+      throw Error("Item overhangs support "+anchor.id);
+    position[1]+=base[1]/2-footprint.min[1];
+  }
+  item.position=position;
+  return true;
+}
