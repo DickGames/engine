@@ -6,6 +6,7 @@ pub enum Mode {
     Off,
     #[default]
     Smart,
+    Oval,
     Cutaway,
 }
 
@@ -17,6 +18,8 @@ pub struct Mask {
     pub ids: [f32; 4],
     pub opacity: [f32; 4], // fraction removed
     pub whole: bool,
+    pub rounded: bool,
+    pub hint: bool,
 }
 impl Mask {
     pub fn hides(&self, id: u16, ndc: Vec2) -> bool {
@@ -26,11 +29,15 @@ impl Mask {
                 .iter()
                 .zip(self.opacity)
                 .any(|(&k, a)| k == id as f32 && a >= 0.5)
-            && (self.whole
-                || ((ndc - Vec2::new(self.oval[0], self.oval[1]))
-                    / Vec2::new(self.oval[2], self.oval[3]))
-                .length()
-                    < 1.)
+            && (self.whole || {
+                let q = (ndc - Vec2::new(self.oval[0], self.oval[1]))
+                    / Vec2::new(self.oval[2], self.oval[3]);
+                if self.rounded {
+                    Vec2::new(q.x / 2.3, q.y.min(0.) / 1.06).length() < 1.
+                } else {
+                    q.length() < 1.
+                }
+            })
     }
 }
 #[derive(Default)]
@@ -143,7 +150,11 @@ impl Visibility {
             ((a.y - b.y).abs() * 0.63 + 0.28 * scale * aspect).max(0.05),
         ];
         self.mask.whole = mode == Mode::Cutaway;
-        self.advance(choose(&rays, &self.active), dt);
+        self.mask.rounded = mode == Mode::Smart;
+        let want = choose(&rays, &self.active);
+        // Only draw the silhouette when permanent scenery still obscures the subject.
+        self.mask.hint = !rays.is_empty() && !enough(&rays, &want);
+        self.advance(want, dt);
         self.mask
     }
     fn advance(&mut self, want: Vec<u16>, dt: f32) {
@@ -278,4 +289,39 @@ fn both_faces_share_a_section_but_adjacent_furniture_stays() {
         assert_eq!(p.section([[0., 0., z], [1., 1., z], [1., 0., z]]), 9)
     }
     assert_eq!(p.section([[0., 0., 0.], [1., 1., 0.4], [1., 0., 0.4]]), 0)
+}
+
+#[test]
+fn open_top_and_hint() {
+    let mut m = Mask {
+        rounded: true,
+        oval: [0., 0., 0.2, 0.3],
+        ids: [1., 0., 0., 0.],
+        opacity: [1.; 4],
+        ..Default::default()
+    };
+    assert!(m.hides(1, Vec2::Y));
+    assert!(!m.hides(1, -Vec2::Y));
+    assert!(!m.hides(2, Vec2::ZERO));
+    m.rounded = false;
+    assert!(!m.hides(1, Vec2::Y));
+    let mut v = Visibility::default();
+    let h = Vec3::new(0., 0.7, 0.5);
+    let f = Vec3::new(0., -0.7, 0.5);
+    assert!(
+        !v.update(Mode::Smart, 0.03, Mat4::IDENTITY, h, f, |p| if p.y > 0.6 {
+            Some(vec![])
+        } else {
+            None
+        })
+        .hint
+    );
+    assert!(
+        v.update(Mode::Smart, 0.03, Mat4::IDENTITY, h, f, |_| None)
+            .hint
+    );
+    assert!(
+        !v.update(Mode::Smart, 0.03, Mat4::IDENTITY, h, f, |_| Some(vec![7]))
+            .hint
+    );
 }

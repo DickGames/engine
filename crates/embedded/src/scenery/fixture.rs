@@ -12,6 +12,20 @@ impl Builder {
         color: [f32; 3],
         surface: f32,
     ) -> bool {
+        self.section_box(key, center, axis, size, color, surface, 0, &mut Vec::new())
+    }
+    /// Emit the same box into the renderer and the camera query source.
+    pub fn section_box(
+        &mut self,
+        key: CellKey,
+        center: [f32; 3],
+        axis: [f32; 2],
+        size: [f32; 3],
+        color: [f32; 3],
+        surface: f32,
+        id: u16,
+        faces: &mut Vec<(u32, [[f32; 3]; 3])>,
+    ) -> bool {
         let Some(x) = Vec3::new(axis[0], 0., axis[1]).try_normalize() else {
             return false;
         };
@@ -49,7 +63,12 @@ impl Builder {
                 }
             }
         }
-        self.add(key, Primitive::Mesh, &vertices);
+        self.add_sections(key, false, &vertices, &[id; 12]);
+        faces.extend(
+            vertices
+                .chunks_exact(3)
+                .map(|t| ((id as u32) << 16, [t[0].pos, t[1].pos, t[2].pos])),
+        );
         true
     }
 }
