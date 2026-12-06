@@ -24,6 +24,7 @@ impl Cached {
     }
 }
 struct Group {
+    palettes: Vec<usize>,
     distance: f32,
     important: bool,
     refresh: bool,
@@ -31,6 +32,7 @@ struct Group {
 impl Default for Group {
     fn default() -> Self {
         Self {
+            palettes: Vec::new(),
             distance: f32::INFINITY,
             important: false,
             refresh: false,
@@ -88,7 +90,10 @@ impl CrowdQuality {
     }
     pub fn begin(&mut self) {
         for g in self.groups.values_mut() {
-            *g = Group::default();
+            g.palettes.clear();
+            g.distance = f32::INFINITY;
+            g.important = false;
+            g.refresh = false;
         }
         self.sampled = 0;
         self.reused = 0;
@@ -142,9 +147,9 @@ impl CrowdQuality {
         layers: &[AnimationLayer],
         time: f32,
         distance: f32,
-    ) -> Result<(&'a [Mat4], bool), String> {
+    ) -> Result<(&'a [Mat4], bool, Option<&'a mut Vec<usize>>), String> {
         let Some(&important) = self.actors.get(id) else {
-            return Ok((scratch.evaluate(sk, selected, time, layers)?, true));
+            return Ok((scratch.evaluate(sk, selected, time, layers)?, true, None));
         };
         if !self.cache.contains_key(id) {
             self.cache.insert(id.to_owned(), Cached::default());
@@ -182,7 +187,11 @@ impl CrowdQuality {
         }
         c.clock = clock;
         self.shadowed += usize::from(decision.shadow);
-        Ok((&c.matrices, decision.shadow))
+        let slots = self
+            .membership
+            .get(id)
+            .map(|name| &mut self.groups.get_mut(name).unwrap().palettes);
+        Ok((&c.matrices, decision.shadow, slots))
     }
 }
 

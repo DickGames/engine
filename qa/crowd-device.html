@@ -9,6 +9,7 @@ button{background:#9fe8c7}table{width:100%;border-collapse:collapse}td,th{text-a
 <h1>Группа персонажей</h1>
 <p>Локальная сцена 960 × 540. Во время измерения оставьте вкладку открытой. После каждого этапа проверяем, сколько персонажей видно в последнем кадре.</p>
 <form>
+<select aria-label="Модель" id="model"><option value="whole">Цельная модель</option><option value="split">Две части с общим скелетом исходной модели</option></select>
 <select aria-label="Рендер" id="backend"><option value="webgl2">WebGL2</option><option value="webgpu">WebGPU</option></select>
 <select aria-label="Детализация" id="policy"><option value="cadence-and-shadows">Редкие позы и ближние тени</option><option value="cadence">Редкие позы</option><option value="full">Полная детализация</option></select>
 <select aria-label="Число персонажей" id="tier"><option value="all">Все ступени</option></select>
@@ -16,7 +17,7 @@ button{background:#9fe8c7}table{width:100%;border-collapse:collapse}td,th{text-a
 </form>
 <output role="status">Готово к запуску</output>
 <div id="stage"><canvas width="960" height="540"></canvas></div>
-<table><thead><tr><th>Видно</th><th>p95, мс</th><th>Тени</th><th>Вызовы</th></tr></thead><tbody></tbody></table>
+<table><thead><tr><th>Видно</th><th>p95, мс</th><th>Частей в тенях</th><th>Вызовы</th></tr></thead><tbody></tbody></table>
 <p id="summary"></p><button id="save" disabled>Сохранить JSON</button>
 <script type="module">
 import {populations,runCrowd,checkOcclusion,passedTiers} from "./crowd-runner.mjs";
@@ -31,19 +32,21 @@ form.onsubmit=async event=>{
  event.preventDefault();
  const backend=el("backend").value,policy=el("policy").value;
  const counts=populations.filter(n=>el("tier").value==="all"||n===Number(el("tier").value));
- report={backend,policy,counts,results:[],raw:[]};
+ const split=el("model").value==="split";
+ report={backend,policy,split,counts,results:[],raw:[]};
  document.querySelector("tbody").replaceChildren();el("summary").textContent="";
  for(const node of form.elements)node.disabled=true;
  el("save").disabled=true;
  try{
   status.textContent="Проверяем перекрытие объектов…";
+  report.inputs=await (await fetch("/inputs.json",{cache:"no-store"})).json();
   report.control=await checkOcclusion(canvas(),backend);
   for(const count of counts){
    status.textContent="Измеряем группу из "+count+" персонажей…";
-   const r=await runCrowd(canvas(),{backend,count,policy,frames:120});
+   const r=await runCrowd(canvas(),{backend,count,policy,frames:120,split});
    report.raw.push(r);
    if(r.hidden||r.backend!==(backend==="webgl2"?"Gl":"BrowserWebGpu"))throw Error("Вкладка была скрыта или выбранный рендер недоступен");
-   const cost=r.resources.models.surveyor.frame;
+   const cost=r.outfits?.total??r.resources.models.surveyor.frame;
    report.results.push({policy,count,visible:r.visibility.visible,interval:r.interval});
    const row=document.querySelector("tbody").insertRow();
    for(const value of [r.visibility.visible+" / "+count,r.interval.p95.toFixed(2),cost.shadow.entities,cost.forward.draws+cost.shadow.draws])
@@ -55,10 +58,11 @@ form.onsubmit=async event=>{
  }catch(e){report.error=String(e);status.textContent=report.error}
  finally{for(const node of form.elements)node.disabled=false;el("save").disabled=false}
 };
+window.readCrowdReport=()=>report;
 el("save").onclick=()=>{
  const a=document.createElement("a");
  a.href=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:"application/json"}));
- a.download="crowd-"+report.backend+"-"+report.policy+".json";a.click();
+ a.download="crowd-"+(report.split?"split-":"")+report.backend+"-"+report.policy+".json";a.click();
  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 };
 </script></html>

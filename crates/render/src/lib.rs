@@ -921,7 +921,7 @@ impl Renderer {
                 });
             };
             if let Some(sk) = &model.skeleton {
-                let (poses,casts_shadow) = self.crowd.evaluate(
+                let (poses,casts_shadow,mut group_slots) = self.crowd.evaluate(
                     &mut self.pose_scratch,&e.id,key,sk,e.animation.as_deref(),
                     &e.animation_layers,time,eye.distance(Vec3::from(e.position)),
                 )?;
@@ -932,14 +932,14 @@ impl Renderer {
                         let palette = if let Some(si) = node.skin {
                             let skin = &sk.skins[si];
                             let inverse = pose.inverse();
-                            bones.push((model.cost_slot,
-                                skin.joints
+                            let matrices=skin.joints
                                     .iter()
                                     .zip(&skin.inverse)
                                     .map(|(&j, b)| (inverse * poses[j] * *b).to_cols_array_2d())
-                                    .collect(),
-                            ));
-                            bones.len()
+                                    .collect();
+                            let (slot,reused)=model_cost::palette_slot(&mut bones,group_slots.as_deref_mut(),model.cost_slot,matrices);
+                            if reused {self.costs[model.cost_slot].palette_reuses+=1;}
+                            slot
                         } else {
                             0
                         };

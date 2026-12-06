@@ -5,6 +5,7 @@ from pathlib import Path
 from PIL import Image, ImageChops
 
 root = Path(sys.argv[1])
+baseline = Path(sys.argv[2]) if len(sys.argv)>2 else None
 results = []
 for backend in ("webgl2", "webgpu"):
     for count in (1, 10, 30, 60, 100):
@@ -23,6 +24,23 @@ for backend in ("webgl2", "webgpu"):
                     factor = 1 if key == "triangles" else 2
                     if two[key] != factor * one[key]:
                         raise ValueError((names, i, key, one[key], two[key]))
+            if baseline:
+                old=json.loads((baseline/(names[1]+".json")).read_text())
+                for key in ("model","runner","/lower.glb","/upper.glb","/appearance-pool.mjs"):
+                    if old["inputs"][key]!=b["inputs"][key]:
+                        raise ValueError(("Fixture changed",key))
+                for before,after,whole in zip(old["samples"],b["samples"],a["samples"],strict=True):
+                    if any(before[k]!=after[k] for k in ("sampled","reused","shadowed","triangles","draws")):
+                        raise ValueError(("Submission changed",names))
+                    if after["paletteBytes"]!=whole["paletteBytes"] or before["paletteBytes"]!=2*after["paletteBytes"]:
+                        raise ValueError(("Unexpected palette transfer",names))
+                models=b["resources"]["models"]
+                if sum(models[k]["frame"]["paletteReuses"] for k in ("lower","upper"))!=count:
+                    raise ValueError(("Missing shared palettes",names))
+                old_image=Image.open(baseline/(names[1]+".png")).convert("RGB")
+                new_image=Image.open(root/(names[1]+".png")).convert("RGB")
+                if ImageChops.difference(old_image,new_image).getbbox():
+                    raise ValueError(("Palette reuse changed final pixels",names))
             images = [Image.open(root / (n + ".png")).convert("RGB") for n in names]
             delta = ImageChops.difference(*images)
             channels = delta.split()
