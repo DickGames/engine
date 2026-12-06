@@ -1,0 +1,1196 @@
+{
+  "backend": "webgl2",
+  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "samples": [
+    {
+      "height": 40,
+      "x": 12,
+      "z": 12,
+      "width": 1,
+      "draws": 256,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 40,
+      "x": 12,
+      "z": 12,
+      "width": 2,
+      "draws": 64,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 40,
+      "x": 12,
+      "z": 12,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 40,
+      "x": 12,
+      "z": 12,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 3,
+      "width": 1,
+      "draws": 62,
+      "triangles": 3564,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 3,
+      "width": 2,
+      "draws": 20,
+      "triangles": 4416,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 3,
+      "width": 4,
+      "draws": 9,
+      "triangles": 6912,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 3,
+      "width": 1,
+      "draws": 96,
+      "triangles": 5952,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 3,
+      "width": 2,
+      "draws": 30,
+      "triangles": 7200,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 3,
+      "width": 4,
+      "draws": 14,
+      "triangles": 13632,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 3,
+      "width": 1,
+      "draws": 96,
+      "triangles": 5952,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 3,
+      "width": 2,
+      "draws": 30,
+      "triangles": 7200,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 3,
+      "width": 4,
+      "draws": 14,
+      "triangles": 13632,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 3,
+      "width": 1,
+      "draws": 64,
+      "triangles": 3864,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 3,
+      "width": 2,
+      "draws": 20,
+      "triangles": 4800,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 3,
+      "width": 4,
+      "draws": 9,
+      "triangles": 7488,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 9,
+      "width": 1,
+      "draws": 94,
+      "triangles": 5244,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 9,
+      "width": 2,
+      "draws": 28,
+      "triangles": 6096,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 9,
+      "width": 4,
+      "draws": 10,
+      "triangles": 7104,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 9,
+      "width": 1,
+      "draws": 144,
+      "triangles": 8688,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 9,
+      "width": 2,
+      "draws": 42,
+      "triangles": 9936,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 9,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 9,
+      "width": 1,
+      "draws": 144,
+      "triangles": 8688,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 9,
+      "width": 2,
+      "draws": 42,
+      "triangles": 9936,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 9,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 9,
+      "width": 1,
+      "draws": 96,
+      "triangles": 5688,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 9,
+      "width": 2,
+      "draws": 28,
+      "triangles": 6624,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 9,
+      "width": 4,
+      "draws": 10,
+      "triangles": 7680,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 15,
+      "width": 1,
+      "draws": 92,
+      "triangles": 5028,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 15,
+      "width": 2,
+      "draws": 26,
+      "triangles": 5376,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 15,
+      "width": 4,
+      "draws": 10,
+      "triangles": 7104,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 15,
+      "width": 1,
+      "draws": 140,
+      "triangles": 8280,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 15,
+      "width": 2,
+      "draws": 40,
+      "triangles": 8928,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 15,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 15,
+      "width": 1,
+      "draws": 140,
+      "triangles": 8280,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 15,
+      "width": 2,
+      "draws": 40,
+      "triangles": 8928,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 15,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 15,
+      "width": 1,
+      "draws": 93,
+      "triangles": 5484,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 15,
+      "width": 2,
+      "draws": 26,
+      "triangles": 5856,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 15,
+      "width": 4,
+      "draws": 10,
+      "triangles": 7680,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 21,
+      "width": 1,
+      "draws": 66,
+      "triangles": 3480,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 21,
+      "width": 2,
+      "draws": 18,
+      "triangles": 3696,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 21,
+      "width": 4,
+      "draws": 10,
+      "triangles": 7104,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 3,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 21,
+      "width": 1,
+      "draws": 100,
+      "triangles": 5700,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 21,
+      "width": 2,
+      "draws": 28,
+      "triangles": 6192,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 21,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 9,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 21,
+      "width": 1,
+      "draws": 100,
+      "triangles": 5700,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 21,
+      "width": 2,
+      "draws": 28,
+      "triangles": 6192,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 21,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 15,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 21,
+      "width": 1,
+      "draws": 66,
+      "triangles": 3756,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 21,
+      "width": 2,
+      "draws": 18,
+      "triangles": 4032,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 21,
+      "width": 4,
+      "draws": 10,
+      "triangles": 7680,
+      "changed": 0
+    },
+    {
+      "height": 10,
+      "x": 21,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 3,
+      "width": 1,
+      "draws": 34,
+      "triangles": 2388,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 3,
+      "width": 2,
+      "draws": 14,
+      "triangles": 3264,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 3,
+      "width": 4,
+      "draws": 6,
+      "triangles": 5472,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 3,
+      "width": 1,
+      "draws": 44,
+      "triangles": 2952,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 3,
+      "width": 2,
+      "draws": 21,
+      "triangles": 5328,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 3,
+      "width": 4,
+      "draws": 12,
+      "triangles": 11424,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 3,
+      "width": 1,
+      "draws": 42,
+      "triangles": 2532,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 3,
+      "width": 2,
+      "draws": 21,
+      "triangles": 5328,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 3,
+      "width": 4,
+      "draws": 12,
+      "triangles": 11424,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 3,
+      "width": 1,
+      "draws": 34,
+      "triangles": 2244,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 3,
+      "width": 2,
+      "draws": 14,
+      "triangles": 3552,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 3,
+      "width": 4,
+      "draws": 6,
+      "triangles": 5952,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 3,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 9,
+      "width": 1,
+      "draws": 48,
+      "triangles": 3288,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 9,
+      "width": 2,
+      "draws": 22,
+      "triangles": 4944,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 9,
+      "width": 4,
+      "draws": 8,
+      "triangles": 6720,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 9,
+      "width": 1,
+      "draws": 62,
+      "triangles": 4104,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 9,
+      "width": 2,
+      "draws": 33,
+      "triangles": 8064,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 9,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 9,
+      "width": 1,
+      "draws": 59,
+      "triangles": 3492,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 9,
+      "width": 2,
+      "draws": 33,
+      "triangles": 8064,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 9,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 9,
+      "width": 1,
+      "draws": 48,
+      "triangles": 3096,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 9,
+      "width": 2,
+      "draws": 22,
+      "triangles": 5376,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 9,
+      "width": 4,
+      "draws": 8,
+      "triangles": 7296,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 9,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 15,
+      "width": 1,
+      "draws": 48,
+      "triangles": 3288,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 15,
+      "width": 2,
+      "draws": 22,
+      "triangles": 4944,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 15,
+      "width": 4,
+      "draws": 8,
+      "triangles": 6720,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 15,
+      "width": 1,
+      "draws": 62,
+      "triangles": 4104,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 15,
+      "width": 2,
+      "draws": 33,
+      "triangles": 8064,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 15,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 15,
+      "width": 1,
+      "draws": 59,
+      "triangles": 3492,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 15,
+      "width": 2,
+      "draws": 33,
+      "triangles": 8064,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 15,
+      "width": 4,
+      "draws": 16,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 15,
+      "width": 1,
+      "draws": 48,
+      "triangles": 3096,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 15,
+      "width": 2,
+      "draws": 22,
+      "triangles": 5376,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 15,
+      "width": 4,
+      "draws": 8,
+      "triangles": 7296,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 15,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 21,
+      "width": 1,
+      "draws": 36,
+      "triangles": 2316,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 21,
+      "width": 2,
+      "draws": 16,
+      "triangles": 3360,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 21,
+      "width": 4,
+      "draws": 4,
+      "triangles": 3360,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 3,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 21,
+      "width": 1,
+      "draws": 46,
+      "triangles": 2928,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 21,
+      "width": 2,
+      "draws": 24,
+      "triangles": 5472,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 21,
+      "width": 4,
+      "draws": 8,
+      "triangles": 7008,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 9,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 21,
+      "width": 1,
+      "draws": 45,
+      "triangles": 2520,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 21,
+      "width": 2,
+      "draws": 24,
+      "triangles": 5472,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 21,
+      "width": 4,
+      "draws": 8,
+      "triangles": 7008,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 15,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 21,
+      "width": 1,
+      "draws": 36,
+      "triangles": 2196,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 21,
+      "width": 2,
+      "draws": 16,
+      "triangles": 3648,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 21,
+      "width": 4,
+      "draws": 4,
+      "triangles": 3648,
+      "changed": 0
+    },
+    {
+      "height": 5,
+      "x": 21,
+      "z": 21,
+      "width": 8,
+      "draws": 4,
+      "triangles": 14016,
+      "changed": 0
+    }
+  ],
+  "viewer": "d71c4fecf05980f89c00fb7de97938af25d6afc74dac68eb6f2688d5c6bc2acb",
+  "fixture": "1adce7d70a1815b9800de761e0331a47833c135043f8aa0ab71f78001b18e025"
+}

@@ -1,0 +1,479 @@
+{
+  "backend": "webgl2",
+  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "reversals": 1000,
+  "frames": 6767,
+  "crossings": 1019,
+  "visited": [
+    "b0",
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5",
+    "b6"
+  ],
+  "blocked": 0,
+  "partial": 0,
+  "installed": 1812,
+  "removed": 1812,
+  "budget": 1048576,
+  "transferBudget": 196608,
+  "peakReserved": 330983,
+  "peakTransfer": 183898,
+  "peakPending": 4,
+  "faults": [
+    {
+      "key": "b11ee3ca22e9a537878c2de3c1b943c380b6d56db939ac8eb3627ca093dc4d04.json",
+      "error": "Error: District fetch failed: 503"
+    }
+  ],
+  "p95": 16.70000000001164,
+  "p99": 16.80000000000291,
+  "worst": 16.80000000000291,
+  "snapshots": [
+    {
+      "reversals": 50,
+      "frames": 318,
+      "crossings": 50,
+      "installed": 53,
+      "removed": 50,
+      "cache": {
+        "budget": 98304,
+        "bytes": 87246,
+        "entries": 11,
+        "hits": 100,
+        "evictions": 1,
+        "reserve": 32768,
+        "baseBytes": 25630
+      },
+      "supports": 3,
+      "meshes": 6,
+      "modelBytes": 984188,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 100,
+      "frames": 658,
+      "crossings": 101,
+      "installed": 129,
+      "removed": 126,
+      "cache": {
+        "budget": 98304,
+        "bytes": 30743,
+        "entries": 12,
+        "hits": 200,
+        "evictions": 3,
+        "reserve": 32768,
+        "baseBytes": 30743
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1023512,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 150,
+      "frames": 998,
+      "crossings": 152,
+      "installed": 230,
+      "removed": 227,
+      "cache": {
+        "budget": 98304,
+        "bytes": 89824,
+        "entries": 15,
+        "hits": 350,
+        "evictions": 3,
+        "reserve": 32768,
+        "baseBytes": 35896
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1005584,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 200,
+      "frames": 1338,
+      "crossings": 203,
+      "installed": 330,
+      "removed": 327,
+      "cache": {
+        "budget": 98304,
+        "bytes": 97379,
+        "entries": 15,
+        "hits": 548,
+        "evictions": 8,
+        "reserve": 32768,
+        "baseBytes": 35915
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 987656,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 250,
+      "frames": 1678,
+      "crossings": 254,
+      "installed": 430,
+      "removed": 427,
+      "cache": {
+        "budget": 98304,
+        "bytes": 41036,
+        "entries": 16,
+        "hits": 747,
+        "evictions": 11,
+        "reserve": 32768,
+        "baseBytes": 41036
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1017536,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 300,
+      "frames": 2018,
+      "crossings": 305,
+      "installed": 530,
+      "removed": 527,
+      "cache": {
+        "budget": 98304,
+        "bytes": 98037,
+        "entries": 18,
+        "hits": 947,
+        "evictions": 12,
+        "reserve": 32768,
+        "baseBytes": 41529
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1005584,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 350,
+      "frames": 2357,
+      "crossings": 356,
+      "installed": 631,
+      "removed": 628,
+      "cache": {
+        "budget": 98304,
+        "bytes": 97880,
+        "entries": 16,
+        "hits": 1149,
+        "evictions": 15,
+        "reserve": 32768,
+        "baseBytes": 36416
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1017536,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 400,
+      "frames": 2696,
+      "crossings": 407,
+      "installed": 732,
+      "removed": 729,
+      "cache": {
+        "budget": 98304,
+        "bytes": 90344,
+        "entries": 16,
+        "hits": 1351,
+        "evictions": 16,
+        "reserve": 32768,
+        "baseBytes": 36416
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 987656,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 450,
+      "frames": 3035,
+      "crossings": 458,
+      "installed": 832,
+      "removed": 829,
+      "cache": {
+        "budget": 98304,
+        "bytes": 36909,
+        "entries": 16,
+        "hits": 1502,
+        "evictions": 18,
+        "reserve": 32768,
+        "baseBytes": 36909
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1005584,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 500,
+      "frames": 3373,
+      "crossings": 509,
+      "installed": 907,
+      "removed": 904,
+      "cache": {
+        "budget": 98304,
+        "bytes": 98016,
+        "entries": 16,
+        "hits": 1602,
+        "evictions": 21,
+        "reserve": 32768,
+        "baseBytes": 36400
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1023512,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 550,
+      "frames": 3711,
+      "crossings": 560,
+      "installed": 958,
+      "removed": 955,
+      "cache": {
+        "budget": 98304,
+        "bytes": 97115,
+        "entries": 16,
+        "hits": 1700,
+        "evictions": 24,
+        "reserve": 32768,
+        "baseBytes": 40543
+      },
+      "supports": 3,
+      "meshes": 6,
+      "modelBytes": 984188,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 600,
+      "frames": 4052,
+      "crossings": 611,
+      "installed": 1034,
+      "removed": 1031,
+      "cache": {
+        "budget": 98304,
+        "bytes": 35915,
+        "entries": 14,
+        "hits": 1802,
+        "evictions": 27,
+        "reserve": 32768,
+        "baseBytes": 35915
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1023512,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 650,
+      "frames": 4394,
+      "crossings": 662,
+      "installed": 1135,
+      "removed": 1132,
+      "cache": {
+        "budget": 98304,
+        "bytes": 89843,
+        "entries": 15,
+        "hits": 1954,
+        "evictions": 27,
+        "reserve": 32768,
+        "baseBytes": 35915
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1005584,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 700,
+      "frames": 4734,
+      "crossings": 713,
+      "installed": 1235,
+      "removed": 1232,
+      "cache": {
+        "budget": 98304,
+        "bytes": 97379,
+        "entries": 15,
+        "hits": 2155,
+        "evictions": 29,
+        "reserve": 32768,
+        "baseBytes": 35915
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 987656,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 750,
+      "frames": 5074,
+      "crossings": 764,
+      "installed": 1335,
+      "removed": 1332,
+      "cache": {
+        "budget": 98304,
+        "bytes": 41036,
+        "entries": 16,
+        "hits": 2354,
+        "evictions": 32,
+        "reserve": 32768,
+        "baseBytes": 41036
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1017536,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 800,
+      "frames": 5414,
+      "crossings": 815,
+      "installed": 1435,
+      "removed": 1432,
+      "cache": {
+        "budget": 98304,
+        "bytes": 98037,
+        "entries": 18,
+        "hits": 2554,
+        "evictions": 33,
+        "reserve": 32768,
+        "baseBytes": 41529
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1005584,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 850,
+      "frames": 5752,
+      "crossings": 866,
+      "installed": 1536,
+      "removed": 1533,
+      "cache": {
+        "budget": 98304,
+        "bytes": 97880,
+        "entries": 16,
+        "hits": 2756,
+        "evictions": 36,
+        "reserve": 32768,
+        "baseBytes": 36416
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1017536,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 900,
+      "frames": 6090,
+      "crossings": 917,
+      "installed": 1637,
+      "removed": 1634,
+      "cache": {
+        "budget": 98304,
+        "bytes": 90344,
+        "entries": 16,
+        "hits": 2958,
+        "evictions": 37,
+        "reserve": 32768,
+        "baseBytes": 36416
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 987656,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 950,
+      "frames": 6428,
+      "crossings": 968,
+      "installed": 1737,
+      "removed": 1734,
+      "cache": {
+        "budget": 98304,
+        "bytes": 36909,
+        "entries": 16,
+        "hits": 3109,
+        "evictions": 39,
+        "reserve": 32768,
+        "baseBytes": 36909
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1005584,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    },
+    {
+      "reversals": 1000,
+      "frames": 6767,
+      "crossings": 1019,
+      "installed": 1812,
+      "removed": 1809,
+      "cache": {
+        "budget": 98304,
+        "bytes": 98016,
+        "entries": 16,
+        "hits": 3209,
+        "evictions": 42,
+        "reserve": 32768,
+        "baseBytes": 36400
+      },
+      "supports": 3,
+      "meshes": 7,
+      "modelBytes": 1023512,
+      "gameWasm": 1245184,
+      "viewerWasm": 3276800
+    }
+  ],
+  "released": {
+    "supports": 0,
+    "meshes": 0,
+    "modelBytes": 0,
+    "gameWasm": 1245184,
+    "viewerWasm": 3276800
+  },
+  "network": {
+    "delayMs": 80,
+    "bytesPerSecond": 524288,
+    "chunk": 4096,
+    "requests": 62,
+    "failed": 1,
+    "aborted": 2,
+    "sent": 1531901,
+    "complete": 59
+  },
+  "inputs": {
+    "game_bg.wasm": "8372f68ee40c4f0fbb0d5fceedc1adead67b69d8d89f245c0bc25a6315072ab1",
+    "game_viewer_bg.wasm": "d71c4fecf05980f89c00fb7de97938af25d6afc74dac68eb6f2688d5c6bc2acb",
+    "districts/manifest.json": "795048074354f8c7bc6960da5b904643ac2cc0403df1363e8458950663699339",
+    "districts/districts.mjs": "9000e7d20a9e6471d5f07f654492b78aab69a49feff97b2230005901bd576b75"
+  }
+}

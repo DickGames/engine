@@ -94,8 +94,50 @@ export async function bakeGroups(root,stage,entities,settings,store){
     // Repeated instances already share draws. Avoid replacing those with
     // duplicated geometry unless the number of primitive batches decreases.
     if(!info.triangles||info.primitives>=before)continue;
-    groups.push({asset:await store(bytes,".glb"),distance,hysteresis,
+    groups.push({bytes,unique,size:info.geometryUploadEstimateBytes,distance,hysteresis,
       members:batch.map(b=>b.member),before,after:info.primitives,triangles:info.triangles});
   }
-  return groups;
+  const accepted=[];
+  for(const {bytes,unique,size,...group} of profitableGroups(groups,entities,sources)){
+    accepted.push({asset:await store(bytes,".glb"),...group});
+  }
+  return accepted;
+}
+
+// Compare the whole far district. Shared source batches disappear only when
+// every visible instance switches. Independent sets must pay for themselves.
+export function profitableGroups(groups,entities,sources){
+  const covered=new Set(groups.flatMap(g=>g.members.map(m=>m.id)));
+  const retained=new Set(entities.filter(e=>e.visible!==false&&!covered.has(e.id))
+    .map(e=>e.lod?.asset??e.asset));
+  const users=new Map();
+  for(const g of groups)for(const key of g.unique){
+    if(!users.has(key))users.set(key,[]);
+    users.get(key).push(g);
+  }
+  const seen=new Set(),keep=new Set();
+  for(const first of groups){
+    if(seen.has(first))continue;
+    const queue=[first],component=[];
+    let draws=0,bytes=0;
+    while(queue.length){
+      const g=queue.pop();
+      if(seen.has(g))continue;
+      seen.add(g);
+      component.push(g);
+      draws+=g.after;
+      bytes+=g.size;
+      for(const key of g.unique){
+        if(!users.has(key))continue;
+        for(const other of users.get(key))queue.push(other);
+        users.delete(key);
+        if(retained.has(key))continue;
+        const {info}=sources.get(key);
+        draws-=info.primitives;
+        bytes-=info.geometryUploadEstimateBytes;
+      }
+    }
+    if(draws<0&&bytes<=0)for(const g of component)keep.add(g);
+  }
+  return groups.filter(g=>keep.has(g));
 }
