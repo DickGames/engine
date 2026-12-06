@@ -25,6 +25,13 @@ pub struct PackedVertex {
     finish: [u16; 2],
 }
 
+impl PackedVertex {
+    pub(crate) fn section(mut self, id: u16) -> Self {
+        self.normal[3] = i16::try_from(id).expect("section must fit positive snorm16");
+        self
+    }
+}
+
 fn half_bits(value: f32) -> u16 {
     f16::from_f32(value).to_bits()
 }

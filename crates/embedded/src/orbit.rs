@@ -121,3 +121,6 @@ fn framing_and_foreground_are_independent() {
     assert!(!mask.inside(eye, Vec3::new(4., 1., 1.)));
     assert_eq!(Reveal::default().sight_start(eye, target), eye);
 }
+
+mod visibility;
+pub use visibility::*;

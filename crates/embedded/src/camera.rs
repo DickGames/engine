@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 #[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 pub struct Obstacles {
+    sections: BTreeMap<u16, TrianglePage>,
     permanent: Option<TrianglePage>,
     conditional: Option<TrianglePage>,
 }
@@ -16,6 +17,7 @@ impl Obstacles {
         }
         let [permanent, conditional] = groups.map(TrianglePage::build);
         Self {
+            sections: Default::default(),
             permanent,
             conditional,
         }
@@ -23,6 +25,7 @@ impl Obstacles {
 }
 #[derive(Default)]
 pub struct CameraCollision {
+    sections: BTreeMap<Option<usize>, BTreeMap<u16, TrianglePage>>,
     meshes: BTreeMap<Option<usize>, TrianglePage>,
     interiors: BTreeMap<Option<usize>, TrianglePage>,
     indoor: bool,
@@ -41,6 +44,7 @@ impl CameraCollision {
     }
 
     pub fn insert(&mut self, key: Option<usize>, page: Obstacles) {
+        self.sections.insert(key, page.sections);
         for (mesh, store) in [
             (page.permanent, &mut self.meshes),
             (page.conditional, &mut self.interiors),
@@ -53,6 +57,7 @@ impl CameraCollision {
         }
     }
     pub fn evict(&mut self, key: usize) {
+        self.sections.remove(&Some(key));
         self.meshes.remove(&Some(key));
         self.interiors.remove(&Some(key));
     }
@@ -66,6 +71,35 @@ impl CameraCollision {
         self.meshes
             .values()
             .chain(self.interiors.values().filter(|_| self.indoor))
+            .chain(self.sections.values().flat_map(|s| s.values()))
+    }
+    /// None means permanent scenery blocks this ray. An empty list is clear.
+    pub fn covering(&self, start: Vec3, end: Vec3) -> Option<Vec<u16>> {
+        let d = end - start;
+        let len = d.length();
+        if len < 0.05 {
+            return Some(vec![]);
+        }
+        let hit =
+            |page: &TrianglePage| page.blocks(start.to_array(), (d / len).to_array(), len - 0.05);
+        if self
+            .meshes
+            .values()
+            .chain(self.interiors.values().filter(|_| self.indoor))
+            .any(hit)
+        {
+            return None;
+        }
+        let mut ids = vec![];
+        for pages in self.sections.values() {
+            for (&id, page) in pages {
+                if !ids.contains(&id) && hit(page) {
+                    ids.push(id)
+                }
+            }
+        }
+        ids.sort_unstable();
+        Some(ids)
     }
     pub fn visible(&self, start: Vec3, end: Vec3) -> bool {
         let delta = end - start;
@@ -236,6 +270,34 @@ impl QuerySource {
             points: points.values,
             faces,
         })
+    }
+    /// Upper 16 bits carry the visual section, lower bits the physical visibility group.
+    pub fn build_sections(&self) -> Result<(Obstacles, VisibilityPage), String> {
+        let mut parts = BTreeMap::<u16, Vec<_>>::new();
+        let mut fixed = vec![];
+        let mut physical = vec![];
+        for &(tag, face) in &self.faces {
+            if face.iter().any(|&i| i as usize >= self.points.len()) {
+                return Err("Invalid section triangle".into());
+            }
+            let tri = face.map(|i| self.points[i as usize]);
+            let id = (tag >> 16) as u16;
+            let group = tag & 65535;
+            if group != 0 {
+                physical.push((group, tri))
+            }
+            if id == 0 {
+                fixed.push((group != 0, tri))
+            } else {
+                parts.entry(id).or_default().push(tri)
+            }
+        }
+        let mut obstacles = Obstacles::build(fixed);
+        obstacles.sections = parts
+            .into_iter()
+            .filter_map(|(id, t)| Some((id, TrianglePage::build(t)?)))
+            .collect();
+        Ok((obstacles, VisibilityPage::build(physical)))
     }
     pub fn build(&self) -> Result<(Obstacles, VisibilityPage), String> {
         if self

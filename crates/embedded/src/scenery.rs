@@ -51,12 +51,17 @@ struct Batch {
     v: Vec<Vertex>,
     i: Vec<u32>,
     instances: Vec<Instance>,
-    lookup: HashMap<[u32; 12], u32>,
+    lookup: HashMap<([u32; 12], u16), u32>,
+    sections: Vec<u16>,
 }
 impl Batch {
     fn push(&mut self, v: Vertex) {
-        let key = bytemuck::cast(v);
+        self.tagged(v, 0)
+    }
+    fn tagged(&mut self, v: Vertex, id: u16) {
+        let key = (bytemuck::cast(v), id);
         let id = *self.lookup.entry(key).or_insert_with(|| {
+            self.sections.push(id);
             self.v.push(v);
             (self.v.len() - 1) as u32
         });
@@ -64,7 +69,12 @@ impl Batch {
     }
     fn packed(&self, kind: Primitive) -> Vec<crate::packed::PackedVertex> {
         if kind == Primitive::Mesh {
-            return self.v.iter().map(|v| v.pack()).collect();
+            return self
+                .v
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v.pack().section(self.sections.get(i).copied().unwrap_or(0)))
+                .collect();
         }
         // Generated templates can differ only by the sign of a rounded zero
         // or by a material already supplied by every placement. Keep the
@@ -453,6 +463,27 @@ impl Builder {
     /// range. Removing the chunk automatically restores the base next frame.
     pub fn add_proxy(&mut self, key: CellKey, kind: Primitive, src: &[Vertex]) {
         self.append(key, kind, src, true);
+    }
+
+    /// One ID per triangle. Read round(normal.w * 32767) in the scenery shader.
+    /// Zero is permanent. IDs must be stable across detail levels.
+    pub fn add_sections(&mut self, key: CellKey, proxy: bool, src: &[Vertex], ids: &[u16]) {
+        assert_eq!(src.len(), 3 * ids.len());
+        if src.is_empty() {
+            return;
+        }
+        let cell = self.cells.entry((key, proxy)).or_default();
+        let batch = cell.primitives.entry(Primitive::Mesh).or_default();
+        if batch.instances.is_empty() {
+            batch.instances.push(UNIT)
+        }
+        for (tri, &id) in src.chunks_exact(3).zip(ids) {
+            assert!(id <= 32767);
+            for &v in tri {
+                cell.bounds.include(v.pos.into());
+                batch.tagged(v, id);
+            }
+        }
     }
 
     fn append(&mut self, key: CellKey, kind: Primitive, src: &[Vertex], proxy: bool) {
