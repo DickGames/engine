@@ -116,3 +116,41 @@ pub fn shadow_shader(source: &str) -> wgpu::ShaderModuleDescriptor<'_> {
         ),
     }
 }
+
+/// Reuse a vertex allocation for a changing triangle list. Empty updates hide it.
+#[derive(Default)]
+pub struct DynamicTriangles {
+    buffer: Option<Buffer>,
+    count: u32,
+}
+impl DynamicTriangles {
+    /// Supply tightly packed vertices matching the active pipeline.
+    pub fn upload<V: bytemuck::Pod>(&mut self, device: &Device, queue: &Queue, vertices: &[V]) {
+        self.count = u32::try_from(vertices.len()).expect("vertex count");
+        if vertices.is_empty() {
+            return;
+        }
+        let bytes = bytemuck::cast_slice(vertices);
+        assert_eq!(bytes.len() % 4, 0);
+        let size = bytes.len() as u64;
+        if self.buffer.as_ref().map_or(true, |b| b.size() < size) {
+            self.buffer = Some(
+                device.create_buffer(&BufferDescriptor {
+                    label: Some("Dynamic triangles"),
+                    size: size
+                        .next_power_of_two()
+                        .min(device.limits().max_buffer_size),
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+            );
+        }
+        queue.write_buffer(self.buffer.as_ref().unwrap(), 0, bytes);
+    }
+    pub fn draw<'a>(&'a self, pass: &mut RenderPass<'a>) {
+        if self.count > 0 {
+            pass.set_vertex_buffer(0, self.buffer.as_ref().unwrap().slice(..));
+            pass.draw(0..self.count, 0..1);
+        }
+    }
+}
