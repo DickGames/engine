@@ -1,0 +1,135 @@
+{
+  "passed": true,
+  "tick": 300,
+  "frames": [
+    {
+      "index": 0,
+      "tick": 80,
+      "path": "wide-0.png"
+    },
+    {
+      "index": 1,
+      "tick": 300,
+      "path": "wide-1.png"
+    }
+  ],
+  "steps": [
+    {
+      "ticks": 80,
+      "capture": true,
+      "checks": [
+        {
+          "path": [
+            "hud",
+            "message"
+          ],
+          "equals": "Moving"
+        }
+      ]
+    },
+    {
+      "ticks": 220,
+      "capture": true,
+      "checks": [
+        {
+          "path": [
+            "hud",
+            "message"
+          ],
+          "equals": "Arrived"
+        },
+        {
+          "entity": "player",
+          "path": [
+            "position",
+            "0"
+          ],
+          "min": 4.99,
+          "max": 5.01
+        },
+        {
+          "entity": "player",
+          "path": [
+            "position",
+            "2"
+          ],
+          "min": -0.01,
+          "max": 0.01
+        },
+        {
+          "path": [
+            "hud",
+            "values",
+            "unsupported"
+          ],
+          "equals": 0
+        },
+        {
+          "path": [
+            "hud",
+            "values",
+            "sideways"
+          ],
+          "min": 1.2
+        },
+        {
+          "path": [
+            "hud",
+            "score"
+          ],
+          "min": 2,
+          "max": 25
+        }
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "index": 0,
+      "tick": 80,
+      "player": [
+        1.9829126596450806,
+        0.7139999866485596,
+        -1.249982476234436
+      ],
+      "gate": [
+        2,
+        1,
+        0
+      ],
+      "status": "Moving",
+      "plans": 11,
+      "sideways": 1.250044584274292,
+      "unsupported": 0
+    },
+    {
+      "index": 1,
+      "tick": 300,
+      "player": [
+        5.0001420974731445,
+        0.7140368819236755,
+        0.00014225178165361285
+      ],
+      "gate": [
+        2,
+        1,
+        0
+      ],
+      "status": "Arrived",
+      "plans": 11,
+      "sideways": 1.250044584274292,
+      "unsupported": 0
+    }
+  ],
+  "environment": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ]
+  }
+}

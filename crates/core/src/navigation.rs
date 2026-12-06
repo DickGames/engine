@@ -183,6 +183,8 @@ impl NavProfile {
 pub struct Navigation {
     surface: Arc<NavSurface>,
     obstacles: Vec<NavObstacle>,
+    live: Vec<(V3, V3)>,
+    authored_revision: u64,
     outgoing: HashMap<usize, Vec<(usize, usize)>>,
     lift_arrivals: HashMap<[u32; 3], Vec<(Vec3, usize)>>,
     revision: u64,
@@ -190,6 +192,27 @@ pub struct Navigation {
 }
 
 impl World {
+    /// Replace the shared moving blockers with current world-space collider bounds.
+    /// Call after moving doors/props and before advancing agents. Pass an empty
+    /// slice to clear. Sensors are ignored. Missing bodies leave the last set intact.
+    #[cfg(feature = "physics")]
+    pub fn sync_navigation_bodies(&mut self, ids: &[&str]) -> Result<bool, String> {
+        let nav = self.navigation.as_mut().ok_or("Missing navigation surface")?;
+        let mut next = if ids.is_empty() {
+            Vec::new()
+        } else {
+            self.physics.as_ref().ok_or("Missing physics")?.navigation_bounds(ids)?
+        };
+        next.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+        next.dedup();
+        if next == nav.live {
+            return Ok(false);
+        }
+        nav.live = next;
+        nav.revision = nav.revision.wrapping_add(1);
+        Ok(true)
+    }
+
     pub fn navigation(&self) -> Option<&Navigation> {
         self.navigation.as_ref()
     }
@@ -267,6 +290,8 @@ impl Navigation {
             lift_arrivals: HashMap::new(),
             surface: Arc::clone(surface),
             obstacles: surface.obstacles.clone(),
+            live: Vec::new(),
+            authored_revision: 0,
             revision: 0,
             agents: HashMap::new(),
         };
@@ -307,6 +332,7 @@ impl Navigation {
         };
         if ob.enabled != enabled {
             ob.enabled = enabled;
+            self.authored_revision = self.authored_revision.wrapping_add(1);
             self.revision = self.revision.wrapping_add(1);
         }
         true
@@ -322,6 +348,7 @@ impl Navigation {
             ob.min = min;
             ob.max = max;
             if ob.enabled {
+                self.authored_revision = self.authored_revision.wrapping_add(1);
                 self.revision = self.revision.wrapping_add(1);
             }
         }
@@ -459,7 +486,7 @@ impl Navigation {
                 }
             }
         }
-        !self.obstacles.iter().filter(|o| o.enabled).any(|o| {
+        self.live_clear(a, b, p) && !self.obstacles.iter().filter(|o| o.enabled).any(|o| {
             hits_box(
                 a,
                 b,
@@ -467,6 +494,14 @@ impl Navigation {
                 Vec3::from(o.max) + Vec3::new(p.radius, 0., p.radius),
             )
         })
+    }
+
+    fn live_clear(&self, a: Vec3, b: Vec3, p: NavProfile) -> bool {
+        !self.live.iter().any(|&(min, max)| hits_box(
+            a, b,
+            Vec3::from(min) - Vec3::new(p.radius, p.height, p.radius),
+            Vec3::from(max) + Vec3::new(p.radius, 0., p.radius),
+        ))
     }
 
     /// A* over eight-connected centres, with exact world-space endpoints.
@@ -635,6 +670,7 @@ pub struct NavAgent {
     landed_at: Option<(u64, Vec3)>,
     next: usize,
     revision: Option<(u64, u64)>,
+    authored_revision: u64,
     status: NavStatus,
     replans: u64,
     last_position: Option<Vec3>,
@@ -658,6 +694,7 @@ impl NavAgent {
             landed_at: None,
             next: 0,
             revision: None,
+            authored_revision: 0,
             status: NavStatus::Idle,
             replans: 0,
             last_position: None,
@@ -751,6 +788,22 @@ impl NavAgent {
         {
             self.landed_at = None;
         }
+        // A moving prop elsewhere must not reset progress to the current
+        // cell centre every tick. Keep a valid route until a segment is cut.
+        if !displaced && self.reachable && self.riding_scene.is_none()
+            && self.revision.is_some_and(|v| v.0 == world.scene_id && v != version)
+            && self.authored_revision == mesh.authored_revision
+        {
+            let mut from = pos;
+            if self.waypoints().iter().all(|&point| {
+                let to = Vec3::from(point);
+                let clear = mesh.live_clear(from, to, self.profile);
+                from = to;
+                clear
+            }) {
+                self.revision = Some(version);
+            }
+        }
         if displaced
             || (self.revision != Some(version) && self.riding_scene != Some(world.scene_id))
         {
@@ -759,6 +812,7 @@ impl NavAgent {
             self.install_route(mesh, pos, path.unwrap_or_default());
             self.retry_after = 0.;
             self.revision = Some(version);
+            self.authored_revision = mesh.authored_revision;
             self.replans += 1;
             self.last_position = Some(pos);
         }

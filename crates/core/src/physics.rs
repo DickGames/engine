@@ -284,6 +284,31 @@ impl Physics {
             self.bodies[*h].set_linvel(v.into(), true)
         }
     }
+    pub(crate) fn navigation_bounds(&self, ids: &[&str]) -> Result<Vec<([f32; 3], [f32; 3])>, String> {
+        let mut bounds = Vec::new();
+        for &id in ids {
+            let handle = self.by_name.get(id).ok_or_else(|| format!("Missing navigation body: {id}"))?;
+            for &part in self.bodies[*handle].colliders() {
+                let collider = &self.colliders[part];
+                if collider.is_sensor() || !collider.is_enabled() {
+                    continue;
+                }
+                // Read the body directly, including moves before the next physics step.
+                let pose = self.bodies[*handle].position() * collider.position_wrt_parent().unwrap();
+                if let Some(compound) = collider.shape().as_compound() {
+                    for (local, shape) in compound.shapes() {
+                        let aabb = shape.compute_aabb(&(pose * local));
+                        bounds.push((aabb.mins.into(), aabb.maxs.into()));
+                    }
+                } else {
+                    let aabb = collider.shape().compute_aabb(&pose);
+                    bounds.push((aabb.mins.into(), aabb.maxs.into()));
+                }
+            }
+        }
+        Ok(bounds)
+    }
+
     fn refresh_query(&mut self) {
         if self.query_dirty {
             self.bodies

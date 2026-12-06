@@ -367,3 +367,50 @@ fn lift_links_require_a_solid_kinematic_platform_in_the_scene() {
     scene["entities"] = json!([{"id":"lift","body":{"kind":"kinematic"}}]);
     Scene::parse(&scene.to_string()).unwrap();
 }
+
+#[cfg(feature = "physics")]
+#[test]
+fn live_blockers_track_rotation_ignore_sensors_and_replace_atomically() {
+    let mut r = runtime(floor(9, 3), json!([
+        {"id":"gate","position":[4,1,1],"scale":[0.2,2,4],"body":{"kind":"kinematic"}},
+        {"id":"trigger","position":[2,1,1],"scale":[0.2,2,4],"body":{"kind":"fixed","sensor":true}}
+    ]));
+    let w = &mut r.world;
+    let route = |w: &World| w.navigation().unwrap().find_path([0.,0.,1.], [8.,0.,1.], NavProfile::default());
+    assert!(w.sync_navigation_bodies(&["gate","trigger"]).unwrap());
+    assert!(route(w).is_none());
+    let revision = w.navigation().unwrap().revision();
+    assert!(!w.sync_navigation_bodies(&["trigger","gate","gate"]).unwrap());
+    assert!(w.sync_navigation_bodies(&["missing"]).is_err());
+    assert_eq!(w.navigation().unwrap().revision(), revision);
+    assert!(route(w).is_none());
+    let q = std::f32::consts::FRAC_1_SQRT_2;
+    w.set_rotation("gate", [0.,q,0.,q]);
+    assert!(w.sync_navigation_bodies(&["gate","trigger"]).unwrap());
+    assert!(route(w).unwrap().iter().any(|p| (p[2]-1.).abs() > 0.5));
+    w.remove("gate");
+    assert!(w.sync_navigation_bodies(&["trigger"]).unwrap());
+    assert!(route(w).unwrap().iter().all(|p| p[2] == 1.));
+}
+
+#[cfg(feature = "physics")]
+#[test]
+fn unrelated_motion_preserves_progress_and_compound_gaps_stay_open() {
+    let mut r = runtime(floor(10, 7), json!([
+        {"id":"walker","position":[1,0,3]},
+        {"id":"frame","position":[5,1,3],"body":{"kind":"kinematic","colliders":[
+            {"shape":"box","position":[0,0,-2],"size":[0.4,2,3]},
+            {"shape":"box","position":[0,0,2],"size":[0.4,2,3]}
+        ]}}
+    ]));
+    let mut agent = NavAgent::new(NavProfile::default(),0.);
+    agent.set_target([8.,0.,3.]);
+    for i in 0..180 {
+        r.world.set_position("frame",[5.+i as f32*0.001,1.,3.]);
+        assert!(r.world.sync_navigation_bodies(&["frame"]).unwrap());
+        agent.advance(&mut r.world,"walker",3.,1./60.);
+    }
+    assert_eq!(agent.status(),NavStatus::Arrived);
+    assert_eq!(agent.replans(),1);
+    assert!(r.world.sync_navigation_bodies(&[]).unwrap());
+}

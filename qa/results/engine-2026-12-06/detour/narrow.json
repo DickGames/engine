@@ -1,0 +1,144 @@
+{
+  "passed": true,
+  "tick": 265,
+  "frames": [
+    {
+      "index": 0,
+      "tick": 45,
+      "path": "narrow-0.png"
+    },
+    {
+      "index": 1,
+      "tick": 265,
+      "path": "narrow-1.png"
+    }
+  ],
+  "steps": [
+    {
+      "ticks": 45,
+      "capture": true,
+      "checks": [
+        {
+          "path": [
+            "hud",
+            "message"
+          ],
+          "equals": "Unreachable"
+        },
+        {
+          "entity": "player",
+          "path": [
+            "position",
+            "0"
+          ],
+          "min": -1.01,
+          "max": -0.99
+        }
+      ]
+    },
+    {
+      "ticks": 220,
+      "capture": true,
+      "checks": [
+        {
+          "path": [
+            "hud",
+            "message"
+          ],
+          "equals": "Arrived"
+        },
+        {
+          "entity": "player",
+          "path": [
+            "position",
+            "0"
+          ],
+          "min": 4.99,
+          "max": 5.01
+        },
+        {
+          "entity": "player",
+          "path": [
+            "position",
+            "2"
+          ],
+          "min": -0.01,
+          "max": 0.01
+        },
+        {
+          "path": [
+            "hud",
+            "values",
+            "unsupported"
+          ],
+          "equals": 0
+        },
+        {
+          "path": [
+            "hud",
+            "values",
+            "sideways"
+          ],
+          "max": 0.52
+        },
+        {
+          "path": [
+            "hud",
+            "score"
+          ],
+          "min": 2,
+          "max": 25
+        }
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "index": 0,
+      "tick": 45,
+      "player": [
+        -1,
+        0.7080000042915344,
+        0
+      ],
+      "gate": [
+        2,
+        1,
+        0
+      ],
+      "status": "Unreachable",
+      "plans": 1,
+      "sideways": 0,
+      "unsupported": 0
+    },
+    {
+      "index": 1,
+      "tick": 265,
+      "player": [
+        4.999982833862305,
+        0.7139999270439148,
+        -0.0000022310596250463277
+      ],
+      "gate": [
+        2,
+        1,
+        4
+      ],
+      "status": "Arrived",
+      "plans": 10,
+      "sideways": 0.25006306171417236,
+      "unsupported": 0
+    }
+  ],
+  "environment": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ]
+  }
+}
