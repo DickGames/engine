@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::sync::{Arc, Weak};
 use wgpu::util::DeviceExt;
 mod clusters;
+mod fixture;
 #[cfg(feature = "baking")]
 mod refinement;
 #[cfg(feature = "baking")]
