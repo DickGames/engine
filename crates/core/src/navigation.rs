@@ -326,6 +326,9 @@ impl Navigation {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    pub fn has_obstacle(&self, id: &str) -> bool {
+        self.obstacles.iter().any(|o| o.id == id)
+    }
     pub fn set_obstacle_enabled(&mut self, id: &str, enabled: bool) -> bool {
         let Some(ob) = self.obstacles.iter_mut().find(|o| o.id == id) else {
             return false;

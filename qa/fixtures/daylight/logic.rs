@@ -1,5 +1,5 @@
 use engine_core::{
-    actions::{catalog, ActionEvent, ActionState},
+    actions::{ActionEvent, ActionState, Effect},
     Contact, GameLogic, Input, World, DT,
 };
 
@@ -10,6 +10,31 @@ pub struct Blank {
 }
 
 impl GameLogic for Blank {
+    const SAVE_VERSION: u32 = 2;
+    fn migrate_save(
+        from: u32,
+        state: engine_core::SaveValue,
+    ) -> Result<engine_core::SaveValue, String> {
+        use engine_core::SaveValue as V;
+        if from != 1 {
+            return Err("Unknown daylight save".into());
+        }
+        let old = state
+            .as_array()
+            .filter(|v| v.len() == 2)
+            .ok_or("Invalid old checkpoint")?;
+        let mut actions = ActionState::default().checkpoint();
+        if !old[1].is_null() {
+            let mut hold = V::Object(Default::default());
+            hold["actor"] = "player".into();
+            hold["object"] = old[1].clone();
+            hold["action"] = "sit".into();
+            hold["slot"] = "seat".into();
+            actions["holds"] = V::Array(vec![hold]);
+        }
+        Ok(V::Array(vec![old[0].clone(), actions]))
+    }
+
     fn save_state(&self, w: &World) -> Result<engine_core::SaveValue, String> {
         use engine_core::SaveValue;
         let origin = self
@@ -17,8 +42,10 @@ impl GameLogic for Blank {
             .map(|(_, p)| p)
             .or_else(|| w.position("player"))
             .ok_or("Missing player")?;
-        let chair = self.actions.snapshot().next().map(|p| p.object.clone());
-        Ok(SaveValue::Array(vec![origin.to_vec().into(), chair.into()]))
+        Ok(SaveValue::Array(vec![
+            origin.to_vec().into(),
+            self.actions.checkpoint(),
+        ]))
     }
 
     fn load_state(&mut self, w: &mut World, state: engine_core::SaveValue) -> Result<(), String> {
@@ -40,13 +67,12 @@ impl GameLogic for Blank {
         if !w.set_position("player", origin) {
             return Err("Missing player".into());
         }
-        if !values[1].is_null() {
-            let id = values[1].as_str().ok_or("Invalid chair")?;
-            let ActionEvent::Started(hold) =
-                self.actions.perform(w, "player", id, "sit", |_, _| true)?
-            else {
-                return Err("Chair no longer supports sitting".into());
-            };
+        self.actions
+            .restore(w, values[1].clone(), |_, actor, _, name, _| {
+                actor == "player" && name == "sit"
+            })?;
+        if let Some(hold) = self.actions.snapshot().next() {
+            let id = &hold.object;
             self.seated = Some((hold.generation, origin));
             w.set_position("player", hold.position);
             w.hud.message = format!("Seated at {id}");
@@ -75,22 +101,13 @@ impl GameLogic for Blank {
         if !interact {
             return;
         }
-        let mut choices = Vec::new();
-        for e in w.iter() {
-            let Ok(actions) = catalog(w, &e.id) else {
-                continue;
-            };
-            let Some(sit) = actions.get("sit") else {
-                continue;
-            };
-            let Ok(target) = ActionState::approach(w, &e.id, sit) else {
-                continue;
-            };
-            let distance = (0..3).map(|i| (target[i] - p[i]).powi(2)).sum::<f32>();
-            choices.push((distance, e.id.clone()));
-        }
-        choices.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        for (_, id) in choices {
+        let Ok(choices) = self.actions.choices(w, "player", |_, name, a| {
+            name == "sit" && matches!(a.effect, Effect::Hold { .. })
+        }) else {
+            return;
+        };
+        for choice in choices {
+            let id = choice.object;
             if let Ok(ActionEvent::Started(hold)) =
                 self.actions.perform(w, "player", &id, "sit", |_, _| true)
             {

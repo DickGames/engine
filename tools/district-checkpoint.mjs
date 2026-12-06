@@ -29,6 +29,20 @@ try {
     return engine.state().hud.message;
   });
   assert.equal(old,"Seated at indoor/seat");
+  const migrated=await page.evaluate(async()=>{
+    const key=Object.keys(localStorage).find(k=>k.endsWith(":held"));
+    const legacy=JSON.parse(localStorage[key]);
+    legacy.version=1;
+    legacy.state=[legacy.state[0],"indoor/seat"];
+    localStorage[key.slice(0,-4)+"legacy"]=JSON.stringify(legacy);
+    await engine.load("legacy");
+    const message=engine.state().hud.message;
+    engine.save("migrated");
+    engine.command("interact");
+    engine.step(1/60,{});
+    return {message,after:engine.state().hud.message,version:JSON.parse(localStorage[key.slice(0,-4)+"migrated"]).version};
+  });
+  assert.deepEqual(migrated,{message:old,after:"Standing",version:2});
   const spec=JSON.parse(await readFile(join(project,"districts.json")));
   spec.revision++;
   spec.districts[0].scene="renamed/cafe.json";
@@ -72,7 +86,9 @@ try {
   const {held,updated}=restored.records;
   assert.notEqual(held.scene,updated.scene);
   assert.notEqual(held.districtRelease.manifest,updated.districtRelease.manifest);
-  assert.deepEqual(held.state,updated.state);
+  assert.deepEqual(held.state[0],updated.state[0]);
+  assert.deepEqual(held.state[1].holds,updated.state[1].holds);
+  assert.ok(BigInt(updated.state[1].generation)>BigInt(held.state[1].generation));
   const archive=join(dist,"districts/objects",held.districtRelease.manifest);
   const bytes=await readFile(archive);
   bytes[0]^=1;
@@ -82,7 +98,7 @@ try {
   const current=await page.evaluate(()=>JSON.parse(localStorage[Object.keys(localStorage).find(k=>k.endsWith(":afterfailure"))]));
   assert.equal(current.districtRelease.id,"terrace");
   assert.equal(current.districtRelease.manifest,updated.districtRelease.manifest);
-  console.log("PASS seated checkpoint, archived release, renamed scene migration, relative travel, corrupt model and archive rollback");
+  console.log("PASS v1 seat migration, UI release, fresh generation, seated checkpoint, archived release, renamed scene migration, relative travel, corrupt model and archive rollback");
 } finally {
   await browser?.close();
   await site?.stop();

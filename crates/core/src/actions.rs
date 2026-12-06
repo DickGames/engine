@@ -65,7 +65,34 @@ pub enum ActionEvent {
     },
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Checkpoint {
+    version: u32,
+    // Decimal text survives a round trip through browser JSON.
+    generation: String,
+    holds: Vec<SavedHold>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedHold {
+    actor: String,
+    object: String,
+    action: String,
+    slot: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Choice {
+    pub object: String,
+    pub action: String,
+    pub approach: V3,
+    pub distance: f32,
+}
+
 struct Active {
+    action: String,
     actor: EntityKey,
     object: EntityKey,
     value: Occupation,
@@ -106,6 +133,19 @@ pub fn catalog(world: &World, object: &str) -> Result<BTreeMap<String, ObjectAct
 }
 
 impl ActionState {
+    /// Keep this watermark outside rewindable saves when replacing a live world.
+    pub fn last_generation(&self) -> u64 {
+        self.next
+    }
+
+    /// Seed a fresh host from its last issued generation, including released holds.
+    pub fn after_generation(last: u64) -> Self {
+        Self {
+            next: last,
+            ..Self::default()
+        }
+    }
+
     pub fn snapshot(&self) -> impl Iterator<Item = &Occupation> {
         self.active.values().map(|a| &a.value)
     }
@@ -144,6 +184,226 @@ impl ActionState {
         )?
         .to_array())
     }
+    fn prepare_hold(
+        &self,
+        world: &World,
+        actor: &str,
+        object: &str,
+        action: &ObjectAction,
+    ) -> Result<Occupation, String> {
+        let Effect::Hold {
+            slot,
+            anchor,
+            pose,
+            yaw,
+        } = &action.effect
+        else {
+            return Err("Expected a hold".into());
+        };
+        if slot.is_empty() || pose.is_empty() || !yaw.is_finite() {
+            return Err("Invalid hold".into());
+        }
+        let matrix = transform(world, object)?;
+        let position = point(matrix.transform_point3(point(*anchor)?).to_array())?.to_array();
+        let facing = matrix.transform_vector3(Vec3::new(yaw.sin(), 0., yaw.cos()));
+        if !facing.is_finite() || facing.x.hypot(facing.z) < 1e-6 {
+            return Err("Invalid hold orientation".into());
+        }
+        let generation = self
+            .next
+            .checked_add(1)
+            .ok_or("Action generation exhausted")?;
+        Ok(Occupation {
+            generation,
+            actor: actor.into(),
+            object: object.into(),
+            slot: slot.clone(),
+            pose: pose.clone(),
+            position,
+            yaw: facing.x.atan2(facing.z),
+        })
+    }
+    fn acquire(
+        &mut self,
+        world: &World,
+        actor: &str,
+        object: &str,
+        name: &str,
+        action: &ObjectAction,
+    ) -> Result<Occupation, String> {
+        let value = self.prepare_hold(world, actor, object, action)?;
+        self.next = value.generation;
+        self.active.insert(
+            actor.into(),
+            Active {
+                action: name.into(),
+                actor: world.key(actor).unwrap(),
+                object: world.key(object).unwrap(),
+                value: value.clone(),
+            },
+        );
+        Ok(value)
+    }
+
+    fn available(
+        &self,
+        world: &World,
+        actor: &str,
+        object: &str,
+        action: &ObjectAction,
+    ) -> Result<(Vec3, f32), String> {
+        if actor == object || self.active.contains_key(actor) {
+            return Err("Actor unavailable".into());
+        }
+        let origin = point(
+            transform(world, actor)?
+                .transform_point3(Vec3::ZERO)
+                .to_array(),
+        )?;
+        let approach = point(Self::approach(world, object, action)?)?;
+        let distance = origin.distance(approach);
+        if !action.reach.is_finite() || action.reach <= 0. || distance > action.reach {
+            return Err("Outside interaction range".into());
+        }
+        match &action.effect {
+            Effect::Hold { slot, .. }
+                if self
+                    .snapshot()
+                    .any(|v| v.object == object && v.slot == *slot) =>
+            {
+                return Err("Slot occupied".into())
+            }
+            Effect::Move { destination } | Effect::Door { destination, .. } => {
+                point(*destination)?;
+                if world.get(object).unwrap().parent.is_some() {
+                    return Err("Move requires a root entity".into());
+                }
+                if let Effect::Door {
+                    obstacle: Some(id), ..
+                } = &action.effect
+                {
+                    if !world.navigation().is_some_and(|n| n.has_obstacle(id)) {
+                        return Err("Unknown navigation obstacle".into());
+                    }
+                }
+                for held in self.snapshot() {
+                    let mut node = world.get(&held.object);
+                    while let Some(entity) = node {
+                        if entity.id == object {
+                            return Err("Object occupied".into());
+                        }
+                        node = entity.parent.as_deref().and_then(|id| world.get(id));
+                    }
+                }
+            }
+            Effect::Signal { name } if name.is_empty() => return Err("Empty signal".into()),
+            _ => {}
+        }
+        Ok((approach, distance))
+    }
+
+    /// Presentation hints only. Recheck authorization when performing the command.
+    pub fn choices(
+        &self,
+        world: &World,
+        actor: &str,
+        mut allow: impl FnMut(&str, &str, &ObjectAction) -> bool,
+    ) -> Result<Vec<Choice>, String> {
+        transform(world, actor)?;
+        let mut choices = Vec::new();
+        for e in world.iter() {
+            for (name, action) in catalog(world, &e.id)? {
+                if !allow(&e.id, &name, &action) {
+                    continue;
+                }
+                if let Ok((at, distance)) = self.available(world, actor, &e.id, &action) {
+                    if matches!(action.effect, Effect::Hold { .. })
+                        && self.prepare_hold(world, actor, &e.id, &action).is_err()
+                    {
+                        continue;
+                    }
+                    choices.push(Choice {
+                        object: e.id.clone(),
+                        action: name,
+                        approach: at.to_array(),
+                        distance,
+                    });
+                }
+            }
+        }
+        choices.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+                .then(a.action.cmp(&b.action))
+        });
+        Ok(choices)
+    }
+
+    /// Save stable IDs and intent only. Reconcile despawns before taking this snapshot.
+    pub fn checkpoint(&self) -> crate::SaveValue {
+        serde_json::to_value(Checkpoint {
+            version: 1,
+            generation: self.next.to_string(),
+            holds: self
+                .active
+                .values()
+                .map(|a| SavedHold {
+                    actor: a.value.actor.clone(),
+                    object: a.value.object.clone(),
+                    action: a.action.clone(),
+                    slot: a.value.slot.clone(),
+                })
+                .collect(),
+        })
+        .expect("serializable action checkpoint")
+    }
+
+    /// Restore after actor origins and object transforms. Validate the entire set
+    /// before publishing any event. The host still fences older session epochs.
+    pub fn restore(
+        &mut self,
+        world: &mut World,
+        data: crate::SaveValue,
+        mut allow: impl FnMut(&World, &str, &str, &str, &ObjectAction) -> bool,
+    ) -> Result<Vec<ActionEvent>, String> {
+        let saved: Checkpoint = serde_json::from_value(data).map_err(|e| e.to_string())?;
+        if saved.version != 1 {
+            return Err("Unsupported action checkpoint".into());
+        }
+        let high = saved
+            .generation
+            .parse::<u64>()
+            .map_err(|_| "Invalid action generation")?;
+        let mut staged = Self {
+            next: self.next.max(high),
+            ..Self::default()
+        };
+        for h in saved.holds {
+            let action = catalog(world, &h.object)?
+                .remove(&h.action)
+                .ok_or("Missing saved action")?;
+            if !matches!(&action.effect, Effect::Hold { slot, .. } if slot == &h.slot)
+                || !allow(world, &h.actor, &h.object, &h.action, &action)
+            {
+                return Err("Saved action unavailable".into());
+            }
+            staged.available(world, &h.actor, &h.object, &action)?;
+            staged.acquire(world, &h.actor, &h.object, &h.action, &action)?;
+        }
+        let events: Vec<_> = self
+            .snapshot()
+            .cloned()
+            .map(ActionEvent::Ended)
+            .chain(staged.snapshot().cloned().map(ActionEvent::Started))
+            .collect();
+        *self = staged;
+        for event in &events {
+            world.emit_signal(event.clone())
+        }
+        Ok(events)
+    }
+
     /// The host checks rights, line of sight and destination clearance against
     /// authoritative data inside the same world update. Never trust client poses.
     pub fn perform(
@@ -161,21 +421,7 @@ impl ActionState {
         if actor == object || !allow(world, &action) {
             return Err("Action denied".into());
         }
-        let origin = point(
-            transform(world, actor)?
-                .transform_point3(Vec3::ZERO)
-                .to_array(),
-        )?;
-        let approach = point(Self::approach(world, object, &action)?)?;
-        if !action.reach.is_finite()
-            || action.reach <= 0.
-            || origin.distance(approach) > action.reach
-        {
-            return Err("Outside interaction range".into());
-        }
-        if self.active.contains_key(actor) {
-            return Err("Release current action first".into());
-        }
+        let approach = self.available(world, actor, object, &action)?.0;
         let applied = |effect: String, position| ActionEvent::Applied {
             actor: actor.into(),
             object: object.into(),
@@ -184,59 +430,10 @@ impl ActionState {
             position,
         };
         let event = match &action.effect {
-            Effect::Hold {
-                slot,
-                anchor,
-                pose,
-                yaw,
-            } => {
-                if slot.is_empty() || pose.is_empty() || !yaw.is_finite() {
-                    return Err("Invalid hold".into());
-                }
-                if self
-                    .snapshot()
-                    .any(|v| v.object == object && v.slot == *slot)
-                {
-                    return Err("Slot occupied".into());
-                }
-                let matrix = transform(world, object)?;
-                let position =
-                    point(matrix.transform_point3(point(*anchor)?).to_array())?.to_array();
-                let facing = matrix.transform_vector3(Vec3::new(yaw.sin(), 0., yaw.cos()));
-                if facing.x.hypot(facing.z) < 1e-6 {
-                    return Err("Invalid hold orientation".into());
-                }
-                self.next = self
-                    .next
-                    .checked_add(1)
-                    .ok_or("Action generation exhausted")?;
-                let value = Occupation {
-                    generation: self.next,
-                    actor: actor.into(),
-                    object: object.into(),
-                    slot: slot.clone(),
-                    pose: pose.clone(),
-                    position,
-                    yaw: facing.x.atan2(facing.z),
-                };
-                self.active.insert(
-                    actor.into(),
-                    Active {
-                        actor: world.key(actor).unwrap(),
-                        object: world.key(object).unwrap(),
-                        value: value.clone(),
-                    },
-                );
-                ActionEvent::Started(value)
+            Effect::Hold { .. } => {
+                ActionEvent::Started(self.acquire(world, actor, object, name, &action)?)
             }
             Effect::Move { destination } | Effect::Door { destination, .. } => {
-                point(*destination)?;
-                if world.get(object).unwrap().parent.is_some() {
-                    return Err("Move requires a root entity".into());
-                }
-                if self.snapshot().any(|v| v.object == object) {
-                    return Err("Object occupied".into());
-                }
                 let effect = if let Effect::Door { open, obstacle, .. } = &action.effect {
                     if let Some(id) = obstacle {
                         if !world
@@ -324,5 +521,100 @@ mod tests {
             .perform(&mut w, "a", "door", "bad", |_, _| true)
             .is_err());
         assert_eq!(w.position("door"), Some([1., 0., 0.]));
+    }
+    #[test]
+    fn restore_rechecks_policy_conflicts_and_current_transforms_atomically() {
+        let mut w = setup();
+        let mut a = ActionState::default();
+        a.perform(&mut w, "a", "chair", "sit", |_, _| true).unwrap();
+        let old = a.snapshot().next().unwrap().clone();
+        let saved = a.checkpoint();
+        let mut conflict = saved.clone();
+        let mut other = conflict["holds"][0].clone();
+        other["actor"] = "b".into();
+        conflict["holds"].as_array_mut().unwrap().push(other);
+        assert!(a.restore(&mut w, conflict, |_, _, _, _, _| true).is_err());
+        assert!(a
+            .restore(&mut w, saved.clone(), |_, _, _, _, _| false)
+            .is_err());
+        assert_eq!(a.checkpoint(), saved);
+        w.set_position("chair", [9., 0., 0.]);
+        assert!(a
+            .restore(&mut w, saved.clone(), |_, _, _, _, _| true)
+            .is_err());
+        w.set_position("chair", [1., 0., 0.]);
+        let events = a
+            .restore(&mut w, saved.clone(), |_, _, _, _, _| true)
+            .unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [ActionEvent::Ended(_), ActionEvent::Started(_)]
+        ));
+        assert_eq!(a.snapshot().next().unwrap().position, [1., 0.5, 0.]);
+        assert!(a.cancel(&mut w, "a", old.generation).is_none());
+        let newer = a.snapshot().next().unwrap().generation;
+        a.restore(&mut w, saved, |_, _, _, _, _| true).unwrap();
+        assert!(a.cancel(&mut w, "a", newer).is_none());
+    }
+
+    #[test]
+    fn choices_follow_slots_and_protect_occupied_prefab_ancestors() {
+        let mut w = setup();
+        let mut root = crate::Entity::new("bench");
+        root.components.insert(
+            "actions".into(),
+            serde_json::json!({"move":{"reach":3,"effect":{"kind":"move","destination":[2,0,0]}}}),
+        );
+        w.spawn(root).unwrap();
+        let mut child = w.get("chair").unwrap().clone();
+        child.id = "bench/seat".into();
+        child.parent = Some("bench".into());
+        w.spawn(child).unwrap();
+        let mut a = ActionState::default();
+        let list = |a: &ActionState, w: &World| {
+            a.choices(w, "b", |_, _, _| true)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.action)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(list(&a, &w), ["move", "sit", "sit", "open"]);
+        a.perform(&mut w, "a", "bench/seat", "sit", |_, _| true)
+            .unwrap();
+        assert_eq!(list(&a, &w), ["sit", "open"]);
+        assert!(a
+            .perform(&mut w, "b", "bench", "move", |_, _| true)
+            .is_err());
+        w.remove("a");
+        assert_eq!(a.reconcile(&mut w).len(), 1);
+        a.perform(&mut w, "b", "bench", "move", |_, _| true)
+            .unwrap();
+        assert_eq!(w.position("bench"), Some([2., 0., 0.]));
+    }
+    #[test]
+    fn rewind_into_new_world_fences_even_released_generations() {
+        let mut w = setup();
+        let mut old = ActionState::after_generation(1 << 54);
+        old.perform(&mut w, "a", "chair", "sit", |_, _| true)
+            .unwrap();
+        let checkpoint = old.checkpoint();
+        assert_eq!(checkpoint["generation"], "18014398509481985");
+        old.cancel(&mut w, "a", old.last_generation()).unwrap();
+        old.perform(&mut w, "a", "chair", "sit", |_, _| true)
+            .unwrap();
+        let stale = old.last_generation();
+        old.cancel(&mut w, "a", stale).unwrap();
+        let mut replacement = ActionState::after_generation(old.last_generation());
+        let mut fresh = setup();
+        let mut changed = checkpoint.clone();
+        changed["holds"][0]["slot"] = "different".into();
+        assert!(replacement
+            .restore(&mut fresh, changed, |_, _, _, _, _| true)
+            .is_err());
+        replacement
+            .restore(&mut fresh, checkpoint, |_, _, _, _, _| true)
+            .unwrap();
+        assert!(replacement.last_generation() > stale);
+        assert!(replacement.cancel(&mut fresh, "a", stale).is_none());
     }
 }
