@@ -32,11 +32,11 @@ pub struct Gait {
 }
 impl Gait {
     pub fn stride(run: f32) -> f32 {
-        1. + 1.08 * run
+        1. + 0.90 * run
     }
     /// Match vertical body travel to the two support phases of each stride.
     pub fn running_sink(phase: f32, run: f32) -> f32 {
-        Self::lowering(run) - run * 0.045 * (1. - (2. * (phase - 0.48)).cos())
+        Self::lowering(run) - run * 0.016 * (1. - (2. * (phase - 1.04)).cos())
     }
     pub fn lowering(run: f32) -> f32 {
         0.085 + 0.045 * run
@@ -410,10 +410,13 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             let ankle_point = a + axis * d;
             let lower_rot =
                 Quat::from_rotation_arc(lower.normalize(), (ankle_point - knee_point).normalize());
+            // Roll the toe during recovery, returning flat before contact.
+            let foot = Quat::from_axis_angle(Vec3::new(cos, 0., -sin),
+                weight * lift * (0.12 + 0.34 * run));
             for (i, q, shift) in [
                 (hip, upper_rot, a - upper_rot * a),
                 (knee, lower_rot, knee_point - lower_rot * b),
-                (ankle, Quat::IDENTITY, ankle_point - c),
+                (ankle, foot, ankle_point - foot * c),
             ] {
                 palette[i] = Transform {
                     rotation: q.to_array(),
