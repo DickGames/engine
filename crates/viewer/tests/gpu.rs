@@ -150,8 +150,17 @@ fn physics_debug_draws_geometry_contacts_and_sweeps() {
         [255, 255, 0],
         [255, 0, 255],
     ] {
+        // A one-pixel line can cover only part of every pixel under MSAA.
+        // Demand strong channel separation over the neutral background.
+        let multisampled = std::env::var("ENGINE_MSAA").as_deref() == Ok("4");
+        let visible = pixels.pixels().filter(|p| {
+            if !multisampled { return p.0 == color; }
+            let low = (0..3).filter(|&i| color[i] == 0).map(|i| p[i]).max().unwrap();
+            let high = (0..3).filter(|&i| color[i] == 255).map(|i| p[i]).min().unwrap();
+            high >= 220 && high.saturating_sub(low) >= 70
+        }).count();
         assert!(
-            pixels.pixels().filter(|p| p.0 == color).count() >= 4,
+            visible >= 4,
             "expected visible physics diagnostics with color {color:?}"
         );
     }

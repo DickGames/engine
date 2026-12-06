@@ -193,6 +193,8 @@ pub struct Renderer {
     asset_input_total: u64,
     asset_geometry_texture_total: u64,
     depth: TextureView,
+    samples: u32,
+    multisampled: Option<TextureView>,
     width: u32,
     height: u32,
 }
@@ -242,19 +244,19 @@ fn bind_block(device: &Device, layout: &BindGroupLayout, buffer: &Buffer) -> Bin
         }],
     })
 }
-fn depth(device: &Device, width: u32, height: u32) -> TextureView {
+fn attachment(device: &Device, width: u32, height: u32, format: TextureFormat, samples:u32) -> TextureView {
     device
         .create_texture(&TextureDescriptor {
-            label: Some("Scene depth"),
+            label: Some("Scene attachment"),
             size: Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: samples,
             dimension: TextureDimension::D2,
-            format: TextureFormat::Depth24Plus,
+            format,
             usage: TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         })
@@ -320,6 +322,11 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<Self, String> {
+        Self::with_samples(instance,surface,width,height,1).await
+    }
+    /// Request four coverage samples for the forward pass. Shadows stay single-sampled.
+    pub async fn with_samples(instance:&Instance,surface:Option<&Surface<'_>>,width:u32,height:u32,requested:u32)->Result<Self,String>{
+        if !matches!(requested,1|4){return Err("Expected 1 or 4 samples".into())}
         let engine_embedded::gpu::GraphicsDevice {
             adapter,
             device,
@@ -332,6 +339,11 @@ impl Renderer {
         )
         .await?;
         let backend = format!("{:?}", adapter.get_info().backend);
+        let flags=|f:TextureFormat| if adapter.get_info().backend==Backend::BrowserWebGpu {
+            f.guaranteed_format_features(device.features()).flags
+        }else{adapter.get_texture_format_features(f).flags};
+        let samples=if requested==4 && flags(format).contains(TextureFormatFeatureFlags::MULTISAMPLE_X4 | TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+            && flags(TextureFormat::Depth24Plus).contains(TextureFormatFeatureFlags::MULTISAMPLE_X4){4}else{1};
         device.push_error_scope(ErrorFilter::Validation);
         let camera_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("Scene"),
@@ -407,7 +419,7 @@ impl Renderer {
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
-                    multisample: Default::default(),
+                    multisample: MultisampleState {count:samples,..Default::default()},
                     multiview: None,
                     cache: None,
                 }));
@@ -436,7 +448,8 @@ impl Renderer {
             false,
         );
         let (width, height) = (width.max(1), height.max(1));
-        let ds = depth(&device, width, height);
+        let ds = attachment(&device,width,height,TextureFormat::Depth24Plus,samples);
+        let multisampled=(samples>1).then(||attachment(&device,width,height,format,samples));
         let buf = instances(&device, 1);
         // sRGB attachments convert linear clear values in hardware. A plain
         // UNORM canvas receives the encoded display values used by our fragment shader.
@@ -487,7 +500,7 @@ impl Renderer {
             upload_bytes: 0,
             asset_input_total: 0,
             asset_geometry_texture_total: 0,
-            depth: ds,
+            depth: ds, samples, multisampled,
             width,
             height,
         };
@@ -650,6 +663,7 @@ impl Renderer {
         let ib: u64 = meshes.clone().map(|m| m.i.size()).sum();
         let textures: u64 = 4 + self.models.values().map(|m| m.texture_bytes).sum::<u64>();
         serde_json::json!({"backend":self.backend,"width":self.width,"height":self.height,
+            "samples":self.samples,"extraAttachmentBytesEstimate":if self.samples>1 {self.width as u64*self.height as u64*4*(2*self.samples as u64-1)}else{0},
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
@@ -664,7 +678,7 @@ impl Renderer {
     ) -> Result<(), String> {
         if let Some(snapshot) = snapshot {
             self.debug_lines.update(
-                snapshot, &self.device, &self.queue, self.format, &self.camera_layout,
+                snapshot, &self.device, &self.queue, self.format, self.samples, &self.camera_layout,
             )
         } else {
             self.clear_physics_debug();
@@ -685,7 +699,8 @@ impl Renderer {
         let lim = self.device.limits().max_texture_dimension_2d;
         let (w, h) = (w.clamp(1, lim), h.clamp(1, lim));
         if (w, h) != (self.width, self.height) {
-            self.depth = depth(&self.device, w, h);
+            self.depth = attachment(&self.device,w,h,TextureFormat::Depth24Plus,self.samples);
+            self.multisampled=(self.samples>1).then(||attachment(&self.device,w,h,self.format,self.samples));
             self.width = w;
             self.height = h;
         }
@@ -1015,12 +1030,12 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("Forward scene"),
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view,
+                    view:self.multisampled.as_ref().unwrap_or(view),
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target:self.multisampled.as_ref().map(|_|view),
                     ops: Operations {
                         load: LoadOp::Clear(self.clear_color),
-                        store: StoreOp::Store,
+                        store: if self.samples>1 {StoreOp::Discard}else{StoreOp::Store},
                     },
                 })],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {

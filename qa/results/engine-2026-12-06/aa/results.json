@@ -1,0 +1,61 @@
+{
+  "browser": "158.0.8127.108",
+  "results": [
+    {
+      "renderer": "webgl2",
+      "samples": 1,
+      "width": 640,
+      "height": 360,
+      "extraBytes": 0,
+      "meanSecondDifference": 0.12798724646621568,
+      "largeFraction": 0.001165836352657005,
+      "meanMotion": 0.08032644282108632,
+      "stepCpuP95Ms": 0.800000011920929,
+      "gpuP95Ms": 2.470249,
+      "gpuSamples": 100,
+      "backendMeanRgbDifference": null
+    },
+    {
+      "renderer": "webgl2",
+      "samples": 4,
+      "width": 640,
+      "height": 360,
+      "extraBytes": 6451200,
+      "meanSecondDifference": 0.09182999784423822,
+      "largeFraction": 0.00010945048309178744,
+      "meanMotion": 0.07542873713849248,
+      "stepCpuP95Ms": 1.300000011920929,
+      "gpuP95Ms": 2.593624,
+      "gpuSamples": 100,
+      "backendMeanRgbDifference": null
+    },
+    {
+      "renderer": "webgpu",
+      "samples": 1,
+      "width": 640,
+      "height": 360,
+      "extraBytes": 0,
+      "meanSecondDifference": 0.12768081435438802,
+      "largeFraction": 0.001165836352657005,
+      "meanMotion": 0.08012206267475507,
+      "stepCpuP95Ms": 0.800000011920929,
+      "gpuP95Ms": null,
+      "gpuSamples": 0,
+      "backendMeanRgbDifference": 0.010405092592592593
+    },
+    {
+      "renderer": "webgpu",
+      "samples": 4,
+      "width": 640,
+      "height": 360,
+      "extraBytes": 6451200,
+      "meanSecondDifference": 0.08900249292957034,
+      "largeFraction": 0.000034344806763285024,
+      "meanMotion": 0.07510899324312015,
+      "stepCpuP95Ms": 1.2000000476837158,
+      "gpuP95Ms": null,
+      "gpuSamples": 0,
+      "backendMeanRgbDifference": 0.060876736111111114
+    }
+  ]
+}

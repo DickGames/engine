@@ -725,9 +725,11 @@ export async function startGame(canvas, sceneURL, options = {}) {
       });
       profile.setMode(options.quality ?? "auto");
     }
+    const samples=options.samples ?? Number(new URLSearchParams(location.search).get("samples") ?? 1);
+    if (![1,4].includes(samples)) throw Error("Expected samples 1 or 4");
     if (!(options.forceWebGL ?? profile?.forceWebGL) && navigator.gpu) {
       try {
-        viewer = await Viewer.create(canvas, false);
+        viewer = await Viewer.createSampled(canvas, false,samples);
       } catch {
         const next = canvas.cloneNode(false);
         canvas.replaceWith(next);
@@ -735,7 +737,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       }
     }
     if (!viewer) {
-      viewer = await Viewer.create(canvas, true);
+      viewer = await Viewer.createSampled(canvas, true,samples);
       if (timeline) gpu=gpuTimer(canvas.getContext("webgl2"));
     }
     viewer.set_incremental_uploads(options.incrementalUploads !== false);

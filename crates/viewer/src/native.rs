@@ -209,6 +209,14 @@ pub fn capture(
     capture_with_debug(frame_json, assets, out, width, height, time, None)
 }
 
+fn requested_samples() -> Result<u32, String> {
+    match std::env::var("ENGINE_MSAA").as_deref() {
+        Ok("4") => Ok(4),
+        Ok("1") | Err(std::env::VarError::NotPresent) => Ok(1),
+        _ => Err("ENGINE_MSAA must be 1 or 4".into()),
+    }
+}
+
 /// Offscreen capture of a simulation frame with the same diagnostics as the window.
 pub fn capture_with_debug(
     frame_json: &str,
@@ -222,7 +230,7 @@ pub fn capture_with_debug(
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
         return Err("Capture size must be between 1 and 8192".into());
     }
-    let mut r = pollster::block_on(Renderer::new(&instance(), None, width, height))?;
+    let mut r = pollster::block_on(Renderer::with_samples(&instance(), None, width, height, requested_samples()?))?;
     r.set_physics_debug(snapshot)?;
     let assets = canonical_dir(assets)?;
     let frame = Assets::default().load_frame(&mut r, &assets, &assets, frame_json)?;
@@ -317,7 +325,7 @@ impl<G: GameLogic> Host<G> {
         let i = instance();
         let s = i.create_surface(w.clone()).map_err(|e| e.to_string())?;
         let size = w.inner_size();
-        let r = pollster::block_on(Renderer::new(&i, Some(&s), size.width, size.height))?;
+        let r = pollster::block_on(Renderer::with_samples(&i, Some(&s), size.width, size.height, requested_samples()?))?;
         r.configure(&s);
         match self.settings_slots().and_then(|slots| crate::native_input::Bindings::load(&slots)) {
             Ok(bindings) => self.bindings = bindings,

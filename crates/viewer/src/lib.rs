@@ -27,6 +27,10 @@ mod web {
             canvas: HtmlCanvasElement,
             force_webgl: bool,
         ) -> Result<Viewer, JsValue> {
+            Self::create_sampled(canvas,force_webgl,1).await
+        }
+        #[wasm_bindgen(js_name=createSampled)]
+        pub async fn create_sampled(canvas:HtmlCanvasElement,force_webgl:bool,samples:u32)->Result<Viewer,JsValue>{
             console_error_panic_hook::set_once();
             let (w, h) = (canvas.width(), canvas.height());
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -40,7 +44,7 @@ mod web {
             let surface = instance
                 .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
                 .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let render = Renderer::new(&instance, Some(&surface), w, h)
+            let render = Renderer::with_samples(&instance, Some(&surface), w, h,samples)
                 .await
                 .map_err(|e| JsValue::from_str(&e))?;
             render.configure(&surface);

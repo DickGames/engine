@@ -25,7 +25,7 @@ impl PhysicsLines {
         snapshot: &PhysicsDebugSnapshot,
         device: &Device,
         queue: &Queue,
-        format: TextureFormat,
+        format: TextureFormat, samples:u32,
         camera: &BindGroupLayout,
     ) -> Result<(), String> {
         self.vertices.clear();
@@ -120,7 +120,7 @@ impl PhysicsLines {
             return Err("Physics debug geometry exceeds GPU buffer limits".into());
         }
         self.pipeline
-            .get_or_insert_with(|| pipeline(device, format, camera));
+            .get_or_insert_with(|| pipeline(device, format, samples, camera));
         if self
             .buffer
             .as_ref()
@@ -173,7 +173,7 @@ fn arc(line: &mut impl FnMut(Vec3, Vec3), center: Vec3, u: Vec3, v: Vec3, segmen
     }
 }
 
-fn pipeline(device: &Device, format: TextureFormat, camera: &BindGroupLayout) -> RenderPipeline {
+fn pipeline(device: &Device, format: TextureFormat, samples:u32, camera: &BindGroupLayout) -> RenderPipeline {
     let module = device.create_shader_module(include_wgsl!("physics_lines.wgsl"));
     let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some("Physics diagnostics"),
@@ -210,7 +210,7 @@ fn pipeline(device: &Device, format: TextureFormat, camera: &BindGroupLayout) ->
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: Default::default(),
+        multisample: MultisampleState {count:samples,..Default::default()},
         multiview: None,
         cache: None,
     })
