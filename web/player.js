@@ -41,7 +41,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   let graphicsState="ready", graphicsEpoch=0, restores=0, recoveryError=null;
   let reflections=options.reflections!==false, lightmap=options.lightmap!==false,
     incremental=options.incrementalUploads!==false, smoothing=!!options.poseSmoothing, crowd;
-  let poseContacts,posePoints,contactLead=0;
+  let poseContacts,posePoints,reaches,contactLead=0;
   const samples=options.samples ?? Number(new URLSearchParams(location.search).get("samples") ?? 1);
   function configureViewer(){
     viewer.set_reflections(reflections);
@@ -49,6 +49,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     viewer.set_incremental_uploads(incremental);
     if(smoothing)viewer.set_pose_smoothing(true);
     if(crowd)viewer.set_crowd(...crowd);
+    if(reaches)viewer.set_reaches(reaches);
     if(posePoints)viewer.set_pose_points(posePoints);
     if(contactLead)viewer.set_pose_contact_lead(contactLead);
     if(poseContacts)viewer.set_pose_contacts(poseContacts);
@@ -969,6 +970,11 @@ export async function startGame(canvas, sceneURL, options = {}) {
             .filter(([id])=>Object.hasOwn(next,id)&&old[id]?.group===next[id]?.group)));
         }
         crowd=args;
+      },
+      setReaches(chains) {
+        const json=JSON.stringify(chains);
+        viewer.set_reaches(json);
+        reaches=json;
       },
       setPosePoints(points) {
         const json=JSON.stringify(points);

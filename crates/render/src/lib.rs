@@ -2,6 +2,8 @@
 pub mod asset;
 mod crowd_quality;
 mod pose_points;
+mod reach;
+pub use reach::Reach;
 pub use pose_points::PosePoint;
 mod model_cost;
 mod compact_vertices;
@@ -196,6 +198,7 @@ pub struct Renderer {
     exposure: engine_embedded::environment::Exposure,
     crowd: crowd_quality::CrowdQuality,
     points:pose_points::Points,
+    reaches:reach::Reaches,
     palette_cache: Vec<Vec<Palette>>,
     palette_upload_bytes: usize,
     pose_scratch: asset::PoseScratch,
@@ -527,6 +530,7 @@ impl Renderer {
             shadow,
             crowd: Default::default(),
             points:Default::default(),
+            reaches:Default::default(),
             palette_cache: Vec::new(),
             palette_upload_bytes: 0,
             pose_scratch: Default::default(),
@@ -730,6 +734,7 @@ impl Renderer {
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
+            "appliedReaches":self.reaches.applied,"skippedReaches":self.reaches.skipped,
             "approachSamples":self.crowd.approach_samples,"contactSamples":self.crowd.contact_samples,"sampledActors":self.crowd.sampled,"reusedActors":self.crowd.reused,
             "shadowActors":if self.shadow.enabled {self.crowd.shadowed}else{0},
             "poseCacheBytes":self.crowd.bytes(),"paletteUploadBytes":self.palette_upload_bytes,
@@ -751,6 +756,7 @@ impl Renderer {
     pub fn clear_physics_debug(&mut self) {
         self.debug_lines = Default::default();
     }
+    pub fn set_reaches(&mut self,chains:HashMap<String,Vec<Reach>>)->Result<(),String>{self.reaches.replace(chains)}
     pub fn set_pose_points(&mut self,points:HashMap<String,PosePoint>)->Result<(),String>{self.points.replace(points)}
     pub fn pose_points(&self)->Option<&HashMap<String,Option<[f32;3]>>>{self.points.read()}
     /// Replace contact windows in render seconds. A window covers the entire outfit.
@@ -834,6 +840,7 @@ impl Renderer {
     }
     pub fn draw(&mut self, view: &TextureView, frame: &Frame, time: f32) -> Result<(), String> {
         self.points.begin();
+        self.reaches.begin(&frame.entities);
         let cam = &frame.camera;
         let eye = Vec3::from(cam.eye);
         let target = Vec3::from(cam.target);
@@ -949,6 +956,7 @@ impl Renderer {
                     &mut self.pose_scratch,&e.id,key,sk,e.animation.as_deref(),
                     &e.animation_layers,time,eye.distance(Vec3::from(e.position)),
                 )?;
+                let poses=self.reaches.apply(&e.id,world,sk,poses);
                 self.points.record(&e.id,world,Some((poses,&sk.order)));
                 for &i in &sk.order {
                     let node = sk.nodes[i];

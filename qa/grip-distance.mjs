@@ -143,7 +143,150 @@ try {
         v.free();
         runs.push({ mode, distances: hits.map((p) => p.metres), samples });
       }
+      // Move a rotated handle independently of the animation. Alternate
+      // entity order, track the displayed joints and check actual pixels.
+      const canvas = document.querySelector("canvas");
+      const v = await Viewer.create(canvas, backend === "webgl2");
+      if (v.backend() !== (backend === "webgl2" ? "Gl" : "BrowserWebGpu"))
+        throw Error("Wrong backend");
+      v.install_glb("actor", bytes);
+      v.set_crowd(JSON.stringify({ actor: false }), 1, 2, 0.1, 24, 10, false);
+      v.set_pose_smoothing(true);
+      const actor = {
+        id: "actor",
+        asset: "actor",
+        position: origin,
+        animation_layers: [{ clip: "Wave", weight: 1, looping: true, time: 0 }],
+      };
+      const handle = {
+        id: "handle",
+        shape: "box",
+        scale: [0.04, 0.04, 0.1],
+        rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
+        color: [0, 1, 0, 1],
+        position: [0, 0, 0],
+      };
+      const scene = {
+        camera: { eye: [0, 1, 6], target: [0, 1, 0], ortho_height: 2 },
+        lighting: { shadows: false },
+        entities: [actor, handle],
+      };
+      const draw = (t) => {
+        v.render(JSON.stringify(scene), t);
+        return JSON.parse(v.pose_points());
+      };
+      const chain = {
+        upper: node - 1,
+        lower: node,
+        tip: offset,
+        target: "handle",
+        offset: [0, 0, 0.5],
+        pole: [0, -1, 1],
+      };
+      v.set_pose_points(
+        JSON.stringify({
+          shoulder: { entity: "actor", node: node - 1 },
+          elbow: { entity: "actor", node },
+          hand: { entity: "actor", node, offset },
+          grip: { entity: "handle", offset: chain.offset },
+        }),
+      );
+      const distance = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]));
+      const initial = draw(0),
+        base = initial.shoulder;
+      const lengths = [
+        distance(base, initial.elbow),
+        distance(initial.elbow, initial.hand),
+      ];
+      const set = (enabled) =>
+        v.set_reaches(JSON.stringify(enabled ? { actor: [chain] } : {}));
+      const ctx = document
+        .createElement("canvas")
+        .getContext("2d", { willReadFrequently: true });
+      ctx.canvas.width = ctx.canvas.height = 320;
+      const pixels = () => {
+        ctx.drawImage(canvas, 0, 0);
+        return ctx.getImageData(0, 0, 320, 320).data;
+      };
+      const tracking = {
+        frames: 180,
+        maxError: 0,
+        maxLengthChange: 0,
+        lengths,
+        reused: 0,
+        samples: [],
+      };
+      set(true);
+      for (let i = 0; i < tracking.frames; i++) {
+        const t = i / 60;
+        actor.animation_layers[0].time = t;
+        scene.entities.reverse();
+        handle.position = [
+          base[0] + 0.18 + 0.045 * Math.sin(5 * t),
+          base[1] + 0.09 * Math.cos(4 * t),
+          base[2] + 0.13 * Math.sin(3 * t),
+        ];
+        const p = draw(t),
+          stats = JSON.parse(v.stats());
+        if (stats.appliedReaches !== 1 || stats.skippedReaches !== 0)
+          throw Error("Chain skipped");
+        tracking.reused += stats.reusedActors;
+        tracking.maxError = Math.max(
+          tracking.maxError,
+          distance(p.hand, p.grip),
+        );
+        tracking.maxLengthChange = Math.max(
+          tracking.maxLengthChange,
+          Math.abs(distance(p.shoulder, p.elbow) - lengths[0]),
+          Math.abs(distance(p.elbow, p.hand) - lengths[1]),
+        );
+        if (i % 30 === 0) tracking.samples.push({ frame: i, ...p });
+      }
+      if (
+        !tracking.reused ||
+        tracking.maxError > 1e-5 ||
+        tracking.maxLengthChange > 1e-5
+      )
+        throw Error(JSON.stringify(tracking));
+      const time = 179 / 60,
+        corrected = pixels();
+      set(false);
+      const released = draw(time),
+        plain = pixels();
+      tracking.changedPixels = 0;
+      for (let i = 0; i < plain.length; i += 4)
+        if (
+          Math.abs(plain[i] - corrected[i]) +
+            Math.abs(plain[i + 1] - corrected[i + 1]) +
+            Math.abs(plain[i + 2] - corrected[i + 2]) >
+          9
+        )
+          tracking.changedPixels++;
+      if (
+        tracking.changedPixels < 20 ||
+        distance(released.hand, released.grip) < 0.01
+      )
+        throw Error("Release did not restore the source pose");
+      set(true);
+      handle.visible = false;
+      if (
+        distance(draw(time).hand, released.hand) > 1e-5 ||
+        JSON.parse(v.stats()).skippedReaches !== 1
+      )
+        throw Error("Hidden target retained");
+      handle.visible = true;
+      handle.position = [base[0] + 1, base[1], base[2]];
+      const far = draw(time);
+      tracking.unreachableGap = distance(far.hand, far.grip);
+      if (
+        Math.abs(distance(far.shoulder, far.hand) - lengths[0] - lengths[1]) >
+          1e-5 ||
+        tracking.unreachableGap < 0.5
+      )
+        throw Error("Unreachable target stretched the arm");
+      v.free();
       return {
+        tracking,
         backend,
         browser: navigator.userAgent,
         node,

@@ -17,13 +17,29 @@ try {
       engine.setCrowd({ ada: false, lev: false }, { near: 0.1, far: 0.2 });
       engine.setPoseSmoothing(true);
       engine.setPoseContactLead(2);
-      engine.setPosePoints({hand:{entity:"ada",node:9,offset:[0,-.2,0]}});
+      engine.setReaches({
+        ada: [
+          {
+            upper: 8,
+            lower: 9,
+            tip: [0, -0.2, 0],
+            target: "lev",
+            pole: [0, -1, 1],
+          },
+        ],
+      });
+      engine.setPosePoints({
+        hand: { entity: "ada", node: 9, offset: [0, -0.2, 0] },
+      });
       engine.setPoseContacts({ ada: [[0, 10]] });
     });
     const count = () =>
       page.evaluate(() => {
         engine.step(1 / 60, {});
-        if(!engine.posePoints()?.hand?.every(Number.isFinite))throw Error("Missing tracked hand");
+        if (!engine.posePoints()?.hand?.every(Number.isFinite))
+          throw Error("Missing tracked hand");
+        if (engine.stats().graphics.appliedReaches !== 1)
+          throw Error("Missing reach");
         return engine.stats().graphics.contactSamples;
       });
     async function restore() {

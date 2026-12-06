@@ -165,6 +165,10 @@ mod web {
                 near,far,hysteresis,middle_hz,far_hz,far_shadows,
             }).map_err(|e|JsValue::from_str(&e))
         }
+        pub fn set_reaches(&mut self,json:&str)->Result<(),JsValue>{
+            let chains=serde_json::from_str(json).map_err(|e|JsValue::from_str(&e.to_string()))?;
+            self.render.set_reaches(chains).map_err(|e|JsValue::from_str(&e))
+        }
         pub fn set_pose_points(&mut self,json:&str)->Result<(),JsValue>{
             let points=serde_json::from_str(json).map_err(|e|JsValue::from_str(&e.to_string()))?;
             self.render.set_pose_points(points).map_err(|e|JsValue::from_str(&e))
