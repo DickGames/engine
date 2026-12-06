@@ -37,6 +37,17 @@ export async function startGame(canvas, sceneURL, options = {}) {
     raf = 0,
     stopped = false,
     frame;
+  let graphicsState="ready", graphicsEpoch=0, restores=0, recoveryError=null;
+  let reflections=options.reflections!==false, lightmap=options.lightmap!==false,
+    incremental=options.incrementalUploads!==false, crowd;
+  const samples=options.samples ?? Number(new URLSearchParams(location.search).get("samples") ?? 1);
+  function configureViewer(){
+    viewer.set_reflections(reflections);
+    viewer.set_lightmap_enabled(lightmap);
+    viewer.set_incremental_uploads(incremental);
+    if(crowd)viewer.set_crowd(...crowd);
+    if(inspectionCamera)viewer.inspection_camera(JSON.stringify(inspectionCamera));
+  }
   let debugEnabled = options.physicsDebug === true;
   let debugTick = -1, debugPacket, debugPanel;
   let lastInterpolate = false;
@@ -380,6 +391,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   let transition, installing=Promise.resolve();
   function beginTransition() {
     if (stopped) throw Error("Game is closed");
+    if(graphicsState!=="ready")throw Error("Graphics unavailable");
     transition?.abort();
     transition=new AbortController();
     return transition.signal;
@@ -574,6 +586,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     return frame;
   }
   function present() {
+    if(graphicsState!=="ready")return;
     lowInstances = 0;
     if (!frame.entities.some((e) => e.asset)) {
       selections.clear();
@@ -695,7 +708,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   }
   function step(dt, input = {}, interpolate = false) {
     if (stopped) throw new Error("Game is closed");
-    if (changing) return frame;
+    if (changing || graphicsState!=="ready") return frame;
     if(timeline)traceFrame++;
     const context=timeline && tracePoint();
     const simulated=timeline?.begin("simulation",context);
@@ -733,7 +746,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   let lastCamera;
   function loop(now) {
     if (stopped) return;
-    if (!paused && !document.hidden) {
+    if (graphicsState==="ready" && !paused && !document.hidden) {
       step(previous === null ? 0 : Math.min(0.1, (now - previous) / 1000), input.sample(activeGamepad()), true);
       if (profile && !changing) {
         const camera = frame.camera;
@@ -748,6 +761,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     raf = requestAnimationFrame(loop);
   }
   function resize() {
+    if(graphicsState!=="ready" || stopped)return;
     const rect = canvas.getBoundingClientRect();
     const maxDpr = options.maxPixelRatio || 2;
     const dpr = devicePixelRatio || 1;
@@ -761,11 +775,85 @@ export async function startGame(canvas, sceneURL, options = {}) {
       if (frame) draw();
     }
   }
+  let webgl=false, watchingDevice=false, recovery, detachDevice;
+  function watchDevice(){
+    if(webgl)return;
+    const device=canvas.getContext("webgpu")?.getConfiguration?.()?.device;
+    watchingDevice=!!device;
+    if(!device)return;
+    detachDevice?.();
+    let detach;
+    const detached=new Promise(resolve=>{detach=resolve});
+    detachDevice=detach;
+    const owner=viewer;
+    Promise.race([device.lost,detached]).then(info=>{
+      if(!info||stopped||owner!==viewer)return;
+      invalidateGraphics();
+      void restoreGraphics();
+    });
+  }
+  function invalidateGraphics(){
+    graphicsState="lost";
+    graphicsEpoch++;
+    recovery?.abort();
+    generation++;
+    transition?.abort();
+    for(const request of requests.values())request.abort();
+    loaded.clear();
+    installed.clear();
+    failed.clear();
+    appliedAssets.clear();
+    gpu?.dispose();
+    gpu=undefined;
+    previous=null;
+    input.clear();
+    profile?.pause();
+  }
+  let rebuilding=Promise.resolve();
+  function restoreGraphics(){
+    const epoch=graphicsEpoch;
+    const signal=(recovery=new AbortController()).signal;
+    const current=()=>!stopped && epoch===graphicsEpoch;
+    graphicsState="restoring";
+    recoveryError=null;
+    rebuilding=rebuilding.then(async()=>{
+      await installing;
+      if(!current())return;
+      const replacement=await Viewer.create_profiled(canvas,webgl,samples,!!timeline);
+      if(!current()){replacement.free();return}
+      const old=viewer;
+      viewer=replacement;
+      old.free();
+      if(webgl && timeline)gpu=gpuTimer(canvas.getContext("webgl2"));
+      watchDevice();
+      configureViewer();
+      synchronize(game,lastInterpolate,true);
+      for(const href of pinned){
+        await ensureAsset(href);
+        if(!current())return;
+      }
+      await preload(frame,sceneAddress,selections,traceDistrict,groups,undefined,signal);
+      if(!current())return;
+      graphicsState="ready";
+      resize();
+      present();
+      previous=null;
+      restores++;
+    }).catch(error=>{
+      if(!current())return;
+      graphicsState="failed";
+      recoveryError=String(error);
+      console.error("Graphics recovery failed",error);
+    });
+    return rebuilding;
+  }
   let stopDiagnostics;
   function dispose() {
     stopDiagnostics?.();
     if (stopped) return;
     stopped = true;
+    detachDevice?.();
+    recovery?.abort();
     transition?.abort();
     cancelAnimationFrame(raf);
     observer?.disconnect();
@@ -792,7 +880,6 @@ export async function startGame(canvas, sceneURL, options = {}) {
       });
       profile.setMode(options.quality ?? "auto");
     }
-    const samples=options.samples ?? Number(new URLSearchParams(location.search).get("samples") ?? 1);
     if (![1,4].includes(samples)) throw Error("Expected samples 1 or 4");
     if (!(options.forceWebGL ?? profile?.forceWebGL) && navigator.gpu) {
       try {
@@ -807,9 +894,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       viewer = await Viewer.createSampled(canvas, true,samples);
       if (timeline) gpu=gpuTimer(canvas.getContext("webgl2"));
     }
-    viewer.set_reflections(options.reflections!==false);
-    viewer.set_lightmap_enabled(options.lightmap!==false);
-    viewer.set_incremental_uploads(options.incrementalUploads !== false);
+    configureViewer();
     resize();
     synchronize(game, false, true);
     await preload(frame, sceneAddress, selections);
@@ -824,6 +909,15 @@ export async function startGame(canvas, sceneURL, options = {}) {
     draw();
     canvas.parentElement.addEventListener("pointerdown", audio.unlock, {signal: events.signal});
     window.addEventListener("keydown", audio.unlock, {signal: events.signal});
+    webgl=viewer.backend()==="Gl";
+    watchDevice();
+    if(webgl){
+      canvas.addEventListener("webglcontextlost",event=>{
+        event.preventDefault();
+        invalidateGraphics();
+      },{signal:events.signal});
+      canvas.addEventListener("webglcontextrestored",restoreGraphics,{signal:events.signal});
+    }
     observer = new ResizeObserver(resize);
     observer.observe(canvas);
     window.addEventListener("keydown", (e) => key(e, true), {
@@ -873,8 +967,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
           throw error;
         }
       },
-      setReflections(enabled){viewer.set_reflections(!!enabled);present();},
-      setLightmap(enabled){viewer.set_lightmap_enabled(!!enabled);present();},
+      setReflections(enabled){viewer.set_reflections(reflections=!!enabled);present();},
+      setLightmap(enabled){viewer.set_lightmap_enabled(lightmap=!!enabled);present();},
       setPhysicsDebug,
       characterOnFloor: id => game.character_on_floor?.(id) ?? null,
       physicsDebug: () => debugPacket ? decode(debugPacket) : null,
@@ -889,10 +983,12 @@ export async function startGame(canvas, sceneURL, options = {}) {
         present();
       },
       setCrowd(actors, {near=6,far=18,hysteresis=0.1,middleHz=24,farHz=10,farShadows=false}={}) {
-        viewer.set_crowd(JSON.stringify(actors),near,far,hysteresis,middleHz,farHz,farShadows);
+        const args=[JSON.stringify(actors),near,far,hysteresis,middleHz,farHz,farShadows];
+        viewer.set_crowd(...args);
+        crowd=args;
       },
       setIncrementalUploads(enabled) {
-        viewer.set_incremental_uploads(enabled);
+        viewer.set_incremental_uploads(incremental=!!enabled);
       },
       save,
       load,
@@ -927,6 +1023,12 @@ export async function startGame(canvas, sceneURL, options = {}) {
         if (memoryOnly) return memory;
         const gpuTiming=gpu?.report() ?? JSON.parse(viewer.gpu_report());
         return {...timeline.report(),...memory,gpuTiming,gpuMs:gpuTiming?.samples.at(-1)?.ms ?? null};
+      },
+      graphicsStatus:()=>({state:graphicsState,restores,error:recoveryError,automatic:webgl||watchingDevice}),
+      retryGraphics(){
+        if(stopped || (graphicsState!=="failed" && !(graphicsState==="ready"&&!webgl)))throw Error("Graphics recovery unavailable");
+        invalidateGraphics();
+        return restoreGraphics().then(()=>{if(graphicsState!=="ready")throw Error(recoveryError??"Recovery interrupted")});
       },
       resourceStats: () => JSON.parse(viewer.resource_stats()),
       stats: () => {

@@ -1,0 +1,34 @@
+[
+  {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "tick": 30,
+    "sha256": "0b5559914339f658a94eb5fe1eafa778ab71fa916fa2f01b587921473d014ecd",
+    "cachedRestores": 3,
+    "retriedAfterOutage": true,
+    "cancelledCandidate": true,
+    "cache": {
+      "budget": 1048576,
+      "bytes": 170895,
+      "entries": 2,
+      "hits": 3,
+      "evictions": 0
+    }
+  },
+  {
+    "backend": "BrowserWebGpu",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "tick": 30,
+    "sha256": "2cdc044dcfd1374541b620553e235dae07ac07786190698521ae4d7004745282",
+    "cachedRestores": 3,
+    "retriedAfterOutage": true,
+    "cancelledCandidate": true,
+    "cache": {
+      "budget": 1048576,
+      "bytes": 170895,
+      "entries": 2,
+      "hits": 3,
+      "evictions": 0
+    }
+  }
+]
