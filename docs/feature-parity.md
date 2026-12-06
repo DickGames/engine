@@ -200,3 +200,6 @@ Flight supports buffered takeoff, short edge grace, drops and landing on changin
 
 ### Animated parent for gaze
 Head-only palette sampling inherits the animated ancestor transform before applying gaze, independent of draw order. Native coverage in animation::tests::overlay_fades_back_to_bind_space.
+
+### Two-influence attachments
+animation::parent_influence and BLEND_POSE_WGSL support soft seams between rigid groups. Native coverage checks the influence curve, browser consumers compile the shader.

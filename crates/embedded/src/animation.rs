@@ -667,3 +667,29 @@ mod tests {
         }
     }
 }
+
+/// Secondary rigid influence near a joint. The radius and maximum share are
+/// authored per attachment. None leaves a single-bone vertex unchanged.
+pub fn parent_influence(distance: f32, radius: f32, share: f32) -> f32 {
+    if !distance.is_finite() || !radius.is_finite() || radius <= 0. || !share.is_finite() {
+        return 0.;
+    }
+    let t = (1. - distance.abs() / radius).clamp(0., 1.);
+    share.clamp(0., 1.) * t * t * (3. - 2. * t)
+}
+
+/// Blend two posed positions and normals in the same coordinate space.
+pub const BLEND_POSE_WGSL: &str = r#"
+fn blend_pose(a:mat2x3<f32>, b:mat2x3<f32>, weight:f32)->mat2x3<f32>{
+    let n=mix(a[1],b[1],weight);
+    return mat2x3<f32>(mix(a[0],b[0],weight),n*inverseSqrt(max(dot(n,n),1e-10)));
+}
+"#;
+
+#[test]
+fn secondary_weight_fades_at_attachment_boundary() {
+    assert_eq!(parent_influence(0., 0.1, 0.4), 0.4);
+    assert_eq!(parent_influence(-0.05, 0.1, 0.4), 0.2);
+    assert_eq!(parent_influence(0.12, 0.1, 0.4), 0.);
+    assert_eq!(parent_influence(0., 0., 1.), 0.);
+}
