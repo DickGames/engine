@@ -14,6 +14,7 @@ pub struct Guidance {
     restore: f64,
     last: Option<f64>,
     fade: f32,
+    reveal_until: f64,
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 impl Guidance {
@@ -23,6 +24,14 @@ impl Guidance {
             completed,
             ..Self::default()
         }
+    }
+    /// Keep a hidden shortcut strip reachable while the pointer approaches
+    /// its actual bounds. Hosts retain keyboard focus even at zero opacity.
+    pub fn reveal_strip(&mut self, now: f64, always: bool, distance: f32) -> bool {
+        if distance <= 48. {
+            self.reveal_until = now + 650.;
+        }
+        always || now < self.reveal_until
     }
     pub fn completed(&self) -> u32 {
         self.completed
@@ -96,4 +105,24 @@ mod tests {
         assert_eq!(g.opacity(810., false, true, false), 1.);
         assert_eq!(g.opacity(1400., false, false, true), 1.);
     }
+}
+
+/// Right-aligned auxiliary panel inside the host's usable viewport, in points.
+/// Return left, top, width and height. Text entry stays with the host IME.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn side_panel(width: f32, height: f32, max_width: f32, max_height: f32) -> Vec<f32> {
+    let w = width.min(max_width).max(0.);
+    let h = height.min(max_height).max(0.);
+    vec![width - w, (height - h) / 2., w, h]
+}
+#[test]
+fn strip_and_panel_follow_available_space() {
+    let mut g = Guidance::default();
+    assert!(!g.reveal_strip(1., false, 80.));
+    assert!(g.reveal_strip(10., false, 20.));
+    assert!(g.reveal_strip(500., false, 100.));
+    assert!(!g.reveal_strip(700., false, 100.));
+    assert!(g.reveal_strip(701., true, 100.));
+    assert_eq!(side_panel(360., 610., 430., 640.), [0., 0., 360., 610.]);
+    assert_eq!(side_panel(1200., 800., 430., 640.), [770., 80., 430., 640.]);
 }

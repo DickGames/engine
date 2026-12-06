@@ -21,6 +21,8 @@ pub struct Group {
     #[serde(default)]
     pub opacity: Option<f32>,
     #[serde(default)]
+    pub compact: bool,
+    #[serde(default)]
     pub backdrop: String,
     pub kind: Kind,
     pub anchor: [f32; 2],
@@ -139,7 +141,9 @@ impl Overlay {
                             } else {
                                 width(&p, &i.key, 13.) + 22.
                             };
-                            (26. + icon + key + width(&p, &i.text, 14.)).clamp(48., limit)
+                            (26. + icon + key + width(&p, &i.text, 14.)
+                                - if g.compact { 14. } else { 0. })
+                            .clamp(48., limit)
                         })
                         .collect();
                     let mut x =
@@ -268,7 +272,7 @@ impl Overlay {
                 };
                 let hit = r;
                 let r = if g.kind == Kind::Prompt {
-                    r.shrink2(vec2(0., 5.))
+                    r.shrink2(vec2(0., if g.compact { 8. } else { 5. }))
                 } else {
                     r
                 };
@@ -293,12 +297,12 @@ impl Overlay {
                 let mut tint = fg;
                 match g.kind {
                     Kind::Prompt => {
-                        let mut x = r.left() + 13.;
+                        let mut x = r.left() + if g.compact { 8. } else { 13. };
                         if i.icon > 0 {
                             ic.x = x + 10.;
-                            x += 26.;
+                            x += if g.compact { 22. } else { 26. };
                         }
-                        let mut end = r.right() - 13.;
+                        let mut end = r.right() - if g.compact { 8. } else { 13. };
                         if !i.key.is_empty() {
                             let w = width(&p, &i.key, 13.) + 13.;
                             let k = Rect::from_center_size(pos2(end - w / 2., c.y), vec2(w, 23.));
