@@ -165,6 +165,7 @@ mod web {
                 near,far,hysteresis,middle_hz,far_hz,far_shadows,
             }).map_err(|e|JsValue::from_str(&e))
         }
+        pub fn set_pose_smoothing(&mut self,enabled:bool){self.render.set_pose_smoothing(enabled);}
         pub fn set_incremental_uploads(&mut self, enabled: bool) {
             self.render.set_incremental_uploads(enabled);
         }

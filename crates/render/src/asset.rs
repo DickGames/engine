@@ -110,6 +110,8 @@ pub struct AnimationLayer {
     pub looping: bool,
 }
 
+#[path="asset_tween.rs"]
+pub(crate) mod tween;
 type Trs = (Vec3, Quat, Vec3);
 impl Clip {
     fn sample(&self, time: f32, looping: bool, local: &mut [Trs], touched: &mut [bool]) {
@@ -141,12 +143,14 @@ impl Skeleton {
     pub fn pose(&self, selected: Option<&str>, time: f32) -> Vec<Mat4> {
         let mut scratch = PoseScratch::default();
         scratch.single_pose(self, self.selected(selected), time, true);
+        scratch.finish(self);
         scratch.matrices
     }
 
     pub fn blend_pose(&self, layers: &[AnimationLayer]) -> Result<Vec<Mat4>, String> {
         let mut scratch = PoseScratch::default();
         scratch.blend(self, layers)?;
+        scratch.finish(self);
         Ok(scratch.matrices)
     }
 }
@@ -168,12 +172,24 @@ impl PoseScratch {
         time: f32,
         layers: &[AnimationLayer],
     ) -> Result<&[Mat4], String> {
+        self.sample_local(sk, selected, time, layers)?;
+        self.finish(sk);
+        Ok(&self.matrices)
+    }
+
+    pub(crate) fn sample_local(
+        &mut self,
+        sk: &Skeleton,
+        selected: Option<&str>,
+        time: f32,
+        layers: &[AnimationLayer],
+    ) -> Result<(), String> {
         if layers.is_empty() {
             self.single_pose(sk, sk.selected(selected), time, true);
         } else {
             self.blend(sk, layers)?;
         }
-        Ok(&self.matrices)
+        Ok(())
     }
 
     fn reset(&mut self, sk: &Skeleton) {
@@ -188,7 +204,6 @@ impl PoseScratch {
         if let Some(clip) = clip {
             clip.sample(time, looping, &mut self.local, &mut self.touched);
         }
-        self.finish(sk);
     }
 
     fn blend(&mut self, sk: &Skeleton, layers: &[AnimationLayer]) -> Result<(), String> {
@@ -236,7 +251,6 @@ impl PoseScratch {
         if total == 0. {
             return Err("Animation blend has no contributing clips".into());
         }
-        self.finish(sk);
         Ok(())
     }
 

@@ -61,7 +61,7 @@ export function verifyCost(cost,stats,count){
   throw Error("Model counters disagree with the Surveyor frame");
 }
 
-export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45,split=false}) {
+export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45,split=false,smoothing=false}) {
   if (!populations.includes(count) || !policies.includes(policy) || !["webgl2","webgpu"].includes(backend) ||
       !Number.isInteger(frames) || frames<2 || !Number.isInteger(warmup) || warmup<1)
     throw Error("Invalid crowd benchmark settings");
@@ -81,6 +81,7 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
     if(split)frame.entities.forEach((e,i)=>{
       actors[e.id]={group:"actor-"+Math.floor(i/parts.length),important:actors[e.id]};
     });
+    if(smoothing)viewer.set_pose_smoothing(true);
     viewer.set_crowd(JSON.stringify(actors),10,16,.1,24,10,policy!=="cadence-and-shadows");
     const samples=[];
     let previous,hidden=document.hidden;
@@ -125,7 +126,7 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
     }
     const gl=backend==="webgl2" ? canvas.getContext("webgl2") : null;
     const debug=gl?.getExtension("WEBGL_debug_renderer_info");
-    return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,
+    return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,smoothing,
       renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,
       browser:navigator.userAgent,resolution:[canvas.width,canvas.height],devicePixelRatio,
       interval:summarize(samples.map(s=>s.interval)),submit:summarize(samples.map(s=>s.submit)),

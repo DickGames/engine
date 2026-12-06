@@ -1,4 +1,6 @@
+use crate::asset::tween::Tween;
 use crate::asset::{AnimationLayer, PoseScratch, Skeleton};
+use engine_embedded::pose_quality::Detail;
 use engine_embedded::pose_quality::{PoseClock, PoseProfile};
 use glam::Mat4;
 use std::collections::HashMap;
@@ -6,6 +8,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 struct Cached {
     clock: PoseClock,
+    tween: Option<Box<Tween>>,
     model: String,
     clip: Option<String>,
     layers: Vec<(String, bool)>,
@@ -46,11 +49,18 @@ pub(crate) struct CrowdQuality {
     groups: HashMap<String, Group>,
     cache: HashMap<String, Cached>,
     pub profile: PoseProfile,
+    smoothing: bool,
     pub sampled: usize,
     pub reused: usize,
     pub shadowed: usize,
 }
 impl CrowdQuality {
+    pub fn smooth(&mut self, enabled: bool) {
+        if self.smoothing != enabled {
+            self.cache.clear();
+            self.smoothing = enabled;
+        }
+    }
     pub fn configure(
         &mut self,
         actors: HashMap<String, bool>,
@@ -134,7 +144,10 @@ impl CrowdQuality {
     pub fn bytes(&self) -> usize {
         self.cache
             .values()
-            .map(|c| c.matrices.capacity() * std::mem::size_of::<Mat4>())
+            .map(|c| {
+                c.matrices.capacity() * std::mem::size_of::<Mat4>()
+                    + c.tween.as_ref().map_or(0, |t| t.bytes())
+            })
             .sum()
     }
     pub fn evaluate<'a>(
@@ -163,11 +176,14 @@ impl CrowdQuality {
             }
             None => (id, distance, important, false),
         };
-        if refresh {
+        let changed = !c.matches(key, selected, layers);
+        if refresh || changed {
+            if let Some(t) = &mut c.tween {
+                t.reset()
+            }
             c.clock = PoseClock::default();
         }
-        if !c.matches(key, selected, layers) {
-            c.clock = PoseClock::default();
+        if changed {
             key.clone_into(&mut c.model);
             c.clip = selected.map(str::to_owned);
             c.layers = layers.iter().map(|l| (l.clip.clone(), l.looping)).collect();
@@ -177,13 +193,35 @@ impl CrowdQuality {
         });
         let mut clock = c.clock;
         let decision = clock.advance(self.profile, time.into(), distance, important, phase);
+        let smooth = self.smoothing && decision.detail != Detail::Near;
         if decision.sample {
-            let matrices = scratch.evaluate(sk, selected, time, layers)?;
-            c.matrices.clear();
-            c.matrices.extend_from_slice(matrices);
+            if smooth {
+                scratch.sample_local(sk, selected, time, layers)?;
+            } else {
+                let matrices = scratch.evaluate(sk, selected, time, layers)?;
+                c.tween = None;
+                c.matrices.clear();
+                c.matrices.extend_from_slice(matrices);
+            }
             self.sampled += 1;
         } else {
             self.reused += 1;
+        }
+        if smooth {
+            let hz = if decision.detail == Detail::Far {
+                self.profile.far_hz
+            } else {
+                self.profile.middle_hz
+            };
+            c.tween.get_or_insert_with(Default::default).draw(
+                scratch,
+                sk,
+                time,
+                hz,
+                decision.detail,
+                decision.sample,
+                &mut c.matrices,
+            );
         }
         c.clock = clock;
         self.shadowed += usize::from(decision.shadow);

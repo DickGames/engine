@@ -8,6 +8,7 @@ try{
  const page=await browser.newPage({viewport:{width:375,height:700}});
  await page.goto(process.argv[2]);
  for(const [backend,tier,model] of [["webgl2","all","whole"],["webgpu","10","whole"],["webgl2","10","split"],["webgpu","10","split"]]){
+  await page.locator("#smooth").setChecked(model==="split");
   await page.selectOption("#model",model);
   await page.selectOption("#backend",backend);
   await page.selectOption("#tier",tier);
@@ -18,6 +19,8 @@ try{
   const report=JSON.parse(await readFile(await (await pending).path(),"utf8"));
   assert.equal(report.error,undefined);
   assert.equal(report.split,model==="split");
+  assert.equal(report.smoothing,model==="split");
+  assert.equal(report.raw[0].smoothing,report.smoothing);
   assert.deepEqual(await page.evaluate(()=>window.readCrowdReport().results),report.results);
   assert.match(report.inputs["pkg/game_viewer_bg.wasm"],/^[a-f0-9]{64}$/);
   if(report.split)assert.equal(report.raw[0].outfits.total.models,2);

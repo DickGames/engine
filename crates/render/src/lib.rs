@@ -747,6 +747,7 @@ impl Renderer {
     pub fn clear_physics_debug(&mut self) {
         self.debug_lines = Default::default();
     }
+    pub fn set_pose_smoothing(&mut self,enabled:bool){self.crowd.smooth(enabled);}
     pub fn set_incremental_uploads(&mut self, enabled: bool) {
         self.incremental_uploads = enabled;
     }

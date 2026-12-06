@@ -17,6 +17,8 @@ const hash=async path=>createHash("sha256").update(await readFile(path)).digest(
 const inputs={viewer:await hash(join(dist,"game_viewer_bg.wasm")),model:await hash(join(assets,"surveyor.glb")),
   runner:await hash(join(qa,"crowd-runner.mjs"))};
 const split=process.env.DG_SPLIT_SURVEYOR==="1";
+const smoothing=process.env.DG_SMOOTH_POSES==="1";
+const prefix=backend+(split?"-split":"")+(smoothing?"-smooth":"");
 const extra=new Map();
 if(split){
   const [lower,upper]=splitSurveyor(await readFile(join(assets,"surveyor.glb")));
@@ -50,7 +52,7 @@ try {
   for(const [index,count] of populations.entries()) {
     if(only!==undefined&&count!==Number(only))continue;
     for(const policy of index%2 ? [...policies].reverse() : policies) {
-      const name=[split?backend+"-split":backend,count,policy].join("-");
+      const name=[prefix,count,policy].join("-");
       const page=await browser.newPage({viewport:{width:960,height:540}});
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
@@ -59,7 +61,7 @@ try {
         const report=await page.evaluate(async options=>{
           const {runCrowd}=await import("/runner.mjs");
           return runCrowd(document.querySelector("canvas"),options);
-        },{count,policy,frames,backend,split});
+        },{count,policy,frames,backend,split,smoothing});
         await page.screenshot({path:join(out,name+".png")});
         if(report.hidden || errors.length) throw Error("Invalid run: "+JSON.stringify({hidden:report.hidden,errors}));
         await writeFile(join(out,name+".json"),JSON.stringify({...report,inputs})+"\n");
@@ -72,7 +74,7 @@ try {
         process.exitCode=1;
       } finally {
         await page.close();
-        await writeFile(join(out,backend+(split?"-split":"")+"-summary.json"),JSON.stringify({inputs,control,passed:passedTiers(results),results},null,2)+"\n");
+        await writeFile(join(out,prefix+"-summary.json"),JSON.stringify({inputs,control,passed:passedTiers(results),results},null,2)+"\n");
       }
     }
   }

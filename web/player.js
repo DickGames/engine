@@ -40,12 +40,13 @@ export async function startGame(canvas, sceneURL, options = {}) {
     frame;
   let graphicsState="ready", graphicsEpoch=0, restores=0, recoveryError=null;
   let reflections=options.reflections!==false, lightmap=options.lightmap!==false,
-    incremental=options.incrementalUploads!==false, crowd;
+    incremental=options.incrementalUploads!==false, smoothing=!!options.poseSmoothing, crowd;
   const samples=options.samples ?? Number(new URLSearchParams(location.search).get("samples") ?? 1);
   function configureViewer(){
     viewer.set_reflections(reflections);
     viewer.set_lightmap_enabled(lightmap);
     viewer.set_incremental_uploads(incremental);
+    if(smoothing)viewer.set_pose_smoothing(true);
     if(crowd)viewer.set_crowd(...crowd);
     if(inspectionCamera)viewer.inspection_camera(JSON.stringify(inspectionCamera));
   }
@@ -957,6 +958,9 @@ export async function startGame(canvas, sceneURL, options = {}) {
         const args=[JSON.stringify(actors),near,far,hysteresis,middleHz,farHz,farShadows];
         viewer.set_crowd(...args);
         crowd=args;
+      },
+      setPoseSmoothing(enabled) {
+        viewer.set_pose_smoothing(smoothing=!!enabled);
       },
       setIncrementalUploads(enabled) {
         viewer.set_incremental_uploads(incremental=!!enabled);
