@@ -58,10 +58,10 @@ export function verifyCost(cost,stats,count){
  if(forward.entities!==count||shadow.entities!==stats.shadowActors||
     forward.instances!==stats.visibleInstances||forward.draws+shadow.draws!==stats.drawCalls||
     forward.triangles+shadow.triangles!==stats.triangles||cost.paletteUploadBytes!==stats.paletteUploadBytes)
-  throw Error("Per-model counters disagree with the Surveyor frame");
+  throw Error("Model counters disagree with the Surveyor frame");
 }
 
-export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45}) {
+export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45,split=false}) {
   if (!populations.includes(count) || !policies.includes(policy) || !["webgl2","webgpu"].includes(backend) ||
       !Number.isInteger(frames) || frames<2 || !Number.isInteger(warmup) || warmup<1)
     throw Error("Invalid crowd benchmark settings");
@@ -69,11 +69,18 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
   await init();
   const viewer=await Viewer.create(canvas,backend==="webgl2");
   try {
-    const response=await fetch("/assets/surveyor.glb");
-    if (!response.ok) throw Error("Missing public character");
-    viewer.install_glb("surveyor",new Uint8Array(await response.arrayBuffer()));
+    const parts=split?["lower","upper"]:["surveyor"];
+    for(const part of parts){
+      const response=await fetch(split?"/"+part+".glb":"/assets/surveyor.glb");
+      if (!response.ok) throw Error("Missing public character");
+      viewer.install_glb(part,new Uint8Array(await response.arrayBuffer()));
+    }
     const frame=crowdFrame(count);
-    const actors=Object.fromEntries(frame.entities.map((e,i)=>[e.id,policy==="full" || i===0]));
+    if(split)frame.entities=frame.entities.flatMap(e=>parts.map(asset=>({...structuredClone(e),asset,id:e.id+"-"+asset})));
+    const actors=Object.fromEntries(frame.entities.map((e,i)=>[e.id,policy==="full" || i<parts.length]));
+    if(split)frame.entities.forEach((e,i)=>{
+      actors[e.id]={group:"actor-"+Math.floor(i/parts.length),important:actors[e.id]};
+    });
     viewer.set_crowd(JSON.stringify(actors),10,16,.1,24,10,policy!=="cadence-and-shadows");
     const samples=[];
     let previous,hidden=document.hidden;
@@ -81,7 +88,8 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
       const now=await new Promise(requestAnimationFrame);
       hidden ||= document.hidden;
       const time=(i+warmup)/60;
-      frame.entities.forEach((e,j)=>{
+      frame.entities.forEach((e,index)=>{
+        const j=Math.floor(index/parts.length);
         e.animation_layers[0].time=time+j*.137;
         e.position[1]=.02*Math.sin(time*2+j);
       });
@@ -90,7 +98,9 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
       viewer.render(encoded,time);
       const submit=performance.now()-start;
       const stats=JSON.parse(viewer.stats());
-      if (stats.sampledActors+stats.reusedActors!==count) throw Error("Incomplete actor submission");
+      if (stats.sampledActors+stats.reusedActors!==count*parts.length) throw Error("Incomplete actor part submission");
+      if(split && (stats.sampledActors%2 || stats.reusedActors%2 || stats.shadowActors%2))
+        throw Error("Outfit parts diverged");
       if (policy==="full" && stats.reusedActors) throw Error("Full-rate actor was throttled");
       if (i>=0) samples.push({interval:now-previous,submit,sampled:stats.sampledActors,
         reused:stats.reusedActors,shadowed:stats.shadowActors,paletteBytes:stats.paletteUploadBytes,
@@ -99,15 +109,27 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
     }
     const stats=JSON.parse(viewer.stats());
     const resources=JSON.parse(viewer.resource_stats());
-    verifyCost(resources.models.surveyor.frame,stats,count);
+    let outfits;
+    if(split){
+      const {appearanceCosts}=await import("/appearance-pool.mjs");
+      outfits=appearanceCosts(resources,Array.from({length:count},()=>parts));
+      if(!outfits.complete)throw Error("Missing outfit parts");
+    }
+    verifyCost(outfits?.total??resources.models.surveyor.frame,stats,count*parts.length);
     const visibility=auditVisibility(canvas,viewer,frame,(frames-1+warmup)/60);
+    if(split){
+      // Conservative: both independently recoloured parts must contribute pixels.
+      visibility.partPixels=visibility.pixels;
+      visibility.pixels=Array.from({length:count},(_,i)=>Math.min(...visibility.partPixels.slice(i*2,i*2+2)));
+      visibility.visible=visibility.pixels.filter(n=>n>0).length;
+    }
     const gl=backend==="webgl2" ? canvas.getContext("webgl2") : null;
     const debug=gl?.getExtension("WEBGL_debug_renderer_info");
     return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,
       renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,
       browser:navigator.userAgent,resolution:[canvas.width,canvas.height],devicePixelRatio,
       interval:summarize(samples.map(s=>s.interval)),submit:summarize(samples.map(s=>s.submit)),
-      resources,visibility,stats,samples};
+      resources,outfits,visibility,stats,samples};
   } finally {viewer.free();}
 }
 

@@ -5,6 +5,7 @@ import {join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import {serveRoots} from "./http.mjs";
+import {splitSurveyor} from "./split-surveyor.mjs";
 import {populations,policies,passedTiers} from "./crowd-runner.mjs";
 const {chromium}=createRequire(new URL("../tools/package.json",import.meta.url))("playwright-core");
 const [dist,out,backend="webgl2",rawFrames="240",only]=process.argv.slice(2);
@@ -15,8 +16,20 @@ const assets=resolve(qa,"../examples/switchpost/assets");
 const hash=async path=>createHash("sha256").update(await readFile(path)).digest("hex");
 const inputs={viewer:await hash(join(dist,"game_viewer_bg.wasm")),model:await hash(join(assets,"surveyor.glb")),
   runner:await hash(join(qa,"crowd-runner.mjs"))};
+const split=process.env.DG_SPLIT_SURVEYOR==="1";
+const extra=new Map();
+if(split){
+  const [lower,upper]=splitSurveyor(await readFile(join(assets,"surveyor.glb")));
+  extra.set("/lower.glb",lower);extra.set("/upper.glb",upper);
+  extra.set("/appearance-pool.mjs",await readFile(join(qa,"../web/appearance-pool.mjs")));
+  for(const [key,value] of extra)inputs[key]=createHash("sha256").update(value).digest("hex");
+}
 await mkdir(out,{recursive:true});
 const site=await serveRoots({pkg:resolve(dist),assets},undefined,async(_,res,url)=>{
+  if(extra.has(url.pathname)){
+    res.setHeader("Content-Type",url.pathname.endsWith(".mjs")?"text/javascript":"model/gltf-binary");
+    res.end(extra.get(url.pathname));return true;
+  }
   if(url.pathname==="/runner.mjs"){
     res.setHeader("Content-Type","text/javascript");res.end(await readFile(join(qa,"crowd-runner.mjs")));return true;
   }
@@ -37,7 +50,7 @@ try {
   for(const [index,count] of populations.entries()) {
     if(only!==undefined&&count!==Number(only))continue;
     for(const policy of index%2 ? [...policies].reverse() : policies) {
-      const name=[backend,count,policy].join("-");
+      const name=[split?backend+"-split":backend,count,policy].join("-");
       const page=await browser.newPage({viewport:{width:960,height:540}});
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
@@ -46,20 +59,20 @@ try {
         const report=await page.evaluate(async options=>{
           const {runCrowd}=await import("/runner.mjs");
           return runCrowd(document.querySelector("canvas"),options);
-        },{count,policy,frames,backend});
+        },{count,policy,frames,backend,split});
         await page.screenshot({path:join(out,name+".png")});
         if(report.hidden || errors.length) throw Error("Invalid run: "+JSON.stringify({hidden:report.hidden,errors}));
         await writeFile(join(out,name+".json"),JSON.stringify({...report,inputs})+"\n");
         if(report.backend!==(backend==="webgl2"?"Gl":"BrowserWebGpu"))throw Error("Unexpected renderer "+report.backend);
         results.push({name,count,policy,backend:report.backend,visible:report.visibility.visible,
-          minPixels:Math.min(...report.visibility.pixels),cost:report.resources.models.surveyor.frame,
+          minPixels:Math.min(...report.visibility.pixels),cost:report.outfits?.total??report.resources.models.surveyor.frame,
           interval:report.interval,submit:report.submit});
       } catch(error) {
         results.push({name,error:error.message,errors});
         process.exitCode=1;
       } finally {
         await page.close();
-        await writeFile(join(out,backend+"-summary.json"),JSON.stringify({inputs,control,passed:passedTiers(results),results},null,2)+"\n");
+        await writeFile(join(out,backend+(split?"-split":"")+"-summary.json"),JSON.stringify({inputs,control,passed:passedTiers(results),results},null,2)+"\n");
       }
     }
   }

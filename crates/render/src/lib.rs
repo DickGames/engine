@@ -799,6 +799,10 @@ impl Renderer {
     pub fn set_crowd(&mut self, actors: HashMap<String,bool>, profile:PoseProfile)->Result<(),String>{
         self.crowd.configure(actors,profile)
     }
+    /// Grouped parts use the closest distance, highest priority and one sampling phase.
+    pub fn set_crowd_groups(&mut self, actors:HashMap<String,bool>, groups:HashMap<String,String>,profile:PoseProfile)->Result<(),String>{
+        self.crowd.configure_groups(actors,groups,profile)
+    }
     pub fn set_reflections(&mut self, enabled: bool) {
         self.reflections = enabled;
     }
@@ -851,6 +855,16 @@ impl Renderer {
             self.costs.push(ModelCost::default());
         }
         self.crowd.begin();
+        if self.crowd.grouped() {
+            for e in frame.entities.iter().filter(|e|e.visible) {
+                let key=e.asset.as_deref().or(e.shape.as_deref()).unwrap_or("box");
+                if !self.models.get(key).is_some_and(|m|m.skeleton.is_some())
+                    || Quat::from_array(e.rotation).length_squared()<0.000001
+                    || e.scale.iter().any(|x|x.abs()<1e-10){continue}
+                self.crowd.observe(&e.id,key,e.animation.as_deref(),&e.animation_layers,
+                    eye.distance(Vec3::from(e.position)));
+            }
+        }
         let mut draws = Vec::new();
         let mut bones: Vec<(usize,Vec<Palette>)> = Vec::new();
         for e in frame.entities.iter().filter(|e| e.visible) {

@@ -147,8 +147,21 @@ mod web {
         }
         pub fn set_crowd(&mut self, actors_json:&str, near:f32, far:f32, hysteresis:f32,
             middle_hz:f32, far_hz:f32, far_shadows:bool) -> Result<(),JsValue> {
-            let actors=serde_json::from_str(actors_json).map_err(|e|JsValue::from_str(&e.to_string()))?;
-            self.render.set_crowd(actors,engine_render::PoseProfile {
+            #[derive(serde::Deserialize)]
+            #[serde(untagged)]
+            enum Actor { Single(bool), Part{group:String,important:bool} }
+            use std::collections::HashMap;
+            let input:HashMap<String,Actor>=serde_json::from_str(actors_json).map_err(|e|JsValue::from_str(&e.to_string()))?;
+            let mut actors=HashMap::new();
+            let mut groups=HashMap::new();
+            for (id,actor) in input {
+                let important=match actor {
+                    Actor::Single(value)=>value,
+                    Actor::Part{group,important}=>{groups.insert(id.clone(),group);important}
+                };
+                actors.insert(id,important);
+            }
+            self.render.set_crowd_groups(actors,groups,engine_render::PoseProfile {
                 near,far,hysteresis,middle_hz,far_hz,far_shadows,
             }).map_err(|e|JsValue::from_str(&e))
         }

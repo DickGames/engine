@@ -12,9 +12,36 @@ struct Cached {
     matrices: Vec<Mat4>,
     seen: bool,
 }
+impl Cached {
+    fn matches(&self, key: &str, selected: Option<&str>, layers: &[AnimationLayer]) -> bool {
+        self.model == key
+            && self.clip.as_deref() == selected
+            && self
+                .layers
+                .iter()
+                .map(|(name, looping)| (name.as_str(), *looping))
+                .eq(layers.iter().map(|l| (l.clip.as_str(), l.looping)))
+    }
+}
+struct Group {
+    distance: f32,
+    important: bool,
+    refresh: bool,
+}
+impl Default for Group {
+    fn default() -> Self {
+        Self {
+            distance: f32::INFINITY,
+            important: false,
+            refresh: false,
+        }
+    }
+}
 #[derive(Default)]
 pub(crate) struct CrowdQuality {
     actors: HashMap<String, bool>,
+    membership: HashMap<String, String>,
+    groups: HashMap<String, Group>,
     cache: HashMap<String, Cached>,
     pub profile: PoseProfile,
     pub sampled: usize,
@@ -27,9 +54,30 @@ impl CrowdQuality {
         actors: HashMap<String, bool>,
         profile: PoseProfile,
     ) -> Result<(), String> {
+        self.configure_groups(actors, HashMap::new(), profile)
+    }
+    pub fn configure_groups(
+        &mut self,
+        actors: HashMap<String, bool>,
+        membership: HashMap<String, String>,
+        profile: PoseProfile,
+    ) -> Result<(), String> {
+        if membership
+            .iter()
+            .any(|(id, g)| g.is_empty() || !actors.contains_key(id))
+        {
+            return Err("Invalid crowd membership".into());
+        }
         if !profile.valid() || actors.keys().any(String::is_empty) {
             return Err("Invalid crowd profile or actor ID".into());
         }
+        self.cache
+            .retain(|id, _| self.membership.get(id) == membership.get(id));
+        self.groups = membership
+            .values()
+            .map(|g| (g.clone(), Group::default()))
+            .collect();
+        self.membership = membership;
         self.actors = actors;
         self.profile = profile;
         self.cache.retain(|id, _| self.actors.contains_key(id));
@@ -39,12 +87,41 @@ impl CrowdQuality {
         self.cache.retain(|_, c| c.model != key);
     }
     pub fn begin(&mut self) {
+        for g in self.groups.values_mut() {
+            *g = Group::default();
+        }
         self.sampled = 0;
         self.reused = 0;
         self.shadowed = 0;
         for c in self.cache.values_mut() {
             c.seen = false
         }
+    }
+    pub fn grouped(&self) -> bool {
+        !self.groups.is_empty()
+    }
+    // Resolve priorities before sampling so a late clothing change refreshes
+    // even the parts that precede it in draw order.
+    pub fn observe(
+        &mut self,
+        id: &str,
+        key: &str,
+        selected: Option<&str>,
+        layers: &[AnimationLayer],
+        distance: f32,
+    ) {
+        let Some(name) = self.membership.get(id) else {
+            return;
+        };
+        let g = self.groups.get_mut(name).unwrap();
+        g.distance = g
+            .distance
+            .min(if distance.is_finite() { distance } else { 0. });
+        g.important |= self.actors[id];
+        g.refresh |= !self
+            .cache
+            .get(id)
+            .is_some_and(|c| c.matches(key, selected, layers));
     }
     pub fn finish(&mut self) {
         self.cache.retain(|_, c| c.seen);
@@ -74,20 +151,23 @@ impl CrowdQuality {
         }
         let c = self.cache.get_mut(id).unwrap();
         c.seen = true;
-        if c.model != key
-            || c.clip.as_deref() != selected
-            || !c
-                .layers
-                .iter()
-                .map(|(name, looping)| (name.as_str(), *looping))
-                .eq(layers.iter().map(|l| (l.clip.as_str(), l.looping)))
-        {
+        let (phase_id, distance, important, refresh) = match self.membership.get(id) {
+            Some(name) => {
+                let g = &self.groups[name];
+                (name.as_str(), g.distance, g.important, g.refresh)
+            }
+            None => (id, distance, important, false),
+        };
+        if refresh {
+            c.clock = PoseClock::default();
+        }
+        if !c.matches(key, selected, layers) {
             c.clock = PoseClock::default();
             key.clone_into(&mut c.model);
             c.clip = selected.map(str::to_owned);
             c.layers = layers.iter().map(|l| (l.clip.clone(), l.looping)).collect();
         }
-        let phase = id.bytes().fold(2166136261u32, |h, b| {
+        let phase = phase_id.bytes().fold(2166136261u32, |h, b| {
             (h ^ u32::from(b)).wrapping_mul(16777619)
         });
         let mut clock = c.clock;
@@ -103,5 +183,70 @@ impl CrowdQuality {
         c.clock = clock;
         self.shadowed += usize::from(decision.shadow);
         Ok((&c.matrices, decision.shadow))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(c: &mut CrowdQuality, time: f32, coat: &str, distance: f32) -> (usize, usize, usize) {
+        let sk = Skeleton {
+            nodes: vec![],
+            order: vec![],
+            roots_meshes: vec![],
+            skins: vec![],
+            clips: vec![],
+        };
+        let mut scratch = PoseScratch::default();
+        let parts = [("body", "body", 30.), ("coat", coat, distance)];
+        c.begin();
+        for (id, key, d) in parts {
+            c.observe(id, key, None, &[], d);
+        }
+        for (id, key, d) in parts {
+            c.evaluate(&mut scratch, id, key, &sk, None, &[], time, d)
+                .unwrap();
+        }
+        c.finish();
+        (c.sampled, c.reused, c.shadowed)
+    }
+
+    #[test]
+    fn clothing_and_body_share_cadence_priority_and_refresh() {
+        let mut c = CrowdQuality::default();
+        let actors = HashMap::from([("body".into(), false), ("coat".into(), false)]);
+        let groups = HashMap::from([
+            ("body".into(), "person".into()),
+            ("coat".into(), "person".into()),
+        ]);
+        c.configure_groups(actors.clone(), groups.clone(), PoseProfile::default())
+            .unwrap();
+        assert_eq!(frame(&mut c, 0., "blue", 30.), (2, 0, 0));
+        assert_eq!(frame(&mut c, 0., "blue", 30.), (0, 2, 0));
+        // The changed part is evaluated last. Both must refresh on this very frame.
+        assert_eq!(frame(&mut c, 0., "red", 30.), (2, 0, 0));
+        for i in 1..121 {
+            assert!(matches!(
+                frame(&mut c, i as f32 / 60., "red", 30.),
+                (2, 0, 0) | (0, 2, 0)
+            ));
+        }
+        assert_eq!(frame(&mut c, 2., "red", 1.), (2, 0, 2));
+        let mut priority = actors.clone();
+        priority.insert("coat".into(), true);
+        c.configure_groups(priority, groups, PoseProfile::default())
+            .unwrap();
+        assert_eq!(frame(&mut c, 2., "red", 30.), (2, 0, 2));
+        assert!(c
+            .configure_groups(
+                actors.clone(),
+                HashMap::from([("coat".into(), String::new())]),
+                PoseProfile::default()
+            )
+            .is_err());
+        assert_eq!(frame(&mut c, 2., "red", 30.), (2, 0, 2));
+        c.configure(actors, PoseProfile::default()).unwrap();
+        assert_eq!(frame(&mut c, 2., "red", 1.), (2, 0, 1));
     }
 }

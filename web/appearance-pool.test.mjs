@@ -32,3 +32,24 @@ test('stale completion cannot install after same key and slot reuse',async()=>{
  assert.equal(await next.ready,0)
  assert.deepEqual(installed,[0])
 })
+
+test('compound costs count shared parts once, retain missing keys and separate passes',async()=>{
+ const {appearanceCosts}=await import('./appearance-pool.mjs')
+ const forward={entities:2,draws:1,instances:4,triangles:80}
+ const shadow={entities:1,draws:1,instances:2,triangles:40}
+ const part={vertexBytes:20,indexBytes:10,materialTextureBytes:30,skinJoints:5,
+   frame:{forward,shadow,palettes:2,paletteUploadBytes:128}}
+ const resources={models:{coat:part,shirt:part,unused:part}}
+ const r=appearanceCosts(resources,[['coat','coat','shirt'],['shirt','constructor']])
+ assert.equal(r.actors,2)
+ assert.equal(r.total.models,2)
+ assert.equal(r.total.residentBytes,120)
+ assert.equal(r.shared.residentBytes,60)
+ assert.equal(r.shared.paletteUploadBytes,128)
+ assert.equal(r.total.forward.draws,2)
+ assert.equal(r.total.shadow.triangles,80)
+ assert.deepEqual(r.missing,['constructor'])
+ assert.equal(r.complete,false)
+ assert.equal(appearanceCosts(resources,[]).complete,true)
+ assert.throws(()=>appearanceCosts({models:{coat:{}}},[['coat']]),/counter/)
+})

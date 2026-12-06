@@ -23,3 +23,21 @@ test("tiers exclude hidden actors, slow runs and missing measurements",async()=>
  assert.deepEqual(result.full,{p95Within17ms:1,p95Within34ms:30});
  assert.equal(result.cadence.p95Within17ms,null);
 });
+
+test("two independently skinned Surveyor parts partition the original triangles",async()=>{
+ const {readFile}=await import("node:fs/promises");
+ const {splitSurveyor}=await import("./split-surveyor.mjs");
+ const source=await readFile(new URL("../examples/switchpost/assets/surveyor.glb",import.meta.url));
+ const parts=splitSurveyor(source);
+ function triangles(bytes){
+  assert.equal(bytes.readUInt32LE(8),bytes.length);
+  const end=20+bytes.readUInt32LE(12);
+  const doc=JSON.parse(bytes.subarray(20,end));
+  assert.ok(doc.skins.length&&doc.animations.length);
+  const a=doc.accessors[doc.meshes[0].primitives[0].indices];
+  const start=end+8+(doc.bufferViews[a.bufferView].byteOffset||0)+(a.byteOffset||0);
+  assert.ok(a.count>0&&a.count%3===0);
+  return Array.from({length:a.count/3},(_,i)=>bytes.subarray(start+6*i,start+6*i+6).toString("hex"));
+ }
+ assert.deepEqual(parts.flatMap(triangles).sort(),triangles(source).sort());
+});
