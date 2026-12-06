@@ -12,7 +12,9 @@ pub struct Ramp {
     pub treads: u16,
 }
 
-fn is_zero(n: &u16) -> bool { *n == 0 }
+fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
 
 pub struct WalkSurface<'a> {
     pub bounds: [f32; 4],
@@ -24,6 +26,100 @@ fn contains(b: [f32; 4], [x, z]: [f32; 2]) -> bool {
     x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]
 }
 
+mod indexed;
+pub use indexed::{IndexedRamps, IndexedWalkSurface};
+
+trait Surface {
+    fn permits(&self, p: [f32; 2]) -> bool;
+    fn support(&self, p: [f32; 2], previous_y: f32) -> (f32, Option<&Ramp>);
+}
+
+impl Surface for WalkSurface<'_> {
+    fn permits(&self, p: [f32; 2]) -> bool {
+        WalkSurface::permits(self, p)
+    }
+    fn support(&self, p: [f32; 2], previous_y: f32) -> (f32, Option<&Ramp>) {
+        support(self.ramps.iter(), p, previous_y, self.base_y)
+    }
+}
+
+fn support<'a>(
+    ramps: impl Iterator<Item = &'a Ramp>,
+    p: [f32; 2],
+    previous_y: f32,
+    base: f32,
+) -> (f32, Option<&'a Ramp>) {
+    ramps
+        .filter(|r| contains(r.bounds, p))
+        .map(|r| {
+            let dx = r.end[0] - r.start[0];
+            let dz = r.end[1] - r.start[1];
+            let t = ((p[0] - r.start[0]) * dx + (p[1] - r.start[1]) * dz)
+                / (dx * dx + dz * dz).max(0.000001);
+            let t = t.clamp(0., 1.);
+            let rise = r.end[2] - r.start[2];
+            let h = if r.treads == 0 {
+                r.start[2] + rise * t
+            } else {
+                let uphill = if rise >= 0. { t } else { 1. - t };
+                let tread = (uphill * f32::from(r.treads)).ceil();
+                r.start[2].min(r.end[2]) + rise.abs() * tread / f32::from(r.treads)
+            };
+            (h, Some(r))
+        })
+        .min_by(|a, b| {
+            (a.0 - previous_y)
+                .abs()
+                .total_cmp(&(b.0 - previous_y).abs())
+        })
+        .unwrap_or((base, None))
+}
+
+fn step(
+    surface: &impl Surface,
+    from: [f32; 2],
+    to: [f32; 2],
+    previous_y: f32,
+    step_height: f32,
+    step_width: f32,
+    snap_distance: f32,
+) -> Option<f32> {
+    if !surface.permits(from) || !surface.permits(to) {
+        return None;
+    }
+    let dx = to[0] - from[0];
+    let dz = to[1] - from[1];
+    let len = dx.hypot(dz);
+    if !len.is_finite() || len > 32. {
+        return None;
+    }
+    let steps = (len / 0.1).ceil().max(1.) as u32;
+    let mut prev = previous_y;
+    let mut prior = surface.support(from, previous_y).1;
+    for n in 1..=steps {
+        let t = n as f32 / steps as f32;
+        let point = [from[0] + t * dx, from[1] + t * dz];
+        let (height, support) = surface.support(point, prev);
+        let delta = height - prev;
+        let stairs = support
+            .filter(|r| r.treads > 0)
+            .or(prior.filter(|r| r.treads > 0));
+        let allowed = if let Some(r) = stairs {
+            let depth = (r.end[0] - r.start[0]).hypot(r.end[1] - r.start[1]) / f32::from(r.treads);
+            delta.abs() < 0.001
+                || (depth >= step_width && delta <= step_height && -delta <= snap_distance)
+        } else {
+            delta.abs() <= len / steps as f32 * 1.8 + 0.02
+        };
+        prior = support;
+        if !surface.permits(point) || !allowed {
+            return None;
+        }
+        prev = height;
+    }
+    Some(prev)
+}
+
 impl WalkSurface<'_> {
     pub fn permits(&self, p: [f32; 2]) -> bool {
         contains(self.bounds, p)
@@ -31,32 +127,8 @@ impl WalkSurface<'_> {
             && (self.ramps.is_empty() || self.ramps.iter().any(|r| contains(r.bounds, p)))
     }
 
-    fn support(&self, p: [f32; 2], previous_y: f32) -> (f32, Option<&Ramp>) {
-        self.ramps
-            .iter()
-            .filter(|r| contains(r.bounds, p))
-            .map(|r| {
-                let dx = r.end[0] - r.start[0];
-                let dz = r.end[1] - r.start[1];
-                let t = ((p[0] - r.start[0]) * dx + (p[1] - r.start[1]) * dz)
-                    / (dx * dx + dz * dz).max(0.000001);
-                let t = t.clamp(0., 1.);
-                let rise = r.end[2] - r.start[2];
-                let h = if r.treads == 0 {
-                    r.start[2] + rise * t
-                } else {
-                    let uphill = if rise >= 0. { t } else { 1. - t };
-                    let tread = (uphill * f32::from(r.treads)).ceil();
-                    r.start[2].min(r.end[2]) + rise.abs() * tread / f32::from(r.treads)
-                };
-                (h, Some(r))
-            })
-            .min_by(|a, b| (a.0 - previous_y).abs().total_cmp(&(b.0 - previous_y).abs()))
-            .unwrap_or((self.base_y, None))
-    }
-
     pub fn elevation_near(&self, p: [f32; 2], previous_y: f32) -> f32 {
-        self.support(p, previous_y).0
+        Surface::support(self, p, previous_y).0
     }
 
     pub fn permits_step_from(&self, from: [f32; 2], to: [f32; 2], previous_y: f32) -> Option<f32> {
@@ -64,39 +136,24 @@ impl WalkSurface<'_> {
     }
 
     /// Grounded character movement on an authored walk surface, in metres.
-    pub fn character_step(&self, from: [f32; 2], to: [f32; 2], previous_y: f32,
-                          step_height: f32, step_width: f32, snap_distance: f32) -> Option<f32> {
-        if !self.permits(from) || !self.permits(to) {
-            return None;
-        }
-        let dx = to[0] - from[0];
-        let dz = to[1] - from[1];
-        let len = dx.hypot(dz);
-        if !len.is_finite() || len > 32. {
-            return None;
-        }
-        let steps = (len / 0.1).ceil().max(1.) as u32;
-        let mut prev = previous_y;
-        let mut prior = self.support(from, previous_y).1;
-        for n in 1..=steps {
-            let t = n as f32 / steps as f32;
-            let point = [from[0] + t * dx, from[1] + t * dz];
-            let (height, support) = self.support(point, prev);
-            let delta = height - prev;
-            let stairs = support.filter(|r| r.treads > 0).or(prior.filter(|r| r.treads > 0));
-            let allowed = if let Some(r) = stairs {
-                let depth = (r.end[0]-r.start[0]).hypot(r.end[1]-r.start[1]) / f32::from(r.treads);
-                delta.abs() < 0.001 || (depth >= step_width && delta <= step_height && -delta <= snap_distance)
-            } else {
-                delta.abs() <= len / steps as f32 * 1.8 + 0.02
-            };
-            prior = support;
-            if !self.permits(point) || !allowed {
-                return None;
-            }
-            prev = height;
-        }
-        Some(prev)
+    pub fn character_step(
+        &self,
+        from: [f32; 2],
+        to: [f32; 2],
+        previous_y: f32,
+        step_height: f32,
+        step_width: f32,
+        snap_distance: f32,
+    ) -> Option<f32> {
+        step(
+            self,
+            from,
+            to,
+            previous_y,
+            step_height,
+            step_width,
+            snap_distance,
+        )
     }
 }
 
