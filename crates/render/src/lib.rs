@@ -1,7 +1,8 @@
 //! Shared indexed forward renderer used by browser and native hosts.
 pub mod asset;
-mod lighting;
 mod crowd_quality;
+mod gpu_time;
+mod lighting;
 pub use engine_embedded::pose_quality::PoseProfile;
 mod physics_lines;
 mod shape;
@@ -161,6 +162,7 @@ struct Draw<'a> {
     casts_shadow: bool,
 }
 pub struct Renderer {
+    timer: Option<gpu_time::Timer>,
     pub device: Device,
     pub queue: Queue,
     pub backend: String,
@@ -325,17 +327,36 @@ impl Renderer {
         Self::with_samples(instance,surface,width,height,1).await
     }
     /// Request four coverage samples for the forward pass. Shadows stay single-sampled.
-    pub async fn with_samples(instance:&Instance,surface:Option<&Surface<'_>>,width:u32,height:u32,requested:u32)->Result<Self,String>{
-        if !matches!(requested,1|4){return Err("Expected 1 or 4 samples".into())}
+    pub async fn with_samples(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+        width: u32,
+        height: u32,
+        requested: u32,
+    ) -> Result<Self, String> {
+        Self::profiled(instance, surface, width, height, requested, false).await
+    }
+    pub async fn profiled(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+        width: u32,
+        height: u32,
+        requested: u32,
+        trace: bool,
+    ) -> Result<Self, String> {
+        if !matches!(requested, 1 | 4) {
+            return Err("Expected 1 or 4 samples".into());
+        }
         let engine_embedded::gpu::GraphicsDevice {
             adapter,
             device,
             queue,
             format,
-        } = engine_embedded::gpu::GraphicsDevice::open(
+        } = engine_embedded::gpu::GraphicsDevice::open_profiled(
             instance,
             surface,
             PowerPreference::default(),
+            trace,
         )
         .await?;
         let backend = format!("{:?}", adapter.get_info().backend);
@@ -469,6 +490,7 @@ impl Renderer {
             a: 1.,
         };
         let r = Self {
+            timer: gpu_time::Timer::new(&device, &queue),
             device,
             queue,
             backend,
@@ -655,6 +677,17 @@ impl Renderer {
         }
         serde_json::json!({"models": assets, "instanceCacheCpuCapacityBytes":
             self.instance_cache.capacity() * size_of::<InstanceData>()})
+    }
+    /// Label the next profiled draw so asynchronous results retain their origin.
+    pub fn tag_gpu_frame(&mut self, frame: u32, tick: f64, district: Option<String>) {
+        if let Some(timer) = &mut self.timer {
+            timer.tag(frame, tick, district)
+        }
+    }
+    pub fn gpu_report(&mut self) -> Option<serde_json::Value> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = self.device.poll(PollType::Poll);
+        self.timer.as_mut().map(gpu_time::Timer::report)
     }
     /// API-requested buffer bytes and texture payloads; process and driver overhead are separate.
     pub fn stats(&self) -> serde_json::Value {
@@ -979,6 +1012,10 @@ impl Renderer {
         self.last_draws = 0;
         self.last_instances = draws.iter().filter(|d| d.visible).count();
         self.last_triangles = 0;
+        let timing = self
+            .timer
+            .as_mut()
+            .and_then(|t| t.begin(self.shadow.enabled));
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if self.shadow.enabled {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -992,7 +1029,7 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: timing.map(|_| self.timer.as_ref().unwrap().writes(0)),
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.shadow.pipeline);
@@ -1046,7 +1083,7 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: timing.map(|_| self.timer.as_ref().unwrap().writes(2)),
                 occlusion_query_set: None,
             });
             pass.set_bind_group(0, &self.camera.1, &[]);
@@ -1086,7 +1123,13 @@ impl Renderer {
                 self.last_draws += 1;
             }
         }
+        if let Some(i) = timing {
+            self.timer.as_ref().unwrap().resolve(i, &mut encoder)
+        }
         self.queue.submit(Some(encoder.finish()));
+        if let Some(i) = timing {
+            self.timer.as_ref().unwrap().submitted(i)
+        }
         Ok(())
     }
 }

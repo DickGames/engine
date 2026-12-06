@@ -1,0 +1,338 @@
+{
+  "browser": "158.0.8127.108",
+  "dropped": 0,
+  "invalid": 0,
+  "pending": 0,
+  "samples": [
+    {
+      "district": null,
+      "forwardMs": 0.447416,
+      "frame": 0,
+      "ms": 0.568375,
+      "shadowMs": 0.073625,
+      "tick": 0
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.450875,
+      "frame": 1,
+      "ms": 0.473125,
+      "shadowMs": 0.063667,
+      "tick": 1
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.440208,
+      "frame": 2,
+      "ms": 0.471667,
+      "shadowMs": 0.064167,
+      "tick": 2
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.468833,
+      "frame": 3,
+      "ms": 0.492833,
+      "shadowMs": 0.066542,
+      "tick": 3
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.773333,
+      "frame": 4,
+      "ms": 0.800875,
+      "shadowMs": 0.065417,
+      "tick": 4
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.454333,
+      "frame": 5,
+      "ms": 0.477292,
+      "shadowMs": 0.068542,
+      "tick": 5
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.463334,
+      "frame": 6,
+      "ms": 0.494292,
+      "shadowMs": 0.068917,
+      "tick": 6
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.463125,
+      "frame": 7,
+      "ms": 0.485959,
+      "shadowMs": 0.071125,
+      "tick": 7
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.43475,
+      "frame": 8,
+      "ms": 0.480625,
+      "shadowMs": 0.07225,
+      "tick": 8
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.257208,
+      "frame": 25,
+      "ms": 0.270666,
+      "shadowMs": 0.040166,
+      "tick": 25
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.190584,
+      "frame": 26,
+      "ms": 0.332959,
+      "shadowMs": 0.030375,
+      "tick": 26
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.144959,
+      "frame": 27,
+      "ms": 0.273792,
+      "shadowMs": 0.023458,
+      "tick": 27
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.129625,
+      "frame": 28,
+      "ms": 0.1805,
+      "shadowMs": 0.0215,
+      "tick": 28
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.117084,
+      "frame": 29,
+      "ms": 0.334584,
+      "shadowMs": 0.077084,
+      "tick": 29
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.11575,
+      "frame": 30,
+      "ms": 0.123542,
+      "shadowMs": 0.020792,
+      "tick": 30
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.113238,
+      "frame": 31,
+      "ms": 0.239307,
+      "shadowMs": 0.01954,
+      "tick": 31
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.111779,
+      "frame": 32,
+      "ms": 0.23889,
+      "shadowMs": 0.021413,
+      "tick": 32
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.114529,
+      "frame": 33,
+      "ms": 0.242349,
+      "shadowMs": 0.01954,
+      "tick": 33
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.114988,
+      "frame": 34,
+      "ms": 0.24439,
+      "shadowMs": 0.018831,
+      "tick": 34
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.111529,
+      "frame": 35,
+      "ms": 0.234849,
+      "shadowMs": 0.019082,
+      "tick": 35
+    },
+    {
+      "district": "cafe",
+      "forwardMs": 0.116613,
+      "frame": 36,
+      "ms": 0.124695,
+      "shadowMs": 0.020706,
+      "tick": 36
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.063913,
+      "frame": 37,
+      "ms": 0.063913,
+      "shadowMs": null,
+      "tick": 1
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.668334,
+      "frame": 38,
+      "ms": 0.668334,
+      "shadowMs": null,
+      "tick": 2
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.065162,
+      "frame": 39,
+      "ms": 0.065162,
+      "shadowMs": null,
+      "tick": 3
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.063371,
+      "frame": 40,
+      "ms": 0.063371,
+      "shadowMs": null,
+      "tick": 4
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.064621,
+      "frame": 41,
+      "ms": 0.064621,
+      "shadowMs": null,
+      "tick": 5
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.063454,
+      "frame": 42,
+      "ms": 0.063454,
+      "shadowMs": null,
+      "tick": 6
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.064579,
+      "frame": 43,
+      "ms": 0.064579,
+      "shadowMs": null,
+      "tick": 7
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.064622,
+      "frame": 44,
+      "ms": 0.064622,
+      "shadowMs": null,
+      "tick": 8
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.064955,
+      "frame": 61,
+      "ms": 0.064955,
+      "shadowMs": null,
+      "tick": 25
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.065329,
+      "frame": 62,
+      "ms": 0.065329,
+      "shadowMs": null,
+      "tick": 26
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.066371,
+      "frame": 63,
+      "ms": 0.066371,
+      "shadowMs": null,
+      "tick": 27
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.068496,
+      "frame": 64,
+      "ms": 0.068496,
+      "shadowMs": null,
+      "tick": 28
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.066413,
+      "frame": 65,
+      "ms": 0.066413,
+      "shadowMs": null,
+      "tick": 29
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.071329,
+      "frame": 66,
+      "ms": 0.071329,
+      "shadowMs": null,
+      "tick": 30
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.070414,
+      "frame": 67,
+      "ms": 0.070414,
+      "shadowMs": null,
+      "tick": 31
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.225157,
+      "frame": 68,
+      "ms": 0.225157,
+      "shadowMs": null,
+      "tick": 32
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.081455,
+      "frame": 69,
+      "ms": 0.081455,
+      "shadowMs": null,
+      "tick": 33
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.075371,
+      "frame": 70,
+      "ms": 0.075371,
+      "shadowMs": null,
+      "tick": 34
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.265655,
+      "frame": 71,
+      "ms": 0.265655,
+      "shadowMs": null,
+      "tick": 35
+    },
+    {
+      "district": "terrace",
+      "forwardMs": 0.527309,
+      "frame": 72,
+      "ms": 0.527309,
+      "shadowMs": null,
+      "tick": 36
+    }
+  ],
+  "skipped": 32,
+  "source": "pass-timestamps"
+}

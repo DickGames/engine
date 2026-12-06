@@ -60,9 +60,10 @@ try{
     engine.step(1/60,{});
     cpu.push(performance.now()-start);
    }
-   const gpu=engine.traceReport().gpuTiming?.samples.slice(-100).map(s=>s.ms)??[];
+   const readings=engine.traceReport().gpuTiming?.samples.slice(-100)??[];
+   const gpu=readings.map(s=>s.ms);
    const p95=a=>a.length?a.sort((x,y)=>x-y)[Math.ceil(.95*a.length)-1]:null;
-   return {stepCpuP95Ms:p95(cpu.slice(20)),gpuP95Ms:p95(gpu),gpuSamples:gpu.length};
+   return {stepCpuP95Ms:p95(cpu.slice(20)),gpuP95Ms:p95(gpu),gpuSamples:gpu.length,shadowP95Ms:p95(readings.map(s=>s.shadowMs).filter(Number.isFinite)),forwardP95Ms:p95(readings.map(s=>s.forwardMs).filter(Number.isFinite))};
   });
   let backendMeanRgbDifference=null;
   if(renderer==="webgl2")references.set(samples,frames[12]);

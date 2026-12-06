@@ -30,7 +30,25 @@ mod web {
             Self::create_sampled(canvas,force_webgl,1).await
         }
         #[wasm_bindgen(js_name=createSampled)]
-        pub async fn create_sampled(canvas:HtmlCanvasElement,force_webgl:bool,samples:u32)->Result<Viewer,JsValue>{
+        pub async fn create_sampled(
+            canvas: HtmlCanvasElement,
+            force_webgl: bool,
+            samples: u32,
+        ) -> Result<Viewer, JsValue> {
+            Self::create_profiled(canvas, force_webgl, samples, false).await
+        }
+        pub fn tag_gpu_frame(&mut self, frame: u32, tick: f64, district: Option<String>) {
+            self.render.tag_gpu_frame(frame, tick, district)
+        }
+        pub fn gpu_report(&mut self) -> String {
+            self.render.gpu_report().unwrap_or_default().to_string()
+        }
+        pub async fn create_profiled(
+            canvas: HtmlCanvasElement,
+            force_webgl: bool,
+            samples: u32,
+            trace: bool,
+        ) -> Result<Viewer, JsValue> {
             console_error_panic_hook::set_once();
             let (w, h) = (canvas.width(), canvas.height());
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -44,7 +62,7 @@ mod web {
             let surface = instance
                 .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
                 .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let render = Renderer::with_samples(&instance, Some(&surface), w, h,samples)
+            let render = Renderer::profiled(&instance, Some(&surface), w, h, samples, trace)
                 .await
                 .map_err(|e| JsValue::from_str(&e))?;
             render.configure(&surface);

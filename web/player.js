@@ -497,6 +497,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const context=timeline && tracePoint();
     const presented=timeline?.begin("render.submit",context);
     const presentStart = frameCpu && performance.now();
+    if(context && !gpu) viewer.tag_gpu_frame(context.frame,context.tick??0,context.district);
     const endGpu=gpu?.begin(context);
     try { present(); } finally { endGpu?.(); presented?.(); }
     const updated=timeline?.begin("audio.ui",context);
@@ -729,7 +730,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     if (![1,4].includes(samples)) throw Error("Expected samples 1 or 4");
     if (!(options.forceWebGL ?? profile?.forceWebGL) && navigator.gpu) {
       try {
-        viewer = await Viewer.createSampled(canvas, false,samples);
+        viewer = await Viewer.create_profiled(canvas, false,samples,!!timeline);
       } catch {
         const next = canvas.cloneNode(false);
         canvas.replaceWith(next);
@@ -852,7 +853,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
         })).sort((a,b)=>b.knownBytes-a.knownBytes);
         const memory={assets,instanceCacheCpuCapacityBytes};
         if (memoryOnly) return memory;
-        const gpuTiming=gpu?.report() ?? null;
+        const gpuTiming=gpu?.report() ?? JSON.parse(viewer.gpu_report());
         return {...timeline.report(),...memory,gpuTiming,gpuMs:gpuTiming?.samples.at(-1)?.ms ?? null};
       },
       resourceStats: () => JSON.parse(viewer.resource_stats()),

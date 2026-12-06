@@ -33,8 +33,10 @@ test("GPU durations stay attached to their original frame and disjoint queries a
   assert.equal(timer.report().pending,1);
   ready=true;
   assert.deepEqual(timer.report().samples,[{frame:7,tick:8,ms:2.5}]);
+  timer.begin({frame:8,tick:9,district:"cafe"})();
+  assert.equal(timer.report().samples.at(-1).district,"cafe");
   timer.begin({frame:9})();
   disjoint=true;
   assert.equal(timer.report().invalid,1);
-  assert.equal(deleted,2);
+  assert.equal(deleted,3);
 });

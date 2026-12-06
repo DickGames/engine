@@ -226,7 +226,13 @@ Rebuild the export to enable timeline.json in route reports. Interactive hosts
 can pass trace:true or open ?trace=1 and call engine.traceReport(). Times are
 milliseconds. The ring keeps the last 4096 completed spans plus the longest
 observed main-thread span. Network waits overlap main work. Render submission
-measures CPU time. WebGL2 timer queries report asynchronous GPU durations when supported. Other GPU times remain unknown. The final model list gives tracked
+measures CPU time. WebGL2 timer queries report asynchronous GPU durations when supported. WebGPU requests timestamp-query only during tracing. When available,
+gpuTiming.samples includes shadowMs and forwardMs. The total ms spans both
+passes, which may overlap. A missing shadow pass has null duration. Each
+sample retains its original frame, tick and district when known. Eight
+readback slots and a 1024-sample history bound storage. Check skipped,
+pending, invalid and dropped before interpreting a short route. A missing
+timer gives null. GPU timestamps exclude presentation and browser UI. The final model list gives tracked
 buffer and texture bytes once per model, current entity references and explicit
 pins. Resource numbers are session-local. This covers only instrumented stages.
 

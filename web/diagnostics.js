@@ -72,16 +72,16 @@ export function gpuTimer(gl) {
       return;
     }
     while (pending.length && gl.getQueryParameter(pending[0].query,gl.QUERY_RESULT_AVAILABLE)) {
-      const {query,frame,tick}=pending.shift();
+      const {query,frame,tick,district}=pending.shift();
       const ns=gl.getQueryParameter(query,gl.QUERY_RESULT);
       gl.deleteQuery(query);
       if (!Number.isFinite(ns) || ns<0) { invalid++; continue; }
-      samples.push({frame,tick,ms:ns/1e6});
+      samples.push({frame,tick,...(district===undefined?{}:{district}),ms:ns/1e6});
       if (samples.length>1024) { samples.shift(); dropped++; }
     }
   }
   return {
-    begin({frame,tick}) {
+    begin({frame,tick,district}) {
       poll();
       if (gl.isContextLost() || pending.length>=8 || gl.getQuery(ext.TIME_ELAPSED_EXT,gl.CURRENT_QUERY)) {
         skipped++;
@@ -92,7 +92,7 @@ export function gpuTimer(gl) {
       gl.beginQuery(ext.TIME_ELAPSED_EXT,query);
       return ()=>{
         gl.endQuery(ext.TIME_ELAPSED_EXT);
-        pending.push({query,frame,tick});
+        pending.push({query,frame,tick,district});
       };
     },
     report() {
