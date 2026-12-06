@@ -318,3 +318,121 @@ impl QuerySource {
         ))
     }
 }
+
+/// Distances in scene units. The manual minimum does not constrain collision recovery.
+pub struct ArmLimits {
+    pub near: f32,
+    pub outside: f32,
+    pub inside: f32,
+    pub ceiling_probe: f32,
+}
+
+impl CameraCollision {
+    /// Remove complete authored sections, then sweep against the remaining scene.
+    /// The returned IDs must be hidden for this view only. If the mask is full,
+    /// further sections remain solid. Always retract immediately, ease out only.
+    pub fn section_arm(
+        &mut self,
+        pivot: Vec3,
+        back: Vec3,
+        requested: f32,
+        limits: ArmLimits,
+        radius: f32,
+        dt: f32,
+    ) -> (f32, [u16; 4]) {
+        let mut ids = [0; 4];
+        let mut roofs = Vec::new();
+        for parts in self.sections.values() {
+            for (&id, page) in parts {
+                if page.blocks(pivot.to_array(), Vec3::Y.to_array(), limits.ceiling_probe)
+                    && !roofs.contains(&id)
+                {
+                    roofs.push(id)
+                }
+            }
+        }
+        let max = if roofs.is_empty() {
+            limits.outside
+        } else {
+            limits.inside
+        };
+        let length = requested.clamp(limits.near, max);
+        let mut hits = Vec::new();
+        for parts in self.sections.values() {
+            for (&id, page) in parts {
+                let t = page.clearance(pivot.to_array(), back.to_array(), length, 0.38);
+                if t < length {
+                    hits.push((t, id))
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for id in roofs.into_iter().chain(hits.into_iter().map(|h| h.1)) {
+            if !ids.contains(&id) {
+                if let Some(slot) = ids.iter_mut().find(|v| **v == 0) {
+                    *slot = id
+                } else {
+                    break;
+                }
+            }
+        }
+        let remaining = self
+            .sections
+            .values()
+            .flat_map(|p| p.iter())
+            .filter(|(id, _)| !ids.contains(id))
+            .map(|(_, p)| p);
+        let clear = self
+            .meshes
+            .values()
+            .chain(self.interiors.values().filter(|_| self.indoor))
+            .chain(remaining)
+            .fold(length, |limit, p| {
+                p.clearance(pivot.to_array(), back.to_array(), limit, radius)
+            });
+        let safe = if clear < length {
+            (clear - 0.035).max(0.)
+        } else {
+            length
+        };
+        let previous = length * (1. - self.compression);
+        let actual =
+            safe.min(previous + (safe - previous) * (1. - (-14. * dt.clamp(0., 0.1)).exp()));
+        self.compression = 1. - actual / length;
+        (actual, ids)
+    }
+}
+
+#[test]
+fn section_arm_keeps_solid_walls_and_releases() {
+    let mut c = CameraCollision::default();
+    let wall = [[-4., -4., 2.], [4., -4., 2.], [0., 4., 2.]];
+    c.insert(None, Obstacles::build([(false, wall)]));
+    let run = |c: &mut CameraCollision| {
+        c.section_arm(
+            Vec3::ZERO,
+            Vec3::Z,
+            9.,
+            ArmLimits {
+                near: 2.2,
+                outside: 5.5,
+                inside: 4.,
+                ceiling_probe: 5.,
+            },
+            0.15,
+            0.016,
+        )
+    };
+    assert!(run(&mut c).0 < 2.);
+    let mut page = Obstacles::build([]);
+    page.sections
+        .insert(7, TrianglePage::build(vec![wall]).unwrap());
+    c.insert(None, page);
+    let (d, ids) = run(&mut c);
+    assert_eq!(ids[0], 7);
+    assert!(d < 5.5);
+    for _ in 0..40 {
+        run(&mut c);
+    }
+    assert!((run(&mut c).0 - 5.5).abs() < 0.01);
+}
