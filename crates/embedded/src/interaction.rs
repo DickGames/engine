@@ -30,13 +30,25 @@ impl Alignment {
     /// Rotate the shared contact pose about its midpoint during the hold.
     /// A full turn brings both actors back to their approach side.
     pub fn sample_turn(self, origin: Vec3, yaw: f32, target: Vec3, turns: f32) -> (Vec3, f32) {
+        self.sample_anchored(origin, yaw, [origin, target], turns)
+    }
+    /// Both participants use the same accepted endpoints in opposite order.
+    /// Live presentation positions only influence approach and departure.
+    pub fn sample_anchored(
+        self,
+        origin: Vec3,
+        yaw: f32,
+        endpoints: [Vec3; 2],
+        turns: f32,
+    ) -> (Vec3, f32) {
+        let [base, target] = endpoints;
         let phase = (self.elapsed / self.duration).clamp(0., 1.);
         let smooth = |x: f32| {
             let x = x.clamp(0., 1.);
             x * x * (3. - 2. * x)
         };
         let edge = phase.min(1. - phase);
-        let delta = Vec2::new(target.x - origin.x, target.z - origin.z);
+        let delta = Vec2::new(target.x - base.x, target.z - base.z);
         let forward = if delta.length_squared() > 0.0001 {
             delta.normalize()
         } else {
@@ -50,7 +62,7 @@ impl Alignment {
             return (origin, facing);
         };
         let offset = forward * gap.x + Vec2::new(forward.y, -forward.x) * gap.y;
-        let contact = (origin + target - Vec3::new(offset.x, 0., offset.y)) * 0.5;
+        let contact = (base + target - Vec3::new(offset.x, 0., offset.y)) * 0.5;
         (origin.lerp(contact, smooth((edge - 0.04) / 0.26)), facing)
     }
 }
@@ -299,6 +311,31 @@ mod tests {
         assert!(!fading.active());
         assert!((fading.weight() - 0.5).abs() < 1e-5);
         assert!(fading.advance(Vec3::ZERO, None, 0.21, 0.4, 6.).is_none());
+    }
+    #[test]
+    fn accepted_endpoints_keep_contact_when_observers_disagree() {
+        let a = Alignment {
+            partner: 1,
+            elapsed: 3.,
+            duration: 6.,
+            separation: Some(Vec2::new(0.8, 0.)),
+            fallback: Vec2::Y,
+        };
+        let anchors = [Vec3::ZERO, Vec3::Z * 2.];
+        let left = a.sample_anchored(Vec3::X, 0., anchors, 1.).0;
+        let other = a.sample_anchored(-Vec3::X, 1., anchors, 1.).0;
+        let right = a
+            .sample_anchored(Vec3::Z, 0., [anchors[1], anchors[0]], 1.)
+            .0;
+        assert!((left - other).length() < 1e-5);
+        assert!(((left + right) * 0.5 - Vec3::Z).length() < 1e-5);
+        assert!(((left - right).length() - 0.8).abs() < 1e-5);
+        assert_eq!(
+            Alignment { elapsed: 6., ..a }
+                .sample_anchored(Vec3::X, 0., anchors, 1.)
+                .0,
+            Vec3::X
+        );
     }
     #[test]
     fn orbit_preserves_contact_distance() {
