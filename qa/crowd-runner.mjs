@@ -26,21 +26,44 @@ export function crowdFrame(count) {
   };
 }
 
+// Keep the pedestrian strip clear. Repeated storefronts share the box mesh.
+export function streetBlocks(){
+ const blocks=[];
+ function box(position,scale,color){
+   blocks.push({id:"street-"+blocks.length,shape:"box",position,scale,color:[...color,1]});
+ }
+ box([0,-.1,-7],[32,.2,36],[.45,.46,.48]);
+ for(const side of [-1,1]){
+   box([side*7,.08,-7],[2,.16,36],[.72,.68,.6]);
+   for(let z=-22;z<=8;z+=5){
+     box([side*10,2.5,z],[4,5,4.95],[.74,.56,.39]);
+     box([side*7.6,2.6,z],[1,.15,4],[.15,.48,.46]);
+     for(const y of [1.3,3.8])for(const dz of [-1,1])
+       box([side*8,y,z+dz],[.08,1.6,1.5],[.18,.29,.4]);
+   }
+ }
+ return blocks;
+}
+
+export function streetCamera(time){
+ return {eye:[3*Math.sin(time*2),11,10+Math.cos(time*2)],target:[0,.8,-7],ortho_height:14};
+}
+
 // After timing, freeze pose and depth. Only one actor changes albedo in
 // each comparison. Fully hidden geometry cannot change the final image.
-export function auditVisibility(canvas,viewer,frame,time){
+export function auditVisibility(canvas,viewer,frame,time,subjects=frame.entities.length){
  const ctx=document.createElement("canvas").getContext("2d",{willReadFrequently:true});
  ctx.canvas.width=canvas.width;ctx.canvas.height=canvas.height;
  const probe=structuredClone(frame);
  const black=[0,0,0,1];
- for(const e of probe.entities)e.color=black;
+ for(const e of probe.entities.slice(0,subjects))e.color=black;
  function read(){
   viewer.render(JSON.stringify(probe),time);
   ctx.drawImage(canvas,0,0);
   return ctx.getImageData(0,0,canvas.width,canvas.height).data;
  }
  const base=read(),pixels=[];
- for(const e of probe.entities){
+ for(const e of probe.entities.slice(0,subjects)){
   e.color=[1,1,1,1];
   const next=read();
   let changed=0;
@@ -73,7 +96,7 @@ export function gpuWindow(report,frames,source) {
     duration:summarize(samples.map(r=>r.ms)),samples};
 }
 
-export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45,split=false,smoothing=false,sync=false,profile=false}) {
+export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45,split=false,smoothing=false,sync=false,profile=false,street=false}) {
   if (!populations.includes(count) || !policies.includes(policy) || !["webgl2","webgpu"].includes(backend) ||
       !Number.isInteger(frames) || frames<2 || !Number.isInteger(warmup) || warmup<1)
     throw Error("Invalid crowd benchmark settings");
@@ -95,6 +118,8 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
     if(split)frame.entities.forEach((e,i)=>{
       actors[e.id]={group:"actor-"+Math.floor(i/parts.length),important:actors[e.id]};
     });
+    const people=frame.entities.slice();
+    if(street)frame.entities.push(...streetBlocks());
     if(smoothing)viewer.set_pose_smoothing(true);
     viewer.set_crowd(JSON.stringify(actors),10,16,.1,24,10,policy!=="cadence-and-shadows");
     const samples=[];
@@ -103,7 +128,8 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
       const now=await new Promise(requestAnimationFrame);
       hidden ||= document.hidden;
       const time=(i+warmup)/60;
-      frame.entities.forEach((e,index)=>{
+      if(street)frame.camera=streetCamera(time);
+      people.forEach((e,index)=>{
         const j=Math.floor(index/parts.length);
         e.animation_layers[0].time=time+(sync?0:j*.137);
         e.position[1]=.02*Math.sin(time*2+j);
@@ -140,8 +166,14 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
       outfits=appearanceCosts(resources,Array.from({length:count},()=>parts));
       if(!outfits.complete)throw Error("Missing outfit parts");
     }
-    verifyCost(outfits?.total??resources.models.surveyor.frame,stats,count*parts.length);
-    const visibility=auditVisibility(canvas,viewer,frame,(frames-1+warmup)/60);
+    const cost=outfits?.total??resources.models.surveyor.frame;
+    const scenery=street?resources.models.box.frame:null;
+    const actorStats=scenery?{...stats,
+      visibleInstances:stats.visibleInstances-scenery.forward.instances,
+      drawCalls:stats.drawCalls-scenery.forward.draws-scenery.shadow.draws,
+      triangles:stats.triangles-scenery.forward.triangles-scenery.shadow.triangles}:stats;
+    verifyCost(cost,actorStats,count*parts.length);
+    const visibility=auditVisibility(canvas,viewer,frame,(frames-1+warmup)/60,people.length);
     if(split){
       // Conservative: both independently recoloured parts must contribute pixels.
       visibility.partPixels=visibility.pixels;
@@ -150,7 +182,7 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
     }
     const gl=backend==="webgl2" ? canvas.getContext("webgl2") : null;
     const debug=gl?.getExtension("WEBGL_debug_renderer_info");
-    return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,smoothing,sync,profile,gpu,
+    return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,smoothing,sync,profile,gpu,street,scenery,
       renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,
       browser:navigator.userAgent,resolution:[canvas.width,canvas.height],devicePixelRatio,
       interval:summarize(samples.map(s=>s.interval)),submit:summarize(samples.map(s=>s.submit)),

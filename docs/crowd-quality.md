@@ -453,3 +453,23 @@ const reservation = swap.request(nextModelKeys)
 DG_GPU_TIME=1 node qa/crowd-bench.mjs DIST OUT webgpu 120 100
 DG_GPU_TIME=1 DG_SYNC_POSES=1 node qa/crowd-bench.mjs DIST OUT webgpu 120 100
 ```
+
+### Улица и составная модель
+
+`DG_STREET=1` добавляет 87 статических объектов и движение камеры по
+воспроизводимой траектории. Геометрия улицы остаётся в кадре при проверке
+видимости. В конце прогона проверяется вклад каждого персонажа, а при
+разделении модели требуется вклад обеих частей. Счётчики улицы находятся
+в scenery. Поля draws и triangles в samples учитывают всю сцену.
+
+Для сравнения повторите оба запуска с webgl2. Сохраняйте одинаковые
+разрешение, число кадров, прогрев и политику детализации.
+
+```sh
+DG_STREET=1 DG_GPU_TIME=1 node qa/crowd-bench.mjs DIST OUT webgpu 120 100
+DG_STREET=1 DG_GPU_TIME=1 DG_SPLIT_SURVEYOR=1 node qa/crowd-bench.mjs DIST OUT webgpu 120 100
+```
+
+Обе части используют исходный скелет. Число треугольников сохраняется.
+Так можно отдельно измерить расходы на вторую модель до добавления
+более сложной одежды и материалов.

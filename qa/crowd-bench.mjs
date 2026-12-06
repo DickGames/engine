@@ -19,7 +19,8 @@ const inputs={viewer:await hash(join(dist,"game_viewer_bg.wasm")),model:await ha
 const split=process.env.DG_SPLIT_SURVEYOR==="1";
 const smoothing=process.env.DG_SMOOTH_POSES==="1";
 const sync=process.env.DG_SYNC_POSES==="1",profile=process.env.DG_GPU_TIME==="1";
-const prefix=backend+(sync?"-sync":"")+(profile?"-gpu":"")+(split?"-split":"")+(smoothing?"-smooth":"");
+const street=process.env.DG_STREET==="1";
+const prefix=backend+(street?"-street":"")+(sync?"-sync":"")+(profile?"-gpu":"")+(split?"-split":"")+(smoothing?"-smooth":"");
 const extra=new Map();
 if(profile)extra.set("/diagnostics.js",await readFile(join(qa,"../web/diagnostics.js")));
 if(split){
@@ -63,14 +64,14 @@ try {
         const report=await page.evaluate(async options=>{
           const {runCrowd}=await import("/runner.mjs");
           return runCrowd(document.querySelector("canvas"),options);
-        },{count,policy,frames,backend,split,smoothing,sync,profile});
+        },{count,policy,frames,backend,split,smoothing,sync,profile,street});
         await page.screenshot({path:join(out,name+".png")});
         if(report.hidden || errors.length) throw Error("Invalid run: "+JSON.stringify({hidden:report.hidden,errors}));
         await writeFile(join(out,name+".json"),JSON.stringify({...report,inputs})+"\n");
         if(report.backend!==(backend==="webgl2"?"Gl":"BrowserWebGpu"))throw Error("Unexpected renderer "+report.backend);
         results.push({name,count,policy,backend:report.backend,visible:report.visibility.visible,
           minPixels:Math.min(...report.visibility.pixels),cost:report.outfits?.total??report.resources.models.surveyor.frame,
-          sync,profile,gpu:report.gpu && {...report.gpu,samples:undefined},interval:report.interval,submit:report.submit});
+          street,scenery:report.scenery,sync,profile,gpu:report.gpu && {...report.gpu,samples:undefined},interval:report.interval,submit:report.submit});
       } catch(error) {
         results.push({name,error:error.message,errors});
         process.exitCode=1;

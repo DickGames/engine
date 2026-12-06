@@ -50,3 +50,14 @@ test("GPU window excludes warmup, duplicate tags and invalid durations",()=>{
   assert.equal(result.missing,2);
   assert.equal(result.duplicates,1);
 });
+
+import {streetBlocks,streetCamera} from "./crowd-runner.mjs";
+test("street route moves reproducibly and leaves the pedestrian strip clear",()=>{
+  const blocks=streetBlocks();
+  assert.equal(blocks.length,87);
+  assert.equal(new Set(blocks.map(b=>b.id)).size,blocks.length);
+  for(const b of blocks.slice(1))
+    assert.ok(Math.abs(b.position[0])-b.scale[0]/2>=6);
+  assert.deepEqual(streetCamera(.5),streetCamera(.5));
+  assert.notDeepEqual(streetCamera(0).eye,streetCamera(1).eye);
+});
