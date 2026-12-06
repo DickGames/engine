@@ -63,10 +63,10 @@ fn main() -> Result<(), String> {
     await prepareSceneContent(root,content);
     await exportNativeUI(root,content);
     const png=join(content,'native-preview.png');
-    await run(cargo,['+stable','run','--manifest-path',join(cache,'Cargo.toml'),'--',content,...(capture?[png]:[])],{cwd:root,env});
+    const output=await run(cargo,['+stable','run','--manifest-path',join(cache,'Cargo.toml'),'--',content,...(capture?[png]:[])],{cwd:root,env});
     if(capture){
       await copyFile(png,resolve(capture),constants.COPYFILE_EXCL);
-      return {path:resolve(capture),width:960,height:540,tick:1};
+      return {path:resolve(capture),width:960,height:540,tick:1,backend:output.trim().split("\n").at(-1)};
     }
   } finally { await rm(content,{recursive:true,force:true}); }
 }

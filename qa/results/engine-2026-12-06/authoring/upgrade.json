@@ -1,0 +1,41 @@
+{
+  "old": "5122ad403dea303240de0ca604d635e68ddec825",
+  "new": "7f6fee22ac7584bc59166a25db90c75e8dbe2a1f",
+  "checkpoint": {
+    "format": 1,
+    "game": "relay",
+    "scene": "scene.json",
+    "version": 2,
+    "tick": 19,
+    "state": {
+      "cooldown": 0,
+      "lit": [
+        "landing-2/signal/lamp"
+      ],
+      "tile": [
+        2,
+        0
+      ]
+    }
+  },
+  "finish": {
+    "format": 1,
+    "game": "relay",
+    "scene": "scene.json",
+    "version": 2,
+    "tick": 37,
+    "state": {
+      "cooldown": 1,
+      "lit": [
+        "landing-2/signal/lamp"
+      ],
+      "tile": [
+        4,
+        0
+      ]
+    }
+  },
+  "status": "won",
+  "futureRejected": true,
+  "matchedUninterrupted": true
+}

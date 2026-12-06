@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test ./test.mjs ./web-size.test.mjs ./forma.test.mjs ./vegetation.test.mjs ./route.test.mjs ./scene-batch.test.mjs ./timeline.test.mjs ./scene-cache.test.mjs ./districts.test.mjs ./probe-bake.test.mjs ../web/page-worker.test.mjs ../qa/crowd-runner.test.mjs"
+    "test": "node --test ./test.mjs ./web-size.test.mjs ./forma.test.mjs ./vegetation.test.mjs ./route.test.mjs ./scene-batch.test.mjs ./timeline.test.mjs ./scene-cache.test.mjs ./districts.test.mjs ./probe-bake.test.mjs ../web/page-worker.test.mjs ../qa/crowd-runner.test.mjs ../qa/authoring/summary.test.mjs"
   },
   "bin": {
     "game-engine": "./cli.mjs"

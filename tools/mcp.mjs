@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { builtRevision, revisionStatus } from "./revisions.mjs";
 import { validateUILayout } from "../web/ui-layout.mjs";
-import { readFile, readdir, realpath } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { relative, join } from "node:path";
 import { atomicWrite, projectPath, run } from "./files.mjs";
@@ -111,6 +112,7 @@ const definitions = [
   ],
   ["game_camera","Override the preview viewpoint with eye, target and optional fov. Omit camera to restore the game camera.",{camera:obj}],
   ["game_district","Enter a compiled district with inline physics in the current preview.",{id:str},["id"]],
+  ["game_native_capture", "Build the native host and capture the first fixed tick without opening a window. Returns a fresh PNG under captures/, its image and the graphics backend.", {}],
   ["game_route", "Replay a fresh exported game. Steps have district, camera, ticks, input, capture, includeUI and checks [{entity?, path: string[], equals or min/max}]. For physical traversal replace input with walk {actor,pivotY,radius,vertical,path} using building_layout XYZ feet, pivot height above feet and horizontal/vertical tolerances in metres. ticks caps travel. walk.requireFloor checks walkable support at spawn and after every tick. Optional walk.physics records controller sweeps on failure. Requires world X/Z controls. Returns first failure and PNG paths.", {steps:{type:"array",items:obj},renderer:str,width:num,height:num,trace:{type:"boolean"}}, ["steps"]],
   ["game_stop", "Close the browser session", {}],
 ];
@@ -238,6 +240,16 @@ export async function startMcp(project) {
           { cwd: root },
         );
         return { passed: true };
+      case "game_native_capture": {
+        const path="captures/native-"+randomUUID()+".png";
+        await mkdir(await projectPath(root,"captures"),{recursive:true});
+        const output=await projectPath(root,path);
+        const result=await (await import("./native.mjs")).runNative(root,output);
+        return {content:[
+          {type:"text",text:JSON.stringify({...result,path})},
+          {type:"image",mimeType:"image/png",data:(await readFile(output)).toString("base64")}
+        ]};
+      }
       case "game_route": return (await import("./route.mjs")).runRoute(root,args.steps,args);
       case "game_revision": return revisionStatus(root, session ? running : undefined);
       case "game_run":

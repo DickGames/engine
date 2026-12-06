@@ -1,0 +1,254 @@
+[
+  {
+    "ticks": 1,
+    "capture": true
+  },
+  {
+    "ticks": 450,
+    "walk": {
+      "actor": "player",
+      "pivotY": 0.7,
+      "radius": 0.07,
+      "vertical": 0.32,
+      "requireFloor": true,
+      "path": [
+        [
+          0,
+          0,
+          4
+        ],
+        [
+          0,
+          0,
+          -2
+        ]
+      ]
+    },
+    "capture": true
+  },
+  {
+    "ticks": 1,
+    "input": {
+      "interact": true
+    },
+    "checks": [
+      {
+        "path": [
+          "hud",
+          "message"
+        ],
+        "equals": "Seated at indoor/seat"
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "1"
+        ],
+        "min": 0.85
+      }
+    ],
+    "capture": true
+  },
+  {
+    "ticks": 1
+  },
+  {
+    "ticks": 1,
+    "input": {
+      "interact": true
+    },
+    "checks": [
+      {
+        "path": [
+          "hud",
+          "message"
+        ],
+        "equals": "Standing"
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "0"
+        ],
+        "min": -0.09,
+        "max": 0.09
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "1"
+        ],
+        "min": 0.61,
+        "max": 0.7899999999999999
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "2"
+        ],
+        "min": -2.09,
+        "max": -1.91
+      }
+    ]
+  },
+  {
+    "ticks": 450,
+    "walk": {
+      "actor": "player",
+      "pivotY": 0.7,
+      "radius": 0.07,
+      "vertical": 0.32,
+      "requireFloor": true,
+      "path": [
+        [
+          0,
+          0,
+          -2
+        ],
+        [
+          0,
+          0,
+          -3
+        ],
+        [
+          0,
+          2,
+          -8
+        ],
+        [
+          0,
+          2,
+          -9
+        ]
+      ]
+    },
+    "capture": true
+  },
+  {
+    "ticks": 450,
+    "walk": {
+      "actor": "player",
+      "pivotY": 0.7,
+      "radius": 0.07,
+      "vertical": 0.32,
+      "requireFloor": true,
+      "path": [
+        [
+          0,
+          2,
+          -9
+        ],
+        [
+          0,
+          2,
+          -8
+        ],
+        [
+          0,
+          0,
+          -3
+        ],
+        [
+          0,
+          0,
+          -2
+        ]
+      ]
+    }
+  },
+  {
+    "ticks": 450,
+    "walk": {
+      "actor": "player",
+      "pivotY": 0.7,
+      "radius": 0.07,
+      "vertical": 0.32,
+      "requireFloor": true,
+      "path": [
+        [
+          0,
+          0,
+          -2
+        ],
+        [
+          0,
+          0,
+          4
+        ]
+      ]
+    }
+  },
+  {
+    "ticks": 1,
+    "input": {
+      "interact": true
+    },
+    "checks": [
+      {
+        "path": [
+          "hud",
+          "message"
+        ],
+        "equals": "Seated at outdoor/seat"
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "1"
+        ],
+        "min": 0.85
+      }
+    ],
+    "capture": true
+  },
+  {
+    "ticks": 1
+  },
+  {
+    "ticks": 1,
+    "input": {
+      "interact": true
+    },
+    "checks": [
+      {
+        "path": [
+          "hud",
+          "message"
+        ],
+        "equals": "Standing"
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "0"
+        ],
+        "min": -0.09,
+        "max": 0.09
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "1"
+        ],
+        "min": 0.61,
+        "max": 0.7899999999999999
+      },
+      {
+        "entity": "player",
+        "path": [
+          "position",
+          "2"
+        ],
+        "min": 3.91,
+        "max": 4.09
+      }
+    ]
+  }
+]

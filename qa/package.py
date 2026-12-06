@@ -84,9 +84,9 @@ def notice_files(package):
             yield path.relative_to(base).as_posix(), data
 
 
-def notices(project):
-    packages = dict(resolved(SDK / "Cargo.toml", "engine-viewer"))
-    packages.update(resolved(project / "Cargo.toml", project.name + "-game"))
+def notices(project, package_name=None, sdk=SDK):
+    packages = dict(resolved(sdk / "Cargo.toml", "engine-viewer"))
+    packages.update(resolved(project / "Cargo.toml", package_name or project.name + "-game"))
     fallback_sources = json.loads((FALLBACK / "sources.json").read_bytes())
     entries, index = {}, []
     for p in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
@@ -110,7 +110,7 @@ def notices(project):
     for file in [rust / "COPYRIGHT-library.html", *sorted((rust / "licenses").glob("*.txt"))]:
         entries["licenses/rust/" + file.relative_to(rust).as_posix()] = (file.read_bytes(), False)
     entries["licenses/index.json"] = ((json.dumps(index, indent=2, ensure_ascii=False) + "\n").encode(), False)
-    entries["LICENSE.engine-sdk.txt"] = ((SDK / "LICENSE").read_bytes(), False)
+    entries["LICENSE.engine-sdk.txt"] = ((sdk / "LICENSE").read_bytes(), False)
     entries["THIRD-PARTY-NOTICES.txt"] = ((
         "Engine SDK and example game source, assets, and browser host: see LICENSE.engine-sdk.txt.\n"
         "Rust (" + run("rustc", "+stable", "--version").decode().strip() +
@@ -124,17 +124,22 @@ def notices(project):
 
 def game_files(game):
     project = SDK / "examples" / game
-    entries = notices(project)
+    return web_entries(project, notices(project))
+
+
+def web_entries(project, entries, sdk=SDK):
     current = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
     flags = current.split("\x1f") if current else os.environ.get("RUSTFLAGS", "").split()
     # Normalize embedded panic locations. Cargo can still derive function
     # ordering from path-dependent crate IDs; --build-root fixes the physical path.
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
-    flags += [f"--remap-path-prefix={SDK}=/engine-sdk", f"--remap-path-prefix={cargo_home}=/cargo"]
+    flags += [f"--remap-path-prefix={sdk}=/engine-sdk", f"--remap-path-prefix={cargo_home}=/cargo"]
+    if not project.is_relative_to(sdk):
+        flags.append(f"--remap-path-prefix={project}=/game")
     if os.environ.get("CARGO_TARGET_DIR"):
         flags.append(f"--remap-path-prefix={Path(os.environ['CARGO_TARGET_DIR']).resolve()}=/cargo-target")
     env = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
-    subprocess.run(["node", str(SDK / "tools/cli.mjs"), "build", str(project)], check=True, cwd=SDK, env=env)
+    subprocess.run(["node", str(sdk / "tools/cli.mjs"), "build", str(project)], check=True, cwd=sdk, env=env)
     dist = project / "dist"
     for path in sorted(dist.rglob("*")):
         if not path.is_file() or path.name in {".engine-export", ".DS_Store"}:

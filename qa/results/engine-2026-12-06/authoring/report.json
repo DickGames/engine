@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "0c6e018a-451d-43d3-909b-5af654f0456f",
+  "kind": "scripted",
+  "revision": "b37c031dcde821e7ae5576e43e25d4c212f361b7",
+  "rubric": "04af428f9eec4ae0f8a823d6223aa610f7ad2f3dd9f3ccd31c36acafd0f30c94",
+  "started": "2026-12-06T15:08:43.924Z",
+  "finished": "2026-12-06T15:08:47.317Z",
+  "elapsedSeconds": 3.393,
+  "metrics": {
+    "interventions": null,
+    "contextTokens": null,
+    "otherCalls": null
+  },
+  "wrapperCalls": 6,
+  "totalCalls": null,
+  "gameRevision": "3342202284c9cf201c244d36608d150719ed9f9dc4f03f29d65e04cd937c05f2",
+  "stable": true,
+  "checks": {
+    "build": true,
+    "street": true,
+    "reuse": true,
+    "import": true,
+    "conflict": true,
+    "enter": true,
+    "indoor": true,
+    "outdoor": true,
+    "climb": true,
+    "return": true
+  },
+  "count": 10,
+  "total": 10,
+  "technicalPass": true,
+  "independent": false,
+  "humanReview": null,
+  "evidence": {
+    "enter": {
+      "tick": 119,
+      "report": "captures/route-53f61889-552c-48e9-b8df-c148818b6345/report.json"
+    },
+    "indoor": {
+      "tick": 122,
+      "report": "captures/route-f260f86d-2ced-4831-886b-1b68c9e303af/report.json"
+    },
+    "outdoor": {
+      "tick": 240,
+      "report": "captures/route-73466b9c-0120-4424-86c2-46c1645e53a0/report.json"
+    },
+    "climb": {
+      "tick": 271,
+      "report": "captures/route-bc04260b-7986-4bae-bd75-74fe8a63fff8/report.json"
+    },
+    "return": {
+      "tick": 530,
+      "report": "captures/route-6c093f7c-0a89-4ceb-b092-7c489b044a46/report.json"
+    },
+    "tour": {
+      "passed": true,
+      "report": "captures/route-6d85ceb3-0b00-48d5-a39d-9250124711f1/report.json"
+    }
+  }
+}

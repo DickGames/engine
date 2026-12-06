@@ -1,0 +1,42 @@
+[
+  {
+    "archive": "engine-sdk-source.zip",
+    "files": 535
+  },
+  {
+    "archive": "engine-sdk-puzzle-web.zip",
+    "files": 164,
+    "upstream_packages": 142,
+    "tick": 54,
+    "status": "won",
+    "score": 2,
+    "backend": "BrowserWebGpu"
+  },
+  {
+    "archive": "engine-sdk-arcade-web.zip",
+    "files": 163,
+    "upstream_packages": 142,
+    "tick": 100,
+    "status": "playing",
+    "score": 40,
+    "backend": "BrowserWebGpu"
+  },
+  {
+    "archive": "engine-sdk-relay-web.zip",
+    "files": 166,
+    "upstream_packages": 142,
+    "tick": 37,
+    "status": "won",
+    "score": 1,
+    "backend": "BrowserWebGpu"
+  },
+  {
+    "archive": "engine-sdk-switchpost-web.zip",
+    "files": 165,
+    "upstream_packages": 142,
+    "tick": 1920,
+    "status": "won",
+    "score": 4,
+    "backend": "BrowserWebGpu"
+  }
+]

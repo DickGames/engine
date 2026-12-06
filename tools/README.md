@@ -14,7 +14,7 @@ Open the loopback URL printed by `run`. Edit the objects and camera in `scene.js
 
 The generated project's Cargo manifest references this SDK's core crate by relative path. Keep the checkout alongside the project or update that dependency when moving it. Set `WASM_BINDGEN` if the pinned executable is outside PATH. Set `CARGO_TARGET_DIR` to share compilation artifacts across projects.
 
-For a desktop window running your own game logic, run `node tools/cli.mjs native ../my-game`. The generated Cargo host lives under the project build cache. Desktop platform coverage is listed in [platforms](../docs/platforms.md).
+For a desktop window running your own game logic, run `node tools/cli.mjs native ../my-game`. For a 960×540 offscreen PNG after one fixed tick, use `node tools/cli.mjs native ../my-game --capture first.png` with a new output filename. MCP `game_native_capture` returns the PNG, backend and a fresh path under captures/. This checks the native scene renderer without opening a window. The generated Cargo host lives under the project build cache. Desktop platform coverage is listed in [platforms](../docs/platforms.md).
 
 ## Import art
 
