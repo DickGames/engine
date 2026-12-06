@@ -137,7 +137,11 @@ function transport(p,samples,lighting,root,panorama) {
   const outside=lighting.environment.outside;
   const sun=unit(lighting.direction??[0.35,0.85,0.5]);
   const sunPower=(lighting.intensity??2.7)*(outside.sun??1);
-  const sky=panorama??(d=>add(scale(outside.sky,(1+d[1])/2),scale(outside.ground,(1-d[1])/2)));
+  const sky=panorama??(d=>{
+    if(!outside.sides)return add(scale(outside.sky,(1+d[1])/2),scale(outside.ground,(1-d[1])/2));
+    const [x,y,z]=d,s=outside.sides;
+    return add(add(scale(s[x<0?1:0],x*x),scale(y<0?outside.ground:outside.sky,y*y)),scale(s[z<0?3:2],z*z));
+  });
   function radiance(d,i) {
     const surface=hit(root,p,d);
     if (!surface) return sky(d);
@@ -161,7 +165,16 @@ function transport(p,samples,lighting,root,panorama) {
   }
   return {radiance,sun,outside};
 }
-function bake(zone,lighting,root,normalAxis,sky) {
+// Order matches the four horizontal faces in the runtime ambient cube.
+function horizontal(samples,radiance){
+  return [d=>[d[1],d[0],d[2]],d=>[-d[1],d[0],d[2]],
+          d=>[d[0],d[2],d[1]],d=>[d[0],d[2],-d[1]]].map(rotate=>{
+    let sum=zero;
+    for(let i=0;i<samples;i++)sum=add(sum,radiance(rotate(direction(i,samples,1)),i));
+    return scale(sum,1/samples);
+  });
+}
+function bake(zone,lighting,root,normalAxis,sky,directional=false) {
   const {position:p,samples=256}=zone.bake;
   const {radiance,sun,outside}=transport(p,samples,lighting,root,sky);
   function integrate(sign) {
@@ -179,7 +192,7 @@ function bake(zone,lighting,root,normalAxis,sky) {
     }
     return scale(sum,1/samples);
   }
-  return {sky:integrate(1),ground:integrate(-1),sun:hit(root,p,sun)?0:outside.sun??1,
+  return {...(directional?{sides:horizontal(samples,radiance)}:{}),sky:integrate(1),ground:integrate(-1),sun:hit(root,p,sun)?0:outside.sun??1,
     exposure_ev:zone.light.exposure_ev??0};
 }
 
@@ -214,7 +227,7 @@ export async function bakeMeshAtlas(root,entry,scene,recipe,dependencies,sky){
 
 export async function bakeProbes(root,entry,scene,dependencies) {
   let env=scene.lighting?.environment;
-  if (!env?.panorama&&!env?.reflection&&!env?.reflections?.length&&!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
+  if (env?.directional===undefined&&!env?.panorama&&!env?.reflection&&!env?.reflections?.length&&!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
   const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
   scene.lighting=structuredClone(scene.lighting);
   env=scene.lighting.environment;
@@ -232,9 +245,13 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     }
     return images.get(name)(options);
   }
+  const directional=env.directional===true;
+  delete env.directional;
   const sharedSky=env.panorama?await loadSky(env.panorama):undefined;
   if(sharedSky){
     env.outside={...env.outside,...sharedSky.hemispheres()};
+    if(directional)env.outside.sides=horizontal(4096,sharedSky);
+    else delete env.outside.sides;
     delete env.panorama;
   }
   async function geometryTree(ids){
@@ -254,7 +271,7 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     if (!zone.bake) continue;
     if (zone.bake.position.some((x,i)=>x<zone.min[i] || x>zone.max[i]))
       throw Error("Probe position outside its zone");
-    zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders),undefined,sharedSky);
+    zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders),undefined,sharedSky,directional);
     delete zone.bake;
   }
   if(env.reflection&&env.reflections?.length)throw Error("Choose reflection or reflections");

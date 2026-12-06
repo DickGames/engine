@@ -1,11 +1,12 @@
-//! Linear incident light above and below a surface. Zones blend in author order.
+//! Linear incident light on two or six axes. Zones blend in author order.
 //! The camera samples exposure separately from each surface's illumination.
 use serde::{Deserialize, Serialize};
 
 pub const MAX_ZONES: usize = 8;
 pub const MAX_CONTACTS: usize = 8;
 pub const CONTACT_OFFSET: usize = 12 + MAX_ZONES * 16;
-pub const UNIFORM_FLOATS: usize = CONTACT_OFFSET + MAX_CONTACTS * 8;
+const SIDE_OFFSET: usize = CONTACT_OFFSET + MAX_CONTACTS * 8;
+pub const UNIFORM_FLOATS: usize = SIDE_OFFSET + (MAX_ZONES + 1) * 16;
 pub const WGSL: &str = include_str!("environment.wgsl");
 
 fn one() -> f32 {
@@ -15,6 +16,9 @@ fn one() -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IncidentLight {
+    /// Diffuse irradiance along +X, -X, +Z, -Z. None preserves vertical interpolation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<[[f32; 3]; 4]>,
     pub sky: [f32; 3],
     pub ground: [f32; 3],
     #[serde(default = "one")]
@@ -66,7 +70,7 @@ pub struct Environment {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanarLightmap {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receiver: Option<String>,
     #[serde(default)]
     pub origin: [f32; 3],
@@ -81,10 +85,17 @@ pub struct PlanarLightmap {
 }
 impl PlanarLightmap {
     pub fn validate(&self) -> Result<(), String> {
-        if let Some(id)=&self.receiver {
-            if id.is_empty() || !self.axis.is_empty() || !(2..=16).contains(&self.resolution)
-                || self.pixels.len()!=(self.resolution*self.resolution) as usize
-                || !self.pixels.iter().flatten().all(|v|v.is_finite()&&*v>=0.) {
+        if let Some(id) = &self.receiver {
+            if id.is_empty()
+                || !self.axis.is_empty()
+                || !(2..=16).contains(&self.resolution)
+                || self.pixels.len() != (self.resolution * self.resolution) as usize
+                || !self
+                    .pixels
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && *v >= 0.)
+            {
                 return Err("Invalid UV lightmap".into());
             }
             return Ok(());
@@ -114,13 +125,44 @@ impl IncidentLight {
         self.sky
             .into_iter()
             .chain(self.ground)
+            .chain(self.sides.into_iter().flatten().flatten())
             .chain([self.sun])
             .all(|v| v.is_finite() && v >= 0.)
             && (-12.0..=12.).contains(&self.exposure_ev)
     }
+    fn horizontal(self) -> [[f32; 3]; 4] {
+        self.sides
+            .unwrap_or([std::array::from_fn(|i| (self.sky[i] + self.ground[i]) * 0.5); 4])
+    }
+    /// Unit world normal. Evaluate before zone blending to preserve legacy gradients.
+    pub fn diffuse(self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        if let Some(s) = self.sides {
+            let top = if y >= 0. { self.sky } else { self.ground };
+            return std::array::from_fn(|i| {
+                x * x * s[usize::from(x < 0.)][i]
+                    + y * y * top[i]
+                    + z * z * s[2 + usize::from(z < 0.)][i]
+            });
+        }
+        std::array::from_fn(|i| self.ground[i] + (self.sky[i] - self.ground[i]) * (y * 0.5 + 0.5))
+    }
     fn blend(self, other: Self, t: f32) -> Self {
+        if t <= 0. {
+            return self;
+        }
+        if t >= 1. {
+            return other;
+        }
         let mix = |a: f32, b: f32| a + (b - a) * t;
         Self {
+            sides: if self.sides.is_none() && other.sides.is_none() {
+                None
+            } else {
+                let (a, b) = (self.horizontal(), other.horizontal());
+                Some(std::array::from_fn(|j| {
+                    std::array::from_fn(|i| mix(a[j][i], b[j][i]))
+                }))
+            },
             sky: std::array::from_fn(|i| mix(self.sky[i], other.sky[i])),
             ground: std::array::from_fn(|i| mix(self.ground[i], other.ground[i])),
             sun: mix(self.sun, other.sun),
@@ -176,7 +218,10 @@ pub const MAX_MAPS: usize = 8;
 pub const MAX_TEXELS: usize = 768;
 impl Environment {
     pub fn probes(&self) -> &[ReflectionProbe] {
-        self.reflection.as_ref().map(std::slice::from_ref).unwrap_or(&self.reflections)
+        self.reflection
+            .as_ref()
+            .map(std::slice::from_ref)
+            .unwrap_or(&self.reflections)
     }
     pub fn maps(&self) -> &[PlanarLightmap] {
         self.lightmap
@@ -202,8 +247,9 @@ impl Environment {
         {
             return Err("Planar lightmap budget exceeded".into());
         }
-        for (i,map) in self.maps().iter().enumerate() {
-            if map.receiver.is_some() && self.maps()[..i].iter().any(|m|m.receiver==map.receiver){
+        for (i, map) in self.maps().iter().enumerate() {
+            if map.receiver.is_some() && self.maps()[..i].iter().any(|m| m.receiver == map.receiver)
+            {
                 return Err("Duplicate atlas receiver".into());
             }
             map.validate()?;
@@ -238,6 +284,17 @@ impl Environment {
         }
         Ok(())
     }
+    pub fn diffuse(&self, p: [f32; 3], normal: [f32; 3]) -> [f32; 3] {
+        self.zones
+            .iter()
+            .take(MAX_ZONES)
+            .fold(self.outside.diffuse(normal), |a, z| {
+                let b = z.light.diffuse(normal);
+                let t = z.weight(p);
+                std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+            })
+    }
+    /// Blended cardinal samples and exposure. For arbitrary normals use diffuse.
     pub fn sample(&self, p: [f32; 3]) -> IncidentLight {
         self.zones
             .iter()
@@ -280,7 +337,24 @@ impl Environment {
         out[4..7].copy_from_slice(&env.outside.ground);
         out[7] = env.zones.len().min(MAX_ZONES) as f32;
         out[8] = env.outside.sun;
-        for (dst, z) in out[12..].chunks_exact_mut(16).zip(&env.zones) {
+        out[10] =
+            if env.outside.sides.is_some() || env.zones.iter().any(|z| z.light.sides.is_some()) {
+                1.
+            } else {
+                0.
+            };
+        for (dst, light) in out[SIDE_OFFSET..]
+            .chunks_exact_mut(16)
+            .zip(std::iter::once(&env.outside).chain(env.zones.iter().map(|z| &z.light)))
+        {
+            if let Some(sides) = light.sides {
+                for (slot, rgb) in dst.chunks_exact_mut(4).zip(sides) {
+                    slot[..3].copy_from_slice(&rgb);
+                }
+                dst[3] = 1.;
+            }
+        }
+        for (dst, z) in out[12..CONTACT_OFFSET].chunks_exact_mut(16).zip(&env.zones) {
             dst[..3].copy_from_slice(&z.min);
             dst[3] = z.fade;
             dst[4..7].copy_from_slice(&z.max);
@@ -324,12 +398,14 @@ mod tests {
     #[test]
     fn doorway_blends_stops_and_keeps_surface_light_local() {
         let outside = IncidentLight {
+            sides: None,
             sky: [1.; 3],
             ground: [0.2; 3],
             sun: 1.,
             exposure_ev: 0.,
         };
         let inside = IncidentLight {
+            sides: None,
             sky: [0.2; 3],
             ground: [0.1; 3],
             sun: 0.,
@@ -358,6 +434,20 @@ mod tests {
         let data = Environment::uniforms(Some(&env), eye);
         assert_eq!((data[3], data[7], data[15], data[19]), (2., 1., 2., 0.));
         assert_eq!(Environment::uniforms(None, eye)[7], -1.);
+        env.zones[0].light.sides = Some([[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [0.; 3]]);
+        let data = Environment::uniforms(Some(&env), eye);
+        assert_eq!(data[10], 1.);
+        assert_eq!(data[SIDE_OFFSET + 3], 0.);
+        assert_eq!(&data[SIDE_OFFSET + 16..SIDE_OFFSET + 20], &[1., 0., 0., 1.]);
+        assert_eq!(env.diffuse([1.; 3], [-1., 0., 0.]), [0., 1., 0.]);
+        let n = [0.6, 0.8, 0.];
+        let mixed = env.diffuse(eye, n);
+        for (a, b) in mixed.into_iter().zip([0.704, 0.524, 0.524]) {
+            assert!((a - b).abs() < 1e-5);
+        }
+        env.zones[0].light.sides.as_mut().unwrap()[0][0] = -1.;
+        assert!(env.validate().is_err());
+        env.zones[0].light.sides = None;
         env.zones[0].fade = 0.;
         assert!(env.validate().is_err());
     }

@@ -251,3 +251,27 @@ test("UV receivers sample the directional HDR field",async t=>{
  }
  assert.ok(await red(0)>await red(180)+1);
 });
+
+test("directional diffuse tracks HDR yaw and local occlusion without changing legacy scenes",async t=>{
+ const {root,scene,save}=await fixture(t);
+ const {addSharedHDR}=await import("./hdr-fixture.mjs");
+ await addSharedHDR(root,scene);
+ const env=scene.lighting.environment;
+ env.panorama.yawDegrees=0;
+ const build=async()=>{await save();return (await composeScene(root)).lighting.environment};
+ const old=await build();
+ assert.equal(old.outside.sides,undefined);
+ env.directional=true;
+ const front=await build();
+ assert.equal(front.directional,undefined);
+ assert.deepEqual(front.outside.sky,old.outside.sky);
+ assert.ok(front.outside.sides[2][0]>front.outside.sides[3][0]+1);
+ env.panorama.yawDegrees=90;
+ const right=await build();
+ assert.ok(right.outside.sides[0][0]>right.outside.sides[1][0]+1);
+ scene.entities.push({id:"wall",position:[1,0,0],scale:[.1,100,100],color:[0,0,0,1]});
+ env.zones[0].bake.occluders.push("wall");
+ const covered=await build();
+ assert.ok(covered.zones[0].light.sides[0][0]<.01);
+ assert.deepEqual(covered.outside.sides,right.outside.sides);
+});

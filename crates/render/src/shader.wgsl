@@ -132,15 +132,26 @@ fn mapped_diffuse(atlas:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->v
         let count=scene.environment.ground_count.w;
         if(count>=0.){
             var incoming=IncidentLight(scene.environment.sky_exposure.xyz,scene.environment.ground_count.xyz,scene.environment.sun.x);
+            let directional=scene.environment.sun.z>0.5;
+            var diffuse_env=vec3<f32>(0.);
+            if(directional){diffuse_env=diffuse_axes(scene.environment.sides[0],incoming.sky,incoming.ground,n);}
             for(var k=0u;k<8u;k+=1u){
                 if(f32(k)>=count){break;}
-                incoming=blend_zone(incoming,scene.environment.zones[k],i.world);
+                let zone=scene.environment.zones[k];
+                let weight=zone_weight(zone,i.world);
+                if(weight>0.){
+                    if(directional){
+                        diffuse_env=mix(diffuse_env,diffuse_axes(scene.environment.sides[k+1u],zone.sky.xyz,zone.ground.xyz,n),weight);
+                    }
+                    incoming=blend_zone(incoming,zone,weight);
+                }
             }
+            if(!directional){diffuse_env=hemisphere(incoming,n);}
             sun=incoming.sun;
             let reflected=reflect(-v,n);
             let environment_fresnel=f0+(max(vec3<f32>(1.-rough),f0)-f0)*pow(1.-nv,5.);
             let reflected_light=local_reflection(i.world,reflected,rough,mix(hemisphere(incoming,reflected),(incoming.sky+incoming.ground)*0.5,rough*rough));
-            indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*mapped_diffuse(i.atlas,i.world,n,hemisphere(incoming,n))
+            indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*mapped_diffuse(i.atlas,i.world,n,diffuse_env)
                 +environment_fresnel*reflected_light*(1.-0.5*rough);
         }
         rgb=indirect+(diffuse+dist*vis*fres)*scene.light.w*sun*nl*shade;

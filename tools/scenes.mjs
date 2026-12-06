@@ -25,6 +25,7 @@ const vec3 = vector(3),
   quat = vector(4),
   strength = { type: "number", minimum: 0 };
 const incidentLight = fields({
+  sides:vector(4,vector(3,strength)),
   sky:vector(3,strength),ground:vector(3,strength),sun:strength,
   exposure_ev:{type:"number",minimum:-12,maximum:12},
 },["sky","ground"]);
@@ -100,7 +101,7 @@ export const sceneSchema = fields(
     }),
     lighting: fields({
       environment:{...fields({
-        panorama,
+        panorama,directional:bool,
         outside:{...incidentLight,required:[]},
         reflection:reflectionProbe,
         reflections:{type:"array",maxItems:2,items:reflectionProbe},
