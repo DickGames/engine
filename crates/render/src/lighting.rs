@@ -17,6 +17,8 @@ pub struct Lighting {
     pub intensity: f32,
     pub ambient: f32,
     pub shadows: bool,
+    /// Minimum world-space shadow coverage, [min, max]. Casters outside expand it.
+    pub shadow_bounds: Option<[[f32; 3]; 2]>,
     pub environment: Option<engine_embedded::environment::Environment>,
     pub points: Vec<PointLight>,
 }
@@ -27,6 +29,7 @@ impl Default for Lighting {
             intensity: 2.7,
             ambient: 0.31,
             shadows: false,
+            shadow_bounds: None,
             environment: None,
             points: vec![],
         }
@@ -37,6 +40,14 @@ impl Lighting {
         if !min.is_finite() || !max.is_finite() {
             return Mat4::IDENTITY;
         }
+        // Keep the light projection stable across mesh swaps inside the authored
+        // envelope. Never clip a caster when it moves outside that envelope.
+        let (min, max) = match self.shadow_bounds.map(|b| b.map(Vec3::from)) {
+            Some([lo, hi]) if lo.is_finite() && hi.is_finite() && lo.cmple(hi).all() => {
+                (min.min(lo), max.max(hi))
+            }
+            _ => (min, max),
+        };
         let c = (min + max) * 0.5;
         let r = (max - min).length().max(0.1) * 0.52;
         let l = Vec3::from(self.direction)
@@ -400,4 +411,25 @@ fn projections_pack_mixed_sizes_without_crossing_the_webgl_uniform_limit() {
     assert!(LIGHTMAP_BYTES <= 16384);
     assert!(lightmap_data(&vec![map(16, "x", 0.); 4]).is_err());
     assert!(lightmap_data(&vec![map(2, "x", 0.); 9]).is_err());
+}
+
+#[cfg(test)]
+mod shadow_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn stable_inside_and_expands_for_outside_casters() {
+        let mut light = Lighting::default();
+        let auto = light.matrix(-Vec3::ONE, Vec3::ONE);
+        light.shadow_bounds = Some([[-3.; 3], [3.; 3]]);
+        let fixed = light.matrix(-Vec3::ONE, Vec3::ONE);
+        assert_ne!(fixed, auto);
+        assert_eq!(fixed, light.matrix(Vec3::ZERO, Vec3::splat(2.)));
+        assert_eq!(
+            light.matrix(Vec3::ZERO, Vec3::splat(5.)),
+            Lighting::default().matrix(Vec3::splat(-3.), Vec3::splat(5.))
+        );
+        light.shadow_bounds = Some([[1.; 3], [-1.; 3]]);
+        assert_eq!(auto, light.matrix(-Vec3::ONE, Vec3::ONE));
+    }
 }

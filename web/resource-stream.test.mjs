@@ -232,3 +232,47 @@ test('over-budget supersession drops staged replacements, preserving the previou
  assert.deepEqual(released,['b'])
  swap.dispose()
 })
+
+import {outfitStream} from './resource-stream.mjs'
+test('outfits commit independently, share parts and release departed actors',async()=>{
+  let finish
+  const held=new Promise(resolve=>{finish=resolve}),live=new Set(),loads=[]
+  const s=outfitStream({limit:4,installs:4,load:k=>{loads.push(k);return k==='slow'?held:k},
+    install:k=>live.add(k),unload:k=>live.delete(k)})
+  const old=[['a',['body']],['b',['body']]]
+  s.advance(old);await Promise.resolve()
+  assert.equal(s.advance(old).active.size,2)
+  const next=[['a',['coat','slow']],['b',['coat']]]
+  s.advance(next);await Promise.resolve()
+  const shown=s.advance(next).active
+  assert.deepEqual([...shown],[['a',['body']],['b',['coat']]])
+  shown.clear()
+  finish('slow');await Promise.resolve()
+  assert.deepEqual([...s.advance(next).active],next)
+  assert.deepEqual(loads,['body','coat','slow'])
+  assert.deepEqual([...live],['coat','slow'])
+  s.advance([next[1]])
+  assert.deepEqual([...live],['coat'])
+  s.dispose()
+  assert.equal(live.size,0)
+})
+test('budget retains old outfit, retries blocked actors and cancels superseded requests',async()=>{
+  const abandoned=[],discarded=[]
+  let finish
+  const s=outfitStream({budget:2,load:(k,signal)=>{
+    signal.onabort=()=>abandoned.push(k)
+    return k==='late'?new Promise(resolve=>{finish=resolve}):k
+  },install:()=>true,discard:k=>discarded.push(k)})
+  const step=(a,b)=>s.advance([['a',[a]],...b?[['b',[b]]]:[]])
+  step('old','other');await Promise.resolve();step('old','other');step('old','other')
+  const denied=step('late','other')
+  assert.equal(denied.blocked.get('a'),3)
+  assert.deepEqual(denied.active.get('a'),['old'])
+  step('late')
+  assert.deepEqual(step('new').active.get('a'),['old'])
+  finish('late');await Promise.resolve()
+  assert.deepEqual(step('new').active.get('a'),['new'])
+  assert.deepEqual(abandoned,['late'])
+  assert.deepEqual(discarded,['late'])
+  s.dispose()
+})

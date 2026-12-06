@@ -223,3 +223,76 @@ export function resourceSwap(options) {
     dispose(){disposed=true;stream.dispose();sizes.clear();active=target=Object.freeze([])}
   }
 }
+
+// A slow garment must not stall unrelated actors. Reserve complete outfits in
+// roster order, retaining every visible part until its own replacement is ready.
+export function outfitStream(options) {
+  if (options.externalResidency) throw Error('Outfits require managed residency')
+  const estimate=options.cost??(()=>1), budget=options.budget??Infinity
+  const installed=new Set(), costs=new Map()
+  let active=new Map(), disposed=false
+  const stream=resourceStream({...options,idleMs:0,cost:key=>costs.get(key),
+    install(key,value){
+      if(options.install(key,value)===false)return false
+      installed.add(key)
+    },
+    unload(key){installed.delete(key);options.unload?.(key)}
+  })
+  return {
+    advance(roster,now){
+      if(disposed)throw Error('Outfit stream disposed')
+      const desired=new Map(), next=new Map(), blocked=new Map()
+      for(const [id,parts] of roster){
+        if(desired.has(id))throw Error('Duplicate actor')
+        const keys=Object.freeze([...parts])
+        if(!keys.length)throw Error('Empty outfit')
+        desired.set(id,keys)
+        if(active.has(id))next.set(id,active.get(id))
+      }
+      const reserved=new Map()
+      let total=0
+      function price(key){
+        const cost=costs.has(key)?costs.get(key):estimate(key)
+        if(!Number.isFinite(cost)||cost<0)throw RangeError('Invalid resource cost')
+        return cost
+      }
+      for(const parts of next.values())for(const key of parts)if(!reserved.has(key)){
+        const cost=price(key)
+        reserved.set(key,cost)
+        total+=cost
+      }
+      for(const [id,parts] of desired){
+        const extra=new Map()
+        let required=total
+        for(const key of parts)if(!reserved.has(key)&&!extra.has(key)){
+          const cost=price(key)
+          extra.set(key,cost)
+          required+=cost
+        }
+        if(required>budget){blocked.set(id,required);continue}
+        for(const [key,cost] of extra)reserved.set(key,cost)
+        total=required
+      }
+      costs.clear()
+      for(const [key,cost] of reserved)costs.set(key,cost)
+      stream.update(reserved.keys(),now)
+      const keep=new Set()
+      for(const [id,parts] of desired){
+        if(!blocked.has(id)){
+          for(const key of parts)keep.add(key)
+          if(parts.every(key=>installed.has(key)))next.set(id,parts)
+        }
+        for(const key of next.get(id)??[])keep.add(key)
+      }
+      active=next
+      for(const key of reserved.keys())if(!keep.has(key)){
+        stream.forget(key)
+        costs.delete(key)
+      }
+      return {active:new Map(active),blocked}
+    },
+    get stats(){return stream.stats},
+    get pressure(){return stream.pressure},
+    dispose(){disposed=true;stream.dispose();active.clear();costs.clear();installed.clear()}
+  }
+}

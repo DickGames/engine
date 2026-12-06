@@ -302,6 +302,9 @@ pub struct Lighting {
     pub intensity: f32,
     pub ambient: f32,
     pub shadows: bool,
+    /// Minimum world-space shadow coverage, [min, max]. Casters outside expand it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_bounds: Option<[[f32; 3]; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<engine_embedded::environment::Environment>,
     pub points: Vec<PointLight>,
@@ -313,6 +316,7 @@ impl Default for Lighting {
             intensity: 2.7,
             ambient: 0.31,
             shadows: false,
+            shadow_bounds: None,
             environment: None,
             points: vec![],
         }

@@ -38,3 +38,13 @@ export function resourceSwap<K,V>(options: ResourceOptions<K,V> & {externalResid
   readonly pressure: ResourceStream<K>["pressure"];
   dispose(): void;
 };
+/** Pass the complete roster in priority order each frame. Keys have stable costs. */
+export function outfitStream<K,V>(options: ResourceOptions<K,V> & {externalResidency?: false}): {
+  advance<A>(roster: Iterable<readonly [A,readonly K[]]>, now?: number): {
+    active: Map<A,readonly K[]>;
+    blocked: Map<A,number>;
+  };
+  readonly stats: ResourceStream<K>["stats"];
+  readonly pressure: ResourceStream<K>["pressure"];
+  dispose(): void;
+};
