@@ -173,3 +173,53 @@ export function resourceStream({
     }
   }
 }
+
+// Keep the previous complete set drawable until the next one is resident.
+// Call advance() immediately before constructing the frame and use only its
+// returned keys. Cost estimates are fixed for the lifetime of each reservation.
+export function resourceSwap(options) {
+  if (options.externalResidency) throw Error('Swaps require managed residency')
+  const estimate=options.cost??(()=>1), budget=options.budget??Infinity
+  let active=Object.freeze([]), target=active, sizes=new Map(), disposed=false
+  const stream=resourceStream({...options,idleMs:0,cost:key=>sizes.get(key)})
+  function live(){if(disposed)throw Error('Resource swap disposed')}
+  return {
+    request(keys){
+      live()
+      const next=Object.freeze([...new Set(keys)])
+      const union=new Map(active.map(k=>[k,sizes.get(k)]))
+      for(const key of next){
+        if(union.has(key))continue
+        const n=sizes.has(key)?sizes.get(key):estimate(key)
+        if(!Number.isFinite(n)||n<0)throw RangeError('Invalid resource cost')
+        union.set(key,n)
+      }
+      const required=[...union.values()].reduce((a,b)=>a+b,0)
+      if(!Number.isFinite(required))throw RangeError('Resource cost overflow')
+      if(required>budget){
+        target=active
+        sizes=new Map(active.map(k=>[k,sizes.get(k)]))
+        return {accepted:false,required}
+      }
+      target=next
+      sizes=union
+      return {accepted:true,required}
+    },
+    advance(now){
+      live()
+      const requested=sizes
+      stream.update(requested.keys(),now)
+      if(requested===sizes&&target!==active&&stream.stats.resident===sizes.size){
+        const previous=active
+        active=target
+        sizes=new Map(active.map(k=>[k,sizes.get(k)]))
+        for(const key of previous)if(!sizes.has(key))stream.forget(key)
+      }
+      return active
+    },
+    get pending(){return target!==active},
+    get stats(){return stream.stats},
+    get pressure(){return stream.pressure},
+    dispose(){disposed=true;stream.dispose();sizes.clear();active=target=Object.freeze([])}
+  }
+}

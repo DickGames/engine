@@ -161,3 +161,74 @@ test('urgent floor reclaims only the necessary speculative bytes even with free 
   q.dispose()
   for(const j of jobs.values())j.resolve()
 })
+
+test('swap keeps old resources until the entire replacement fits and installs',async()=>{
+ const {resourceSwap}=await import('./resource-stream.mjs')
+ const held=new Set(),events=[]
+ const swap=resourceSwap({budget:3,installs:1,load:async k=>k,
+  install(k){held.add(k);events.push('+'+k)},unload(k){held.delete(k);events.push('-'+k)}})
+ swap.request(['a','b','a'])
+ assert.deepEqual(swap.advance(),[])
+ await Promise.resolve()
+ assert.deepEqual(swap.advance(),[])
+ assert.deepEqual(swap.advance(),['a','b'])
+ assert.deepEqual(swap.request(['c','d']),{accepted:false,required:4})
+ assert.deepEqual(swap.advance(),['a','b'])
+ assert.equal(swap.request(['b','c']).required,3)
+ assert.deepEqual(swap.advance(),['a','b'])
+ await Promise.resolve()
+ assert.deepEqual(swap.advance(),['b','c'])
+ assert.deepEqual(events,['+a','+b','+c','-a'])
+ swap.request([])
+ assert.deepEqual(swap.advance(),[])
+ assert.equal(held.size,0)
+ swap.dispose()
+ assert.throws(()=>swap.advance(),/disposed/)
+})
+
+test('late cancelled results are discarded and a failed install leaves the active set intact',async()=>{
+ const {resourceSwap}=await import('./resource-stream.mjs')
+ let late,signal;const discarded=[],errors=[]
+ const swap=resourceSwap({load:(k,s)=>k==='late'?new Promise(resolve=>{late=resolve;signal=s}):k,
+  install(k){if(k==='bad')throw Error('bad')},discard:(k)=>discarded.push(k),onError:k=>errors.push(k)})
+ swap.request(['old']);swap.advance();await Promise.resolve();swap.advance()
+ swap.request(['late']);swap.advance()
+ swap.request(['bad']);swap.advance()
+ assert.ok(signal.aborted)
+ late('stale');await Promise.resolve()
+ assert.deepEqual(swap.advance(),['old'])
+ assert.deepEqual(errors,['bad'])
+ assert.ok(discarded.includes('late'))
+ swap.request(['old'])
+ assert.deepEqual(swap.advance(),['old'])
+ assert.equal(swap.pending,false)
+ swap.dispose()
+})
+
+test('a replacement requested during installation cannot publish an unrelated resident set',async()=>{
+ const {resourceSwap}=await import('./resource-stream.mjs')
+ const released=[]
+ const swap=resourceSwap({load:async k=>k,install(k){if(k==='a')swap.request(['b'])},unload:k=>released.push(k)})
+ swap.request(['a']);swap.advance();await Promise.resolve()
+ assert.deepEqual(swap.advance(),[])
+ assert.deepEqual(swap.advance(),[])
+ await Promise.resolve()
+ assert.deepEqual(swap.advance(),['b'])
+ assert.deepEqual(released,['a'])
+ swap.dispose()
+})
+
+test('over-budget supersession drops staged replacements, preserving the previous frame',async()=>{
+ const {resourceSwap}=await import('./resource-stream.mjs')
+ const released=[]
+ const swap=resourceSwap({budget:3,load:async k=>k,install(){},unload:k=>released.push(k)})
+ swap.request(['a']);swap.advance();await Promise.resolve();swap.advance()
+ swap.request(['b','c']);swap.advance();await Promise.resolve()
+ assert.deepEqual(swap.advance(),['a'])
+ assert.equal(swap.stats.resident,2)
+ assert.deepEqual(swap.request(['b','c','d']),{accepted:false,required:4})
+ assert.deepEqual(swap.advance(),['a'])
+ assert.equal(swap.stats.resident,1)
+ assert.deepEqual(released,['b'])
+ swap.dispose()
+})

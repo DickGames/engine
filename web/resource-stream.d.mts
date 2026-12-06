@@ -8,7 +8,7 @@ export interface ResourceStream<K> {
   };
   readonly stats: {cost: number; resident: number; pending: number};
 }
-export function resourceStream<K, V>(options: {
+export interface ResourceOptions<K,V> {
   load(key: K, signal: AbortSignal): Promise<V>;
   install(key: K, value: V): void | boolean;
   claim?(): boolean;
@@ -28,4 +28,13 @@ export function resourceStream<K, V>(options: {
   limit?: number;
   installs?: number;
   clock?(): number;
-}): ResourceStream<K>;
+}
+export function resourceStream<K,V>(options: ResourceOptions<K,V>): ResourceStream<K>;
+export function resourceSwap<K,V>(options: ResourceOptions<K,V> & {externalResidency?: false}): {
+  request(keys: Iterable<K>): {accepted: boolean; required: number};
+  advance(now?: number): readonly K[];
+  readonly pending: boolean;
+  readonly stats: ResourceStream<K>["stats"];
+  readonly pressure: ResourceStream<K>["pressure"];
+  dispose(): void;
+};

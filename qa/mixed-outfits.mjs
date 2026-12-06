@@ -20,6 +20,8 @@ for (const [i, path] of paths.entries())
   );
 for (const [name, path] of [
   ["plan", "../web/outfit-plan.mjs"],
+  ["stream", "../web/resource-stream.mjs"],
+  ["transition", "./outfit-transition.mjs"],
   ["runner", "./crowd-runner.mjs"],
 ])
   files.set(
@@ -188,8 +190,10 @@ try {
         });
       }
     }
+    const {transition}=await import("/transition.mjs");
+    const switches=await transition({viewer,canvas,costs,scene,planOutfits,auditVisibility});
     viewer.free();
-    return { backend, browser: navigator.userAgent, costs, runs };
+    return { backend, browser: navigator.userAgent, costs, runs, switches };
   }, backend);
   files.set("viewer", await readFile(join(dist, "game_viewer_bg.wasm")));
   result.inputs = Object.fromEntries(

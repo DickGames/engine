@@ -277,3 +277,48 @@ const plan = planOutfits([{
 Матрицы при сглаживании могут меняться в каждом кадре.
 [Измерения движения](../qa/results/engine-2026-12-06/pose-motion/README.md)
 показывают цену этого режима.
+
+### Смена набора моделей между кадрами
+
+`resourceSwap` из `resource-stream.mjs` принимает настройки `resourceStream`.
+Передавайте ему ключи вариантов, например `visitor/rigid` и `visitor/packed`,
+а также оценку стоимости каждого загруженного ресурса. Один ключ обозначает
+одну неизменную версию. Разные персонажи могут ссылаться на один ключ.
+
+```js
+import {resourceSwap} from "./resource-stream.mjs"
+
+const swap = resourceSwap({
+  budget: modelBudgetBytes,
+  cost: key => catalog.get(key).residentBytes,
+  load: async (key, signal) => {
+    const response = await fetch(catalog.get(key).url, {signal})
+    if (!response.ok) throw Error("Model unavailable")
+    return new Uint8Array(await response.arrayBuffer())
+  },
+  install: (key, bytes) => viewer.install_glb(key, bytes),
+  unload: key => viewer.unload_glb(key),
+  installs: 1,
+  onError: (key, error) => console.warn(key, error)
+})
+const reservation = swap.request(nextModelKeys)
+```
+
+Перед каждым кадром вызовите `swap.advance()`. Стройте кадр из возвращённого
+набора. Пока `swap.pending` истинно, старый набор остаётся активным, а после
+первого запроса до готовности возвращается пустой массив. Продолжайте обновлять
+положение и время анимации. При смене набора старые ненужные ключи уже
+выгружены. Не используйте сохранённый ранее список для следующего кадра.
+В конце вызовите `swap.dispose()`.
+
+Поле required учитывает объединение старого и запрошенного наборов. При
+превышении бюджета accepted равно false. Предыдущая незавершённая замена
+отменяется при следующем advance. При ошибке загрузки поток повторяет
+попытку по retryMs. Для отмены запросите текущий набор. Установщик выполняется
+синхронно и при ошибке должен убрать свои частично созданные ресурсы.
+
+Используйте отдельный поток для независимо переключаемых комплектов, если
+они не владеют одними и теми же ключами. Бюджет опирается на оценки каталога.
+Передаваемые файлы ограничиваются отдельно через transferSize и transferBudget.
+Временная память декодера и отложенное освобождение драйвером требуют запаса.
+Одна установка за кадр всё равно может занять больше времени, чем доступно.
