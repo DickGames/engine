@@ -1,5 +1,5 @@
 export interface ResourceStream<K> {
-  update(keys: Iterable<K>, now?: number): void;
+  update(keys: Iterable<K>, now?: number, urgent?: ReadonlySet<K>): void;
   forget(key: K): void;
   dispose(): void;
   readonly stats: {cost: number; resident: number; pending: number};
@@ -9,6 +9,8 @@ export function resourceStream<K, V>(options: {
   install(key: K, value: V): void | boolean;
   claim?(): boolean;
   unload?(key: K): void;
+  /** Release a decoded result that never transferred ownership to install. */
+  discard?(key: K, value: V): void;
   onError?(key: K, error: unknown): void;
   cost?(key: K): number;
   budget?: number;

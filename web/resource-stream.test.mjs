@@ -80,3 +80,22 @@ test('external pager can request the same key immediately after eviction', async
   cache.update([1])
   assert.equal(installed,2)
 })
+
+test('urgent keys win a tight budget and uninstalled decoded values are released once',async()=>{
+  const discarded=[],unloaded=[]
+  const cache=resourceStream({budget:1,limit:1,timeoutMs:0,retryMs:1000,clock:()=>0,
+    load:async key=>({key}),install:key=>key!=='rejected',
+    discard:(key,value)=>{assert.equal(key,value.key);discarded.push(key)},
+    unload:key=>unloaded.push(key)})
+  cache.update(['optional','floor'],0,new Set(['floor']))
+  await Promise.resolve()
+  cache.update(['optional','floor'],1,new Set(['floor']))
+  cache.update(['rejected'],2)
+  await Promise.resolve()
+  cache.update(['rejected'],3)
+  cache.update(['cancelled'],4)
+  await Promise.resolve()
+  cache.dispose()
+  assert.deepEqual(unloaded,['floor'])
+  assert.deepEqual(discarded,['rejected','cancelled'])
+})
