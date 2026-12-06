@@ -9,7 +9,7 @@ pub use crate::animation::Pose;
 struct Batch {
     poses: Vec<Pose>,
     uploaded: Vec<Pose>,
-    part: Option<usize>,
+    part: Option<(usize, usize)>,
 }
 
 /// Keeps only high-water scratch storage and the last pose inputs per mesh.
@@ -81,6 +81,17 @@ impl<const B: usize, const J: usize> Crowd<B, J> {
         rig: &Rig<J>,
         write: impl FnOnce(&[u8]),
     ) -> bool {
+        self.upload_parts(slot, part..part + 1, rig, write)
+    }
+    /// Assemble a complete rigid outfit into one draw palette.
+    pub fn upload_parts(
+        &mut self,
+        slot: usize,
+        parts: std::ops::Range<usize>,
+        rig: &Rig<J>,
+        write: impl FnOnce(&[u8]),
+    ) -> bool {
+        let part = (parts.start, parts.end);
         let batch = &mut self.batches[slot];
         if batch.poses.is_empty() || (batch.part == Some(part) && batch.uploaded == batch.poses) {
             return false;
@@ -90,13 +101,40 @@ impl<const B: usize, const J: usize> Crowd<B, J> {
         let palette = &mut self.scratch[..];
         for (bones, p) in palette.iter_mut().zip(&batch.poses) {
             bones.fill(Transform::zeroed());
-            rig.sample_part(part, *p, bones);
+            for i in parts.clone() {
+                rig.sample_part(i, *p, bones);
+            }
         }
         write(bytemuck::cast_slice(palette.as_flattened()));
         batch.uploaded.clone_from(&batch.poses);
         batch.part = Some(part);
         true
     }
+}
+
+/// Compact sparse instance rows into one GPU array. The first lane of
+/// each vec4 offset indexes that array, keeping std140 alignment.
+pub fn pack_instances<T: Copy, const B: usize, const N: usize>(
+    rows: &[[T; N]; B],
+    counts: &[usize; B],
+    offsets: &mut [[u32; 4]; B],
+    out: &mut [T],
+) -> Result<usize, String> {
+    let mut at = 0;
+    for ((row, &n), offset) in rows.iter().zip(counts).zip(offsets) {
+        if n > N || n > out.len() - at {
+            return Err("Instance capacity exceeded".into());
+        }
+        *offset = [
+            u32::try_from(at).map_err(|_| "Instance offset overflow")?,
+            0,
+            0,
+            0,
+        ];
+        out[at..at + n].copy_from_slice(&row[..n]);
+        at += n;
+    }
+    Ok(at)
 }
 
 /// Allocate one uniform block per mesh. Reject batches too large for the adapter.
@@ -180,6 +218,21 @@ impl<R> MeshSet<'_, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sparse_roster_fits_by_population() {
+        let rows: [[usize; 32]; 95] = std::array::from_fn(|i| [i; 32]);
+        let mut counts = std::array::from_fn(|i| usize::from(i >= 63));
+        let mut offsets = [[0; 4]; 95];
+        let mut out = [0; 32];
+        assert_eq!(
+            pack_instances(&rows, &counts, &mut offsets, &mut out),
+            Ok(32)
+        );
+        assert_eq!(offsets[94][0], 31);
+        assert_eq!(out[31], 94);
+        counts[0] = 1;
+        assert!(pack_instances(&rows, &counts, &mut offsets, &mut out).is_err());
+    }
     #[test]
     fn hidden_tail_and_overflow_keep_complete_outfits() {
         let mut crowd = Crowd::<3, 2>::default();
