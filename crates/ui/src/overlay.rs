@@ -16,6 +16,8 @@ pub struct Overlay {
 }
 #[derive(Deserialize)]
 pub struct Group {
+    #[serde(default)]
+    pub backdrop: String,
     pub kind: Kind,
     pub anchor: [f32; 2],
     pub offset: [f32; 2],
@@ -170,6 +172,12 @@ impl Overlay {
                         .fold(204., f32::max))
                     .min((safe.width() - 20.) / cols as f32);
                     let r = place(vec2(w * cols as f32 + 20., h * rows as f32 + 16.));
+                    if !g.backdrop.is_empty() {
+                        hits.push(Hit {
+                            id: g.backdrop.clone(),
+                            rect: [r.left(), r.top(), r.width(), r.height()],
+                        });
+                    }
                     shadow(&p, r, 29);
                     p.rect_filled(r, 29, bg);
                     for j in 0..n {
@@ -308,7 +316,7 @@ impl Overlay {
                             1.
                         };
                     p.image(
-                        TextureId::User(i.icon as u64),
+                        TextureId::User(u64::from(i.icon - 1)),
                         Rect::from_center_size(ic, Vec2::splat(size)),
                         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                         if i.original { Color32::WHITE } else { tint },

@@ -56,12 +56,14 @@ export function overlayRenderer(canvas, Surface, invalidate, fail) {
     gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0)
   }
   return {
+    font(name,bytes){surface.font(name,bytes)},
     icon(svg){
       if(!svg)return 0
       const key=svg.outerHTML
       if(icons.has(key))return icons.get(key)
       const id=allocate(),node=svg.cloneNode(true),image=new Image()
       icons.set(key,id)
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
       node.setAttribute('width','128')
       node.setAttribute('height','128')
       node.setAttribute('color','white')
@@ -69,6 +71,8 @@ export function overlayRenderer(canvas, Surface, invalidate, fail) {
         gl.bindTexture(gl.TEXTURE_2D,textures[id])
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image)
+        gl.generateMipmap(gl.TEXTURE_2D)
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false)
         invalidate()
       }

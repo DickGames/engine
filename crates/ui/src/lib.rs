@@ -364,6 +364,16 @@ impl Painter {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         Self(RenderPass::new(device, format, 1))
     }
+    /// Register an overlay icon once per painter. Zero means no icon in Item.
+    pub fn register_icon(&mut self, device: &wgpu::Device, texture: &wgpu::TextureView) -> u32 {
+        let egui::TextureId::User(id) =
+            self.0
+                .egui_texture_from_wgpu_texture(device, texture, wgpu::FilterMode::Linear)
+        else {
+            unreachable!()
+        };
+        u32::try_from(id + 1).expect("overlay icon limit")
+    }
     pub fn paint(
         &mut self,
         context: &Context,

@@ -10,6 +10,17 @@ impl OverlaySurface {
     pub fn new() -> Self {
         Self(Context::default())
     }
+    pub fn font(&self, name: &str, bytes: Vec<u8>) {
+        use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+        self.0.add_font(FontInsert::new(
+            name,
+            FontData::from_owned(bytes),
+            vec![InsertFontFamily {
+                family: FontFamily::Proportional,
+                priority: FontPriority::Highest,
+            }],
+        ));
+    }
     pub fn draw(
         &self,
         json: &str,
@@ -58,7 +69,7 @@ impl OverlaySurface {
             if let egui::epaint::Primitive::Mesh(m) = prim.primitive {
                 let id = match m.texture_id {
                     TextureId::Managed(_) => 0,
-                    TextureId::User(i) => i as u32,
+                    TextureId::User(i) => i as u32 + 1,
                 };
                 let mut data = Vec::with_capacity(m.vertices.len() * 8);
                 for v in m.vertices {
