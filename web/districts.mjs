@@ -1,3 +1,4 @@
+import {districtCache} from "./district-cache.mjs";
 import { resourceStream } from "./resource-stream.mjs";
 
 const keyPattern = /^[a-f0-9]{64}\.(json|glb|bin)$/;
@@ -112,8 +113,24 @@ export function districtStream(manifest,options) {
     return costs.get(key);
   };
   let disposed=false,standing;
-  const queue=resourceStream({...options,load,budget:Infinity,externalResidency:false,idleMs:0,
-    cost,transferSize:key=>world.resources[key].bytes,
+  const baseKeys=new Set(options.baseCacheBytes?
+    world.districts.flatMap(d=>[...d.required,...d.far]):[]);
+  const cache=districtCache(options.cacheBytes,options.baseCacheBytes,k=>baseKeys.has(k));
+  async function cachedLoad(key,signal){
+    const existing=cache.recall(key);
+    if(existing)return existing;
+    const bytes=await load(key,signal);
+    if(signal.aborted)return bytes;
+    if(options.load){
+      if(!(bytes instanceof Uint8Array)||bytes.byteLength!==world.resources[key].bytes)
+        throw Error("Invalid cached district payload: "+key);
+      await verifyDistrictBytes(key,bytes);
+    }
+    if(!signal.aborted)cache.remember(key,bytes);
+    return bytes;
+  }
+  const queue=resourceStream({...options,load:options.cacheBytes?cachedLoad:load,budget:Infinity,externalResidency:false,idleMs:0,
+    cost,transferSize:key=>cache.has(key)?0:world.resources[key].bytes,
     install(key,value) {
       const handle=install(key,value);
       if (handle===false) return false;
@@ -172,7 +189,7 @@ export function districtStream(manifest,options) {
     });
     const transferBytes=[...owners.keys()].reduce((n,k)=>n+world.resources[k].bytes,0);
     return {visuals,standing,transferBytes,ready:[...active],reserved,overBudget:Math.max(0,reserved-budget),skipped,
-      ...queue.stats,pressure:queue.pressure,resources:Array.from(owners,([key,ids])=>({
+      ...queue.stats,cache:cache.stats,pressure:queue.pressure,resources:Array.from(owners,([key,ids])=>({
         key,owners:[...ids],bytes:world.resources[key].bytes,estimatedBytes:cost(key),resident:resident.has(key)
       }))};
   }
@@ -189,6 +206,7 @@ export function districtStream(manifest,options) {
     standing=undefined;
     for (const id of active) leave(id);
     queue.dispose();
+    cache.resize(0);
     disposed=true;
   }};
 }

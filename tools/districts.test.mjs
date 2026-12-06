@@ -346,3 +346,46 @@ test("live scenery shows primitives before meshes and keeps far geometry until d
   assert.equal(floors.size,0);
   assert.equal(draws.length,1);
 });
+
+test("base reservation borrows unused space and protects whole files during detail churn",async()=>{
+  const {districtCache}=await import("../web/district-cache.mjs");
+  const cache=districtCache(12,4,k=>k.startsWith("base"));
+  const put=(k,n)=>cache.remember(k,new Uint8Array(n));
+  put("detail",12);
+  assert.equal(cache.stats.bytes,12);
+  put("base1",4);
+  put("detail2",8);
+  put("detail3",8);
+  assert.ok(cache.has("base1")&&cache.has("detail3")&&!cache.has("detail2"));
+  put("base2",4);
+  put("detail4",8);
+  assert.ok(!cache.has("base1")&&cache.has("base2"));
+  cache.resize(0);
+  assert.equal(cache.stats.baseBytes,0);
+  assert.equal(cache.stats.bytes,0);
+  assert.throws(()=>districtCache(4,5),/reservation/);
+});
+
+test("custom cached loads reject corrupt bytes and reuse only verified payloads",async t=>{
+  const {root,build}=await fixture(t),world=await build("a","lamp");
+  const d=world.districts[0];
+  d.required=[d.scene];
+  const bytes=new Uint8Array(await readFile(join(root,"a/districts/objects",d.scene)));
+  let calls=0;
+  const errors=[];
+  const stream=districtStream(world,{cacheBytes:bytes.length,retryMs:0,
+    load:async()=>++calls===1?new Uint8Array(bytes.length):bytes,
+    install:()=>true,unload(){},activate:()=>true,deactivate(){},onError:(_,e)=>errors.push(e)});
+  t.after(()=>stream.dispose());
+  const demand={support:[d.id]};
+  stream.update(demand);await flush();
+  for(let i=0;i<100&&!stream.canEnter(d.id);i++){
+    await new Promise(r=>setTimeout(r,1));stream.update(demand);
+  }
+  assert.match(errors[0].message,/hash mismatch/);
+  assert.ok(stream.canEnter(d.id));
+  stream.update({});
+  stream.update(demand);await flush();
+  assert.equal(stream.update(demand).cache.hits,1);
+  assert.equal(calls,2);
+});

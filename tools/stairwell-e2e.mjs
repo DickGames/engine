@@ -7,7 +7,8 @@ import { chromium } from "playwright-core";
 import { newProject, buildProject, serve } from "./project.mjs";
 
 const buildDemo = process.argv[2] === "--demo";
-const streamed=process.argv[2]==="--stream-project";
+const city=process.argv[2]==="--city-project";
+const streamed=city||process.argv[2]==="--stream-project";
 const keepDistricts = streamed || process.argv[2] === "--district-project";
 const keepFlight = process.argv[2] === "--flight" || keepDistricts;
 if ((buildDemo || keepFlight) && !process.argv[3]) throw Error("Pass an empty project directory after --demo or --flight");
@@ -111,10 +112,17 @@ async function buildAndCheck() {
     await writeFile(join(root,"scene.json"),JSON.stringify({
       version:1,entities:[actor("player",[1,.708,0])]
     }));
+    if(city){
+      const {makeFacade}=await import("./city-fixture.mjs");
+      for(let i=0;i<64;i++)await makeFacade(root,i,true);
+      for(let i=0;i<8;i++)await makeFacade(root,i,false);
+    }
     for(let i=0;i<64;i++){
       const scene="scenes/block-"+i+".json",x=2*i+1;
       await writeFile(join(root,scene),JSON.stringify({version:1,entities:[
         box("floor",[x,-.15,0],[2,.3,4]),
+        ...(city?[{id:"shop",shape:"mesh",asset:"../assets/shop"+i+".glb",position:[x,0,-2.7],
+          lod:{asset:"../assets/far"+(i%8)+".glb",distance:12}}]:[]),
         ...(streamed?[{id:"landmark",shape:"mesh",asset:"../assets/surveyor.glb",position:[x,0,-1]}]:[])
       ]}));
       districts.push({id:"b"+i,scene,bounds:[x-1,-2,x+1,2],entry:[x,0,0]});

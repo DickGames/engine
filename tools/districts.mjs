@@ -121,7 +121,7 @@ export async function bakeDistricts(root,stage,entries,previous) {
     }
   }
   await atomicWrite(await projectPath(stage,manifestPath),JSON.stringify(manifest,null,2)+"\n");
-  for (const name of ["districts.mjs","resource-stream.mjs"])
+  for (const name of ["districts.mjs","resource-stream.mjs","district-cache.mjs"])
     await copyFile(new URL("../web/"+name,import.meta.url),await projectPath(stage,"districts/"+name));
   return {path:manifestPath,count:districts.length,costs:districts.map(({id,costs})=>({id,...costs})),uniqueBytes:Object.values(resources).reduce((n,r)=>n+r.bytes,0)};
 }

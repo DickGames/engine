@@ -1,3 +1,4 @@
+import {districtCache} from "./district-cache.mjs";
 import { createAdaptiveProfile } from "./adaptive-profile.mjs";
 import { createDiagnostics, createTimeline, gpuTimer } from "./diagnostics.js";
 import { decode } from "./msgpack/decode.mjs";
@@ -124,38 +125,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
       event.preventDefault();
     }
   }
-  // Only immutable, verified district objects enter this per-player LRU.
-  const retained=new Map();
-  let budget=0,retainedBytes=0,hits=0,evictions=0;
-  function trim(){
-    while(retainedBytes>budget){
-      const key=retained.keys().next().value;
-      retainedBytes-=retained.get(key).byteLength;
-      retained.delete(key);
-      evictions++;
-    }
-  }
-  function setDistrictCacheBytes(bytes){
-    if(!Number.isSafeInteger(bytes)||bytes<0)throw RangeError("Invalid district cache size");
-    budget=bytes;
-    trim();
-  }
-  setDistrictCacheBytes(options.districtCacheBytes??0);
-  function remember(key,data){
-    if(!data.byteLength||data.byteLength>budget||retained.has(key))return;
-    retained.set(key,data);
-    retainedBytes+=data.byteLength;
-    trim();
-  }
-  function recall(key){
-    const data=retained.get(key);
-    if(data){
-      retained.delete(key);
-      retained.set(key,data);
-      hits++;
-    }
-    return data;
-  }
+  const cache=districtCache(options.districtCacheBytes);
+  const {remember,recall,resize:setDistrictCacheBytes}=cache;
   const maxAssetBytes = options.maxAssetBytes || 16 * 1024 * 1024;
   let generation = 0,
     changing = false,
@@ -1034,7 +1005,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       stats: () => {
         const data = viewer.stats?.();
         return {
-          districtCache:{budget,bytes:retainedBytes,entries:retained.size,hits,evictions},
+          districtCache:cache.stats,
           loadedAssets: installed.size,
           pendingAssets: loaded.size - installed.size,
           assetInstalls,

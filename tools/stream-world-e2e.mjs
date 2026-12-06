@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {preview} from "./preview.mjs";
 
+const baseCacheBytes=Number(process.env.DISTRICT_BASE_BYTES??0);
+const city=process.argv.includes("--city"),cacheBytes=Number(process.env.DISTRICT_CACHE_BYTES??0);
 for(const renderer of ["webgl2","auto"]){
   const session=await preview(process.argv[2],{renderer,width:320,height:180});
   const {page}=session;
@@ -13,7 +15,7 @@ for(const renderer of ["webgl2","auto"]){
       const {usedSize,backingStorageSize}=await cdp.send("Runtime.getHeapUsage");
       samples.push({...data,usedSize,backingStorageSize});
     });
-    const report=await page.evaluate(async gl=>{
+    const report=await page.evaluate(async ({gl,city,cacheBytes,baseCacheBytes})=>{
       const {districtWorldStream,fetchDistrictResource}=await import("/districts/districts.mjs");
       const gm=await import("/game.js"),vm=await import("/game_viewer.js");
       const gameWasm=await gm.default(),viewerWasm=await vm.default();
@@ -26,22 +28,24 @@ for(const renderer of ["webgl2","auto"]){
       const base=new URL("/districts/manifest.json",location.href);
       const world=await (await fetch(base)).json();
       const check=(ok,msg)=>{if(!ok)throw Error(msg)};
-      let loads=0,meshes=0,frames=0,crossings=0,peak=0,error;
-      const stream=districtWorldStream(world,game,viewer,{base,installs:2,budget:512*1024,
+      const unique=new Set();
+      let bytes=0,farFrames=0,loads=0,meshes=0,frames=0,crossings=0,peak=0,error;
+      const stream=districtWorldStream(world,game,viewer,{base,cacheBytes,baseCacheBytes,installs:2,budget:512*1024,
         onError:(k,e)=>{error=k+" "+e},
         load(k,signal){
-          loads++;
+          loads++;unique.add(k);bytes+=world.resources[k].bytes;
           if(k.endsWith(".glb"))meshes++;
           return fetchDistrictResource(base,k,signal,world.resources[k].bytes);
         }});
-      const demand=ids=>({support:ids,detail:ids});
-      async function ready(ids){
+      let cache;
+      async function ready(ids,far=false){
         for(let i=0;i<1000;i++){
-          const r=stream.update(demand(ids));
+          const r=stream.update({support:ids,visible:ids,detail:far?[ids[0]]:ids});
           if(error)throw Error(error);
           peak=Math.max(peak,r.reserved);
-          if(ids.every(id=>stream.canEnter(id))&&r.visuals.every(v=>v.level==="detail")){
-            check(r.drawCount===2*ids.length,"Wrong static draw count");
+          if(ids.every(id=>stream.canEnter(id))&&r.visuals.every(v=>v.level===(far&&v.id!==ids[0]?"far":"detail"))){
+            cache=r.cache;
+            check(r.drawCount===(city?3:2)*ids.length,"Wrong static draw count");
             check(JSON.parse(game.stats()).bodies===ids.length+1,"Wrong support count");
             return r;
           }
@@ -65,6 +69,11 @@ for(const renderer of ["webgl2","auto"]){
       for(const dir of [1,-1,1,-1,1,-1]){
         for(let i=dir===1?1:62;i>=0&&i<64;i+=dir){
           const next="b"+i;
+          if(city){
+            await ready([id,next],true);
+            x=step(0);
+            farFrames++;
+          }
           await ready([id,next]);
           if(crossings===126){
             const old=viewer;
@@ -100,7 +109,7 @@ for(const renderer of ["webgl2","auto"]){
             const gpu=JSON.parse(viewer.stats());
             check(gpu.visibleInstances>=3&&gpu.triangles>24,"Missing rendered geometry "+JSON.stringify(gpu));
             const models=Object.entries(stats.models);
-            check(models.filter(([k])=>k.startsWith("@district/")).length===1,"Shared model missing");
+            check(models.filter(([k])=>k.startsWith("@district/")).length===(city?3:1),"Wrong resident mesh count");
             await window.measure({crossings,meshSourceBytes:r.meshSourceBytes,visible:gpu.visibleInstances,triangles:gpu.triangles,skinBytes:gpu.skinUniformBytes,instances:gpu.instanceBufferBytes,resident:r.resident,gameBytes:gameWasm.memory.buffer.byteLength,
               viewerBytes:viewerWasm.memory.buffer.byteLength,capacity:stats.instanceCacheCpuCapacityBytes,
               modelBytes:models.reduce((n,[,m])=>n+m.vertexBytes+m.indexBytes+m.materialTextureBytes,0)});
@@ -112,9 +121,10 @@ for(const renderer of ["webgl2","auto"]){
       check(!Object.keys(JSON.parse(viewer.resource_stats()).models).some(k=>k.startsWith("@district/")),"Leaked model");
       const backend=viewer.backend();
       viewer.free();game.free();
-      return {backend,browser:navigator.userAgent,frames,crossings,loads,meshes,peak,replacedAfter:126};
-    },renderer==="webgl2");
-    assert.equal(report.meshes,1);
+      return {backend,browser:navigator.userAgent,frames,crossings,loads,meshes,peak,replacedAfter:126,farFrames,bytes,unique:unique.size,cache};
+    }, {gl:renderer==="webgl2",city,cacheBytes,baseCacheBytes});
+    if(city){assert.equal(report.unique,137);assert.equal(report.farFrames,378)}
+    else assert.equal(report.meshes,1);
     assert.equal(report.crossings,378);
     assert.deepEqual(session.errors,[]);
     console.log(JSON.stringify({...report,samples}));
