@@ -118,6 +118,15 @@ impl Action {
             seconds,
         })
     }
+    /// Seek a finite action on an external timeline. The end is exclusive,
+    /// just as in advance. A held pose has no finite playback clock.
+    pub fn seek(mut self, phase: f32) -> Option<Self> {
+        if self.held_weight.is_some() || !(0.0..1.0).contains(&phase) {
+            return None;
+        }
+        self.elapsed = phase * self.seconds;
+        Some(self)
+    }
     /// Hold a normalized clip sample indefinitely. Unkeyed joints keep their
     /// locomotion. The caller controls the weight during approach and release.
     pub fn held(slot: usize, phase: f32, weight: f32) -> Option<Self> {
@@ -557,6 +566,16 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn external_phase_matches_local_playback_and_expires() {
+        let clip = Action::start(3, 6.).unwrap();
+        assert!(clip.seek(0.75) == clip.advance(4.5));
+        assert!(clip.seek(0.75).unwrap().seek(0.) == Some(clip));
+        for end in [1., -1., f32::NAN, f32::INFINITY] {
+            assert!(clip.seek(end).is_none());
+        }
+        assert!(Action::held(1, 0., 1.).unwrap().seek(0.2).is_none());
+    }
     #[test]
     fn track_clamps_and_blends_shortest_arc() {
         let t = Track {
