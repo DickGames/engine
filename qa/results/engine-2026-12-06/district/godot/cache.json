@@ -1,0 +1,531 @@
+{
+  "chrome": "158.0.8127.108",
+  "hashes": {
+    "index.wasm": "fc74679e3b97f76878947fcd4fbe1268cbfa6188182a2e33bbc3f5dc9bfa57d0",
+    "index.js": "33c94cb3175f3333b82e2a3be5e8e86f77986f0aa2042b1631f6367a4e5bb6ba",
+    "index.pck": "f1b9487777560997b02f283a46634736f238c8198ac95e3e2949cf3f63bfb3f9",
+    "scene.mjs": "4b91bfa2dc5d475eab4329cce43232ca4924baa254970f386fceacae18dd0149"
+  },
+  "profiles": [
+    {
+      "persistent": false,
+      "samples": [
+        {
+          "cache": "cold",
+          "bytes": 10293790,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2188,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 21443,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 69148,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.pck",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 8117,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.icon.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 5700,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.position.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 1173,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2202,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "warm",
+          "bytes": 10185694,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "cold",
+          "bytes": 10293790,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2188,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 21443,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 69148,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.pck",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 8117,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.icon.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 5700,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.position.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 1173,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2202,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "warm",
+          "bytes": 10185694,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "cold",
+          "bytes": 10293790,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2188,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 21443,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 69148,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.pck",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 8117,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.icon.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 5700,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.position.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 1173,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2202,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "warm",
+          "bytes": 10185694,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "persistent": true,
+      "samples": [
+        {
+          "cache": "cold",
+          "bytes": 10293790,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2188,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 21443,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 69148,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.pck",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 8117,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.icon.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 5700,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.position.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 1173,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2202,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "warm",
+          "bytes": 0,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 0,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": []
+        },
+        {
+          "cache": "cold",
+          "bytes": 10293790,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2188,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 21443,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 69148,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.pck",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 8117,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.icon.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 5700,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.position.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 1173,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2202,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "warm",
+          "bytes": 0,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 0,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": []
+        },
+        {
+          "cache": "cold",
+          "bytes": 10293790,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 10185694,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": [
+            {
+              "path": "/godot/",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2188,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 21443,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 69148,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.wasm",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 10185394,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.pck",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 8117,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.icon.png",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 5700,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.position.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 1173,
+              "status": 200
+            },
+            {
+              "path": "/godot/index.audio.worklet.js",
+              "method": "GET",
+              "cacheControl": null,
+              "bodyBytes": 2202,
+              "status": 200
+            }
+          ]
+        },
+        {
+          "cache": "warm",
+          "bytes": 0,
+          "wasm": {
+            "path": "/godot/index.wasm",
+            "initiator": "fetch",
+            "transfer": 0,
+            "encoded": 10185394,
+            "decoded": 39514754
+          },
+          "requests": []
+        }
+      ]
+    }
+  ]
+}
