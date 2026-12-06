@@ -1,6 +1,7 @@
 //! Portable overlay primitives. Hosts bind semantic controls to the returned
 //! logical hit rectangles and supply icons as premultiplied user textures.
 pub mod dialog;
+pub mod guidance;
 use egui::*;
 use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
@@ -17,6 +18,8 @@ pub struct Overlay {
 }
 #[derive(Deserialize)]
 pub struct Group {
+    #[serde(default)]
+    pub opacity: Option<f32>,
     #[serde(default)]
     pub backdrop: String,
     pub kind: Kind,
@@ -36,6 +39,7 @@ pub struct Group {
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Bar,
+    Prompt,
     Label,
     Menu,
     Fan,
@@ -111,6 +115,8 @@ impl Overlay {
         );
         let mut hits = vec![];
         for g in &self.groups {
+            let mut p = p.clone();
+            p.set_opacity(g.opacity.unwrap_or(1.).clamp(0., 1.));
             let n = g.items.len();
             if n == 0 {
                 continue;
@@ -120,6 +126,29 @@ impl Overlay {
             let place = |size: Vec2| Rect::from_min_size(origin - size * a, size);
             let mut rects = vec![];
             match g.kind {
+                Kind::Prompt => {
+                    let limit =
+                        ((safe.width() - g.reserve - 8. * (n - 1) as f32) / n as f32).max(48.);
+                    let widths: Vec<_> = g
+                        .items
+                        .iter()
+                        .map(|i| {
+                            let icon = if i.icon > 0 { 26. } else { 0. };
+                            let key = if i.key.is_empty() {
+                                0.
+                            } else {
+                                width(&p, &i.key, 13.) + 22.
+                            };
+                            (26. + icon + key + width(&p, &i.text, 14.)).clamp(48., limit)
+                        })
+                        .collect();
+                    let mut x =
+                        place(vec2(widths.iter().sum::<f32>() + 8. * (n - 1) as f32, 48.)).min;
+                    for w in widths {
+                        rects.push(Rect::from_min_size(x, vec2(w, 48.)));
+                        x.x += w + 8.;
+                    }
+                }
                 Kind::Bar => {
                     let widths: Vec<_> = g
                         .items
@@ -237,6 +266,12 @@ impl Overlay {
                 } else {
                     bg
                 };
+                let hit = r;
+                let r = if g.kind == Kind::Prompt {
+                    r.shrink2(vec2(0., 5.))
+                } else {
+                    r
+                };
                 if g.kind != Kind::Label {
                     if matches!(g.kind, Kind::Bar | Kind::Fan) {
                         shadow(&p, r, 255)
@@ -257,6 +292,36 @@ impl Overlay {
                 let mut ic = c;
                 let mut tint = fg;
                 match g.kind {
+                    Kind::Prompt => {
+                        let mut x = r.left() + 13.;
+                        if i.icon > 0 {
+                            ic.x = x + 10.;
+                            x += 26.;
+                        }
+                        let mut end = r.right() - 13.;
+                        if !i.key.is_empty() {
+                            let w = width(&p, &i.key, 13.) + 13.;
+                            let k = Rect::from_center_size(pos2(end - w / 2., c.y), vec2(w, 23.));
+                            p.rect_filled(k, 5, fg.gamma_multiply(0.15));
+                            text(
+                                &p,
+                                k.center(),
+                                Align2::CENTER_CENTER,
+                                &i.key,
+                                13.,
+                                if i.selected { fg } else { gold },
+                            );
+                            end -= w + 9.;
+                        }
+                        text(
+                            &p,
+                            pos2(x, c.y),
+                            Align2::LEFT_CENTER,
+                            &fit(&p, &i.text, 14., (end - x).max(0.)),
+                            14.,
+                            fg,
+                        );
+                    }
                     Kind::Menu => {
                         ic.x = r.left() + 24.;
                         text(
@@ -344,7 +409,7 @@ impl Overlay {
                 }
                 hits.push(Hit {
                     id: i.id.clone(),
-                    rect: [r.left(), r.top(), r.width(), r.height()],
+                    rect: [hit.left(), hit.top(), hit.width(), hit.height()],
                 });
             }
         }
