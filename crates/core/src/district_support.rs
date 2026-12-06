@@ -1,6 +1,21 @@
 use crate::World;
 
 impl World {
+    /// Flatten authored parent transforms once without constructing a second physics world.
+    pub fn static_draws(source: &str) -> Result<String, String> {
+        let mut scene = crate::Scene::parse(source)?;
+        for e in &mut scene.entities {
+            if e.body.as_ref().is_some_and(|b| b.kind != crate::BodyKind::Fixed)
+                || e.animator.is_some() || e.animation.is_some()
+            {
+                return Err(format!("{} belongs in the live simulation", e.id));
+            }
+            e.body = None;
+        }
+        let world = Self::from_scene(&scene)?;
+        serde_json::to_string(&crate::Draws(&world, 1.)).map_err(|e| e.to_string())
+    }
+
     /// Attach the fixed, solid geometry of an exported scene in world coordinates.
     /// Pages are transient. Install again after replacing or restoring a world.
     pub fn install_support(&mut self, key: &str, source: &str) -> Result<usize, String> {

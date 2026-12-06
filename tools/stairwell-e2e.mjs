@@ -7,7 +7,8 @@ import { chromium } from "playwright-core";
 import { newProject, buildProject, serve } from "./project.mjs";
 
 const buildDemo = process.argv[2] === "--demo";
-const keepDistricts = process.argv[2] === "--district-project";
+const streamed=process.argv[2]==="--stream-project";
+const keepDistricts = streamed || process.argv[2] === "--district-project";
 const keepFlight = process.argv[2] === "--flight" || keepDistricts;
 if ((buildDemo || keepFlight) && !process.argv[3]) throw Error("Pass an empty project directory after --demo or --flight");
 const root = buildDemo || keepFlight ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), "sdk-stairwell-"));
@@ -104,7 +105,7 @@ async function buildAndCheck() {
       {id:"jump",scene:"scenes/jump.json",bounds:[-20,-20,20,20],entry:[0,0,0]}
     ]
   }));
-  const support=process.argv[2]==="--support-test";
+  const support=streamed || process.argv[2]==="--support-test";
   if(support){
     const districts=[];
     await writeFile(join(root,"scene.json"),JSON.stringify({
@@ -113,14 +114,15 @@ async function buildAndCheck() {
     for(let i=0;i<64;i++){
       const scene="scenes/block-"+i+".json",x=2*i+1;
       await writeFile(join(root,scene),JSON.stringify({version:1,entities:[
-        box("floor",[x,-.15,0],[2,.3,4])
+        box("floor",[x,-.15,0],[2,.3,4]),
+        ...(streamed?[{id:"landmark",shape:"mesh",asset:"../assets/surveyor.glb",position:[x,0,-1]}]:[])
       ]}));
       districts.push({id:"b"+i,scene,bounds:[x-1,-2,x+1,2],entry:[x,0,0]});
     }
     await writeFile(join(root,"districts.json"),JSON.stringify({version:1,id:"blocks",revision:1,start:"b0",districts}));
   }
   await buildProject(root);
-  if(support)return (await import("./support-e2e.mjs")).checkSupport(root);
+  if(support&&!streamed)return (await import("./support-e2e.mjs")).checkSupport(root);
   if(districts && !keepDistricts)return (await import("./district-transition-e2e.mjs")).checkTransitions(root);
   if (buildDemo || keepFlight) return;
   server = await serve(join(root,"dist"));

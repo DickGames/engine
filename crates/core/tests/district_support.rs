@@ -68,3 +68,16 @@ fn camera_observes_streamed_solids_before_and_after_eviction() {
     assert!(w.remove_support("west"));
     assert!(w.presentation_camera(0.5).eye[2] > 1.9);
 }
+
+#[test]
+fn static_draws_flatten_parent_transforms_and_reject_live_actors() {
+    let scene = r#"{"version":1,"entities":[
+        {"id":"root","position":[4,0,0]},
+        {"id":"child","parent":"root","position":[1,2,3]}
+    ]}"#;
+    let draws: Vec<serde_json::Value> =
+        serde_json::from_str(&World::static_draws(scene).unwrap()).unwrap();
+    let child = draws.iter().find(|e| e["id"] == "child").unwrap();
+    assert_eq!(child["position"], serde_json::json!([5.0,2.0,3.0]));
+    assert!(World::static_draws(PAGE).is_err());
+}

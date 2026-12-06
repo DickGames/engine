@@ -19,6 +19,7 @@ mod web {
         surface: wgpu::Surface<'static>,
         presentation: crate::frame_delta::Presentation,
         inspection_camera: Option<engine_render::Camera>,
+        scenery: Vec<engine_render::Entity>,
     }
     #[wasm_bindgen]
     impl Viewer {
@@ -66,7 +67,7 @@ mod web {
                 .await
                 .map_err(|e| JsValue::from_str(&e))?;
             render.configure(&surface);
-            Ok(Self { render, surface, presentation: Default::default(), inspection_camera: None })
+            Ok(Self { render, surface, presentation: Default::default(), inspection_camera: None, scenery: Vec::new() })
         }
         pub fn set_reflections(&mut self,enabled:bool){self.render.set_reflections(enabled);}
         pub fn set_lightmap_enabled(&mut self,enabled:bool){self.render.set_lightmap_enabled(enabled);}
@@ -110,6 +111,11 @@ mod web {
             self.render.reset_exposure();
             Ok(())
         }
+        /// Independent of live delta indices. Replace only when resident scenery changes.
+        pub fn set_static_draws(&mut self, json: &str) -> Result<(), JsValue> {
+            self.scenery = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            Ok(())
+        }
         pub fn render_current(&mut self, indices: &[u32], assets: Vec<String>, time: f32) -> Result<(), JsValue> {
             let frame = &mut self.presentation.frame;
             if indices.len() != assets.len() || indices.iter().any(|&i| i as usize >= frame.entities.len()) {
@@ -123,7 +129,10 @@ mod web {
             if let Some(camera) = &mut self.inspection_camera {
                 std::mem::swap(&mut frame.camera, camera);
             }
+            let live = frame.entities.len();
+            frame.entities.append(&mut self.scenery);
             let result = self.render.render_surface(&self.surface, frame, time);
+            self.scenery.extend(frame.entities.drain(live..));
             if let Some(camera) = &mut self.inspection_camera {
                 std::mem::swap(&mut frame.camera, camera);
             }

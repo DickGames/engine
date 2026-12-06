@@ -295,3 +295,112 @@ export function districtSupportStream(manifest,game,options={}) {
     dispose:stream.dispose
   };
 }
+
+// One queue owns the immutable scene bytes and meshes. Physics residency follows
+// support demand independently of visual tiers. The host owns live delta slots.
+export function districtWorldStream(manifest,game,viewer,options={}) {
+  const world=validateDistricts(manifest);
+  const districts=new Map(world.districts.map(d=>[d.id,d]));
+  const scenes=new Set(world.districts.map(d=>d.scene));
+  for(const d of districts.values())if(d.required.some(k=>k!==d.scene))
+    throw Error("Custom support payloads require districtStream activation: "+d.id);
+  const identity=game.support_world_id(),current=()=>game.support_world_id()===identity;
+  const refs=new Map(),decoder=new TextDecoder("utf-8",{fatal:true});
+  const mesh=key=>"@district/"+key;
+  const residentMeshes=new Map();
+  let signature="",layer="[]",drawCount=0,meshSourceBytes=0,disposed=false;
+  const stream=districtStream(world,{
+    ...options,
+    install(key,bytes){
+      if(scenes.has(key)){
+        const source=decoder.decode(bytes);
+        return {source,draws:JSON.parse(game.static_draws(source))};
+      }
+      if(!key.endsWith(".glb"))throw Error("Expected district mesh: "+key);
+      viewer.install_glb(mesh(key),bytes);
+      residentMeshes.set(key,bytes);
+      meshSourceBytes+=bytes.byteLength;
+      return mesh(key);
+    },
+    unload(key){
+      if(!residentMeshes.has(key))return;
+      meshSourceBytes-=residentMeshes.get(key).byteLength;
+      residentMeshes.delete(key);
+      viewer.unload_glb(mesh(key));
+    },
+    activate(d,get){
+      const n=refs.get(d.scene)??0;
+      if(!n)game.install_support(d.scene,get(d.scene).source);
+      refs.set(d.scene,n+1);
+      return true;
+    },
+    deactivate(d){
+      const n=refs.get(d.scene)-1;
+      if(n)refs.set(d.scene,n);
+      else{
+        refs.delete(d.scene);
+        if(current())game.remove_support(d.scene);
+      }
+    }
+  });
+  function dispose(){
+    if(disposed)return;
+    disposed=true;
+    viewer.set_static_draws("[]");
+    layer="[]";
+    stream.dispose();
+  }
+  function update(demand,now){
+    if(!current()){dispose();throw Error("Support world replaced. Create a new districtWorldStream")}
+    const report=stream.update(demand,now);
+    const pages=new Map();
+    for(const {id,level} of report.visuals){
+      const d=districts.get(id);
+      if(!stream.get(d.scene))continue;
+      const old=pages.get(d.scene);
+      if(!old||level==="detail"||(level==="far"&&old.level==="pending"))pages.set(d.scene,{d,level});
+    }
+    const next=JSON.stringify([...pages.values()].map(({d,level})=>[d.id,level]));
+    if(next!==signature){
+      const draws=[];
+      for(const [key,{d,level}] of pages){
+        const overrides=new Map();
+        if(level==="far")for(const group of d.groups??[]){
+          group.members.forEach((m,i)=>overrides.set(m.id,i===0?group.asset:null));
+        }
+        for(const e of stream.get(key).draws){
+          if(!e.visible||(level==="pending"&&e.asset))continue;
+          const asset=overrides.has(e.id)?overrides.get(e.id):
+            (level==="far"&&e.lod?e.lod.asset:e.asset);
+          if(overrides.has(e.id)&&!asset)continue;
+          if(asset&&!stream.get(asset))throw Error("Missing resident mesh: "+asset);
+          draws.push({...e,id:"@district/"+key+"/"+e.id,asset:asset?mesh(asset):undefined,lod:undefined});
+        }
+      }
+      const json=JSON.stringify(draws);
+      viewer.set_static_draws(json);
+      layer=json;
+      drawCount=draws.length;
+      signature=next;
+    }
+    return {...report,drawCount,meshSourceBytes};
+  }
+  // The host owns both viewers. A failed replacement leaves the old binding intact.
+  function replaceViewer(next){
+    if(disposed||!current()||next===viewer)throw Error("Expected a fresh viewer and live world");
+    const added=[];
+    try{
+      for(const [key,bytes] of residentMeshes){
+        next.install_glb(mesh(key),bytes);
+        added.push(key);
+      }
+      next.set_static_draws(layer);
+    }catch(error){
+      for(const key of added)next.unload_glb(mesh(key));
+      throw error;
+    }
+    viewer=next;
+  }
+  return {update,dispose,replaceViewer,releaseSupport:stream.releaseSupport,
+    canEnter:id=>current()&&stream.canEnter(id),standOn:id=>current()&&stream.standOn(id)};
+}

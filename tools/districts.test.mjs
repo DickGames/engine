@@ -299,3 +299,50 @@ test("district byte pressure serializes oversized support without losing the sta
     stream.update({});
   }
 });
+
+test("live scenery shows primitives before meshes and keeps far geometry until detail arrives",async t=>{
+  const {districtWorldStream}=await import("../web/districts.mjs");
+  const {build}=await fixture(t),world=await build("a","lamp");
+  const d=world.districts[0],near=d.detail[0],far=d.far.find(k=>k.endsWith(".glb"));
+  for(const page of world.districts)page.required=[page.scene];
+  const pending=new Map(),models=new Set(),floors=new Set();
+  let draws=[];
+  const game={
+    support_world_id:()=>"1",
+    static_draws:()=>JSON.stringify([{id:"floor",visible:true},{id:"lamp",visible:true,asset:near,lod:{asset:far}}]),
+    install_support:k=>floors.add(k),remove_support:k=>floors.delete(k)
+  };
+  const viewer={
+    install_glb:k=>models.add(k),unload_glb:k=>models.delete(k),
+    set_static_draws:json=>{draws=JSON.parse(json)}
+  };
+  const stream=districtWorldStream(world,game,viewer,{limit:4,installs:4,timeoutMs:0,
+    load:k=>new Promise(resolve=>pending.set(k,()=>resolve(new Uint8Array())))});
+  t.after(()=>stream.dispose());
+  const demand={support:[d.id],detail:[d.id]};
+  stream.update(demand);
+  pending.get(d.scene)();await flush();
+  assert.equal(stream.update(demand).drawCount,1);
+  assert.ok(stream.standOn(d.id));
+  pending.get(far)();await flush();
+  assert.equal(stream.update(demand).visuals[0].level,"far");
+  assert.equal(draws[1].asset,"@district/"+far);
+  pending.get(near)();await flush();
+  assert.equal(stream.update(demand).visuals[0].level,"detail");
+  assert.equal(draws[1].asset,"@district/"+near);
+  const rejected=new Set();
+  assert.throws(()=>stream.replaceViewer({
+    install_glb:k=>rejected.add(k),unload_glb:k=>rejected.delete(k),
+    set_static_draws(){throw Error("lost again")}
+  }),/lost again/);
+  assert.equal(rejected.size,0);
+  assert.ok(stream.canEnter(d.id));
+  stream.update({});
+  assert.equal(draws.length,0);
+  assert.equal(models.size,0);
+  assert.equal(floors.size,1);
+  stream.releaseSupport();
+  stream.update({visible:[d.id]});
+  assert.equal(floors.size,0);
+  assert.equal(draws.length,1);
+});

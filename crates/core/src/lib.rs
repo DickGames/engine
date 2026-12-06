@@ -1035,6 +1035,9 @@ macro_rules! export_game {
                 pub fn set_physics_debug_enabled(&mut self, enabled: bool) {
                     self.inner.world.set_physics_debug_enabled(enabled);
                 }
+                pub fn static_draws(&self, scene: &str) -> Result<String, JsValue> {
+                    $crate::World::static_draws(scene).map_err(|e| JsValue::from_str(&e))
+                }
                 pub fn support_world_id(&self) -> String {
                     self.inner.world.scene_id().to_string()
                 }
