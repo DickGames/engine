@@ -154,3 +154,68 @@ impl DynamicTriangles {
         }
     }
 }
+
+/// Draw one static triangle mesh at many world offsets. The caller binds the
+/// mesh in slot zero and a pipeline that adds location 8 to the local position.
+/// Only changed translations are uploaded (12 bytes per finite XYZ triple).
+#[derive(Default)]
+pub struct TranslationInstances {
+    positions: Vec<[f32; 3]>,
+    stream: DynamicTriangles,
+}
+
+impl TranslationInstances {
+    pub fn layout() -> VertexBufferLayout<'static> {
+        const ATTRIBUTES: [VertexAttribute; 1] = vertex_attr_array![8 => Float32x3];
+        VertexBufferLayout {
+            array_stride: 12,
+            step_mode: VertexStepMode::Instance,
+            attributes: &ATTRIBUTES,
+        }
+    }
+
+    fn replace(&mut self, xyz: &[f32]) -> bool {
+        let positions = xyz.chunks_exact(3).filter_map(|p| {
+            p.iter()
+                .all(|v| v.is_finite())
+                .then_some([p[0], p[1], p[2]])
+        });
+        if self.positions.iter().copied().eq(positions.clone()) {
+            return false;
+        }
+        self.positions.clear();
+        self.positions.extend(positions);
+        true
+    }
+
+    /// Ignore incomplete or non-finite triples. Empty input hides every copy.
+    pub fn upload(&mut self, device: &Device, queue: &Queue, xyz: &[f32]) {
+        if self.replace(xyz) {
+            self.stream.upload(device, queue, &self.positions);
+        }
+    }
+
+    pub fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, vertices: u32) {
+        if self.stream.count != 0 && vertices != 0 {
+            pass.set_vertex_buffer(1, self.stream.buffer.as_ref().unwrap().slice(..));
+            pass.draw(0..vertices, 0..self.stream.count);
+        }
+    }
+}
+
+#[test]
+fn translations_filter_reuse_move_and_clear() {
+    let mut batch = TranslationInstances::default();
+    let layout = TranslationInstances::layout();
+    assert_eq!(layout.array_stride, 12);
+    assert_eq!(layout.step_mode, VertexStepMode::Instance);
+    assert_eq!(layout.attributes[0].shader_location, 8);
+    assert!(batch.replace(&[1., 2., 3., f32::NAN, 0., 0., -1., 0., 2., 4.]));
+    assert_eq!(batch.positions, [[1., 2., 3.], [-1., 0., 2.]]);
+    assert!(!batch.replace(&[1., 2., 3., -1., 0., 2.]));
+    assert!(batch.replace(&[1., 2., 4., -1., 0., 2.]));
+    assert!(batch.replace(&[]));
+    assert!(!batch.replace(&[f32::INFINITY, 0., 0.]));
+    assert!(batch.replace(&vec![0.; 968 * 3]));
+    assert_eq!(bytemuck::cast_slice::<_, u8>(&batch.positions).len(), 11616);
+}
