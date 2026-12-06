@@ -104,7 +104,23 @@ async function buildAndCheck() {
       {id:"jump",scene:"scenes/jump.json",bounds:[-20,-20,20,20],entry:[0,0,0]}
     ]
   }));
+  const support=process.argv[2]==="--support-test";
+  if(support){
+    const districts=[];
+    await writeFile(join(root,"scene.json"),JSON.stringify({
+      version:1,entities:[actor("player",[1,.708,0])]
+    }));
+    for(let i=0;i<64;i++){
+      const scene="scenes/block-"+i+".json",x=2*i+1;
+      await writeFile(join(root,scene),JSON.stringify({version:1,entities:[
+        box("floor",[x,-.15,0],[2,.3,4])
+      ]}));
+      districts.push({id:"b"+i,scene,bounds:[x-1,-2,x+1,2],entry:[x,0,0]});
+    }
+    await writeFile(join(root,"districts.json"),JSON.stringify({version:1,id:"blocks",revision:1,start:"b0",districts}));
+  }
   await buildProject(root);
+  if(support)return (await import("./support-e2e.mjs")).checkSupport(root);
   if(districts && !keepDistricts)return (await import("./district-transition-e2e.mjs")).checkTransitions(root);
   if (buildDemo || keepFlight) return;
   server = await serve(join(root,"dist"));

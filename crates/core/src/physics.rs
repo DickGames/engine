@@ -160,6 +160,7 @@ pub(crate) struct Physics {
     // Newly spawned colliders are absent from the bounds index until its next sync.
     unindexed: Vec<ColliderHandle>,
     events: Queue,
+    pub(crate) pages: HashMap<String, Vec<String>>,
     by_name: HashMap<String, RigidBodyHandle>,
     names: HashMap<ColliderHandle, String>,
     gravity: Vector<f32>,
@@ -181,12 +182,18 @@ impl Physics {
             query_dirty: true,
             unindexed: Vec::new(),
             events: Queue::default(),
+            pages: HashMap::new(),
             by_name: HashMap::new(),
             names: HashMap::new(),
             gravity: g.into(),
             supports: HashMap::new(),
         }
     }
+    pub fn prune_removed_colliders(&mut self) {
+        self.unindexed.retain(|h| self.colliders.contains(*h));
+        self.supports.retain(|_, s| self.colliders.contains(s.collider));
+    }
+    pub fn contains_body(&self, id: &str) -> bool { self.by_name.contains_key(id) }
     pub fn add(&mut self, e: &Entity) {
         let Some(def) = &e.body else { return };
         self.query_dirty = true;
@@ -633,13 +640,14 @@ impl Physics {
             {
                 return true;
             }
-            let key = world.names[id];
-            let previous = sample_movers.then(|| world.previous.get(&key)).flatten();
+            // Streamed static solids have no presentation entity to interpolate.
+            let previous = world.names.get(id).filter(|_| sample_movers)
+                .and_then(|key| world.previous.get(key).map(|pose| (*key, pose)));
             if changed != previous.is_some() {
                 return true;
             }
             let pose = match previous {
-                Some(previous) => {
+                Some((key, previous)) => {
                     let current = crate::Pose::of(&world.entities[key]);
                     let sample = if alpha >= 1. {
                         current

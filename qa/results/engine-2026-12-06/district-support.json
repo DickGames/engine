@@ -1,0 +1,9 @@
+{
+  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "districts": 64,
+  "crossings": 126,
+  "checks": 5256,
+  "peak": 3,
+  "maxTicks": 43,
+  "maxError": 0.025000000000005684
+}

@@ -262,3 +262,36 @@ export function districtGroups(district,address){
     }
   }));
 }
+
+// A physics-only consumer for an embedded Game. Each immutable scene contributes
+// one set of static solids, even if several districts refer to the same object.
+export function districtSupportStream(manifest,game,options={}) {
+  const world=validateDistricts(manifest);
+  for(const d of world.districts)if(d.required.some(k=>k!==d.scene))
+    throw Error("Custom support payloads require districtStream activation: "+d.id);
+  const identity=game.support_world_id();
+  const current=()=>game.support_world_id()===identity;
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  const stream=districtStream(world,{
+    ...options,
+    install(key,bytes){
+      if(!current())throw Error("Support world replaced");
+      return game.install_support(key,decoder.decode(bytes));
+    },
+    unload(key){if(current())game.remove_support(key)},
+    activate:()=>current(),deactivate(){}
+  });
+  return {
+    update(support,now){
+      if(!current()){
+        stream.dispose();
+        throw Error("Support world replaced. Create a new districtSupportStream");
+      }
+      return stream.update({support},now);
+    },
+    canEnter:id=>current()&&stream.canEnter(id),
+    standOn:id=>current()&&stream.standOn(id),
+    releaseSupport:stream.releaseSupport,
+    dispose:stream.dispose
+  };
+}

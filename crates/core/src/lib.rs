@@ -21,6 +21,7 @@ mod query;
 pub use query::Component;
 mod prefab;
 pub mod district_state;
+mod district_support;
 mod save;
 pub use prefab::{PrefabInstance, PrefabPose};
 mod scene;
@@ -272,6 +273,10 @@ impl World {
         Ok(world)
     }
     fn insert(&mut self, e: Entity) -> Result<EntityKey, String> {
+        #[cfg(feature = "physics")]
+        if self.physics.as_ref().is_some_and(|p| p.contains_body(&e.id)) {
+            return Err(format!("occupied physics id {}", e.id));
+        }
         if e.body.is_some() {
             #[cfg(feature = "physics")]
             self.physics
@@ -1029,6 +1034,15 @@ macro_rules! export_game {
                 }
                 pub fn set_physics_debug_enabled(&mut self, enabled: bool) {
                     self.inner.world.set_physics_debug_enabled(enabled);
+                }
+                pub fn support_world_id(&self) -> String {
+                    self.inner.world.scene_id().to_string()
+                }
+                pub fn install_support(&mut self, key: &str, scene: &str) -> Result<usize, JsValue> {
+                    self.inner.world.install_support(key, scene).map_err(|e| JsValue::from_str(&e))
+                }
+                pub fn remove_support(&mut self, key: &str) -> bool {
+                    self.inner.world.remove_support(key)
                 }
                 pub fn character_on_floor(&mut self, id: &str) -> Option<bool> {
                     self.inner.world.character_on_floor(id)
