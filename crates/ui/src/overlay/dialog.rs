@@ -15,8 +15,17 @@ pub struct Dialog {
     pub muted: [u8; 3],
 }
 #[derive(Deserialize)]
+pub struct Shortcut {
+    pub label: String,
+    pub keys: Vec<String>,
+}
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Row {
+    Shortcuts {
+        id: String,
+        entries: Vec<Shortcut>,
+    },
     Text {
         item: Item,
     },
@@ -116,7 +125,12 @@ impl Style {
                 fg,
             );
         } else {
-            let pad = if i.icon > 0 {
+            let narrow = flat && r.width() < 165.;
+            let font = if narrow { 13. } else { 16. };
+            let pad = if i.icon > 0 && narrow {
+                icon(p, i, r.left_center() + vec2(18., 0.), fg);
+                34.
+            } else if i.icon > 0 {
                 icon(p, i, r.left_center() + vec2(28., 0.), fg);
                 49.
             } else {
@@ -131,8 +145,13 @@ impl Style {
                 p,
                 at,
                 align,
-                &fit(p, &i.text, 16., r.width() - pad - 13.),
-                16.,
+                &fit(
+                    p,
+                    &i.text,
+                    font,
+                    r.width() - pad - if narrow { 4. } else { 13. },
+                ),
+                font,
                 fg,
             );
         }
@@ -256,6 +275,64 @@ impl Dialog {
                         false,
                     );
                     y += 64.;
+                }
+                Row::Shortcuts { id, entries } => {
+                    let top = y;
+                    for entry in entries {
+                        let widths: Vec<_> = entry
+                            .keys
+                            .iter()
+                            .map(|k| (width(&p, k, 13.) + 15.).max(26.))
+                            .collect();
+                        let span =
+                            widths.iter().sum::<f32>() + 4. * widths.len().saturating_sub(1) as f32;
+                        let lines = p.layout(
+                            entry.label.clone(),
+                            FontId::proportional(15.),
+                            s.ink,
+                            (w - span - 14.).max(50.),
+                        );
+                        let h = (lines.size().y + 12.).max(37.);
+                        let cy = y + h / 2.;
+                        p.galley(pos2(l, cy - lines.size().y / 2.), lines, s.ink);
+                        let mut x = l + w - span;
+                        for (key, kw) in entry.keys.iter().zip(widths) {
+                            let cap = Rect::from_center_size(pos2(x + kw / 2., cy), vec2(kw, 24.));
+                            p.rect_filled(cap, 5, Color32::from_white_alpha(30));
+                            p.rect_stroke(
+                                cap,
+                                5,
+                                (1., Color32::from_white_alpha(48)),
+                                StrokeKind::Inside,
+                            );
+                            let direction = match key.as_str() {
+                                "←" => Some(Vec2::LEFT),
+                                "→" => Some(Vec2::RIGHT),
+                                "↑" => Some(Vec2::UP),
+                                "↓" => Some(Vec2::DOWN),
+                                _ => None,
+                            };
+                            if let Some(d) = direction {
+                                let tip = cap.center() + 5. * d;
+                                let side = 4. * d.rot90();
+                                p.line_segment([cap.center() - 5. * d, tip], (1.5, s.ink));
+                                p.add(Shape::line(
+                                    vec![tip - 4. * d + side, tip, tip - 4. * d - side],
+                                    (1.5, s.ink),
+                                ));
+                            } else {
+                                text(&p, cap.center(), Align2::CENTER_CENTER, key, 13., s.ink);
+                            }
+                            x += kw + 4.;
+                        }
+                        y += h;
+                    }
+                    hit(
+                        &mut out,
+                        id,
+                        Rect::from_min_size(pos2(l, top), vec2(w, y - top)),
+                    );
+                    y += 12.;
                 }
                 Row::Grid { items } => {
                     let cols = (((w + 10.) / 230.).floor() as usize).max(1);
