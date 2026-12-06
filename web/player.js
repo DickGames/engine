@@ -177,6 +177,10 @@ export async function startGame(canvas, sceneURL, options = {}) {
         }
         chunks.length = 0;
         copied?.();
+        if (href.startsWith(objectRoot.href)) {
+          const {verifyDistrictBytes}=await districtTools();
+          await verifyDistrictBytes(href.slice(objectRoot.href.length),data);
+        }
         if (!stopped && loaded.get(href) === task) {
           const installedSpan=timeline?.begin("asset.install",context);
           try { viewer.install_glb(href, data); } finally { installedSpan?.(); }
@@ -291,37 +295,59 @@ export async function startGame(canvas, sceneURL, options = {}) {
   function save(slot = "quick") {
     if (changing || stopped) throw Error("Game save unavailable");
     const text = game.save_json(saveKey, relativeScene(sceneAddress, gameRoot));
-    slots.write(slot, text);
+    // Preserve the Rust JSON verbatim. Parsing and re-encoding game state
+    // here would round integer identifiers above Number.MAX_SAFE_INTEGER.
+    slots.write(slot,activeDistrict
+      ? '{"districtRelease":'+JSON.stringify(activeDistrict)+','+text.slice(1)
+      : text);
   }
-  async function load(slot = "quick") {
+  const base=new URL("districts/manifest.json",gameRoot);
+  const objectRoot=new URL("objects/",base);
+  const districtTools=()=>import(new URL("districts/districts.mjs",gameRoot));
+  async function load(slot = "quick", options = {}) {
     const text = slots.read(slot);
-    return installScene(sceneFromSave(text, saveKey, gameRoot), text);
+    const url=sceneFromSave(text,saveKey,gameRoot);
+    const ref=JSON.parse(text).districtRelease;
+    if (ref===undefined) return installScene(url,text);
+    const request=++districtRequest;
+    const {restoreDistrict}=await districtTools();
+    const latest=options?.latestDistrict===true;
+    const world=await restoreDistrict(base,ref,latest);
+    return enterDistrict(world,ref.id,request,text,latest ? undefined : url);
   }
   let inspectionCamera=null;
-  let districtManifest,logicalScene=sceneAddress;
+  let districtManifest,activeDistrict,logicalScene=sceneAddress;
   let districtRequest=0;
   async function changeDistrict(id) {
     const request=++districtRequest;
-    const base=new URL("districts/manifest.json",gameRoot);
-    const {validateDistricts,fetchDistrictResource}=await import(new URL("districts/districts.mjs",gameRoot));
-    if (!districtManifest) districtManifest=validateDistricts(await (await checked(base)).json());
-    const district=districtManifest.districts.find(d=>d.id===(id ?? districtManifest.start));
+    const {validateDistricts}=await districtTools();
+    const world=districtManifest ?? validateDistricts(await (await checked(base)).json());
+    return enterDistrict(world,id ?? world.start,request);
+  }
+  async function enterDistrict(world,id,request,saved,expectedURL) {
+    const {fetchDistrictResource,districtRelease}=await districtTools();
+    const district=world.districts.find(d=>d.id===id);
     if (!district) throw Error("Unknown district");
+    const url=new URL(district.scene,objectRoot);
+    if (expectedURL && expectedURL.href!==url.href) throw Error("District checkpoint scene mismatch");
+    const ref={...await districtRelease(world),id};
     // Standard games construct physics directly from the compiled scene.
     // External collision pages require an embedded host with an activation hook.
     if (district.required.some(key=>key!==district.scene))
       throw Error("External support pages require districtStream activation");
     const key=district.scene;
-    const bytes=await fetchDistrictResource(base,key,undefined,districtManifest.resources[key].bytes);
+    const bytes=await fetchDistrictResource(base,key,undefined,world.resources[key].bytes);
     if (request!==districtRequest || stopped) throw Error("District change superseded");
     const logicalURL=new URL(district.source,gameRoot);
     relativeScene(logicalURL,gameRoot);
-    return installScene(new URL("objects/"+key,base),undefined,new TextDecoder().decode(bytes),logicalURL);
+    return installScene(url,saved,new TextDecoder().decode(bytes),logicalURL,{world,ref});
   }
   function changeScene(path) {
-    return installScene(new URL(path, logicalScene));
+    const url=new URL(path,logicalScene);
+    const target=districtManifest?.districts.find(d=>new URL(d.source,gameRoot).href===url.href);
+    return target ? changeDistrict(target.id) : installScene(url);
   }
-  async function installScene(nextURL, saved, verifiedSource, logicalURL=nextURL) {
+  async function installScene(nextURL, saved, verifiedSource, logicalURL=nextURL, district) {
     districtRequest++;
     if (changing || stopped) throw Error("Scene change unavailable");
     changing = true;
@@ -362,6 +388,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
       game.free();
       game = nextGame;
       logicalScene=logicalURL;
+      activeDistrict=district?.ref;
+      if (district) districtManifest=district.world;
       nextGame = null;
       pinned.clear();
       evictExcept(refs);

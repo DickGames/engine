@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,readFile,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {bakeDistricts} from "./districts.mjs";
-import {districtStream,planDistricts,validateDistricts} from "../web/districts.mjs";
+import {districtRelease,verifyDistrictBytes,districtStream,planDistricts,validateDistricts} from "../web/districts.mjs";
 
 async function fixture(t) {
   const root=await mkdtemp(join(tmpdir(),"districts-"));
@@ -109,4 +109,31 @@ test("automatic rigid LOD reduces geometry and preserves explicit author choices
   assert.equal(manual.lod.distance,77);
   assert.equal(manual.asset,manual.lod.asset);
   assert.ok(modelInfo(await read(auto.lod.asset)).triangles<modelInfo(await read(auto.asset)).triangles);
+});
+
+
+test("identical exports preserve the previous distinct district release and expire older ones",async t=>{
+  const {root,build}=await fixture(t);
+  const first=await build("one","original");
+  const second=await build("two","updated","one");
+  await build("repeat","updated","two");
+  const key=(await districtRelease(first)).manifest;
+  const lamp=first.districts[0].detail[0];
+  const object=(dir,k)=>join(root,dir,"districts/objects",k);
+  assert.deepEqual(JSON.parse(await readFile(object("repeat",key))),first);
+  const bytes=await readFile(object("repeat",lamp));
+  await verifyDistrictBytes(lamp,bytes);
+  bytes[0]^=1;
+  await assert.rejects(verifyDistrictBytes(lamp,bytes),/hash mismatch/);
+  await build("three","third","repeat");
+  for (const expired of [key,lamp]) await assert.rejects(readFile(object("three",expired)),{code:"ENOENT"});
+  assert.deepEqual(JSON.parse(await readFile(object("three",(await districtRelease(second)).manifest))),second);
+});
+
+test("a corrupt retained manifest cannot silently advance the release window",async t=>{
+  const {root,build}=await fixture(t);
+  const first=await build("one","original");
+  await build("two","updated","one");
+  await writeFile(join(root,"two/districts/objects",(await districtRelease(first)).manifest),"{}");
+  await assert.rejects(build("repeat","updated","two"),/Damaged previous district manifest/);
 });

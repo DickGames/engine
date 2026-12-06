@@ -31,15 +31,47 @@ export function validateDistricts(world) {
   return world;
 }
 
+async function digestHex(bytes) {
+  const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+  return Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("");
+}
+
+export async function districtRelease(world) {
+  validateDistricts(world);
+  const bytes=new TextEncoder().encode(JSON.stringify(world));
+  return {world:world.id,manifest:await digestHex(bytes)+".json",bytes:bytes.length};
+}
+
+export async function restoreDistrict(base,ref,latest=false) {
+  if (!ref || !idPattern.test(ref.id) || typeof ref.id!=="string" ||
+      !keyPattern.test(ref.manifest) || !ref.manifest.endsWith(".json") ||
+      !Number.isSafeInteger(ref.bytes) || ref.bytes<1) throw Error("Invalid district checkpoint");
+  let world;
+  if (latest) {
+    const response=await fetch(base,{cache:"no-cache"});
+    if (!response.ok) throw Error("District manifest unavailable");
+    world=validateDistricts(await response.json());
+  } else {
+    const data=await fetchDistrictResource(base,ref.manifest,undefined,ref.bytes);
+    world=validateDistricts(JSON.parse(new TextDecoder().decode(data)));
+  }
+  if (world.id!==ref.world || !world.districts.some(d=>d.id===ref.id))
+    throw Error("Checkpoint world or district no longer available");
+  return world;
+}
+
+export async function verifyDistrictBytes(key,bytes) {
+  if (!keyPattern.test(key) || !key.startsWith(await digestHex(bytes)+"."))
+    throw Error("District resource hash mismatch");
+}
+
 export async function fetchDistrictResource(base,key,signal,expectedBytes) {
   if (!keyPattern.test(key)) throw Error("Invalid resource key");
   const response=await fetch(new URL("objects/"+key,base),{signal});
   if (!response.ok) throw Error("District fetch failed: "+response.status);
   const bytes=new Uint8Array(await response.arrayBuffer());
   if (bytes.length!==expectedBytes) throw Error("District resource size mismatch");
-  const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
-  const hex=Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("");
-  if (!key.startsWith(hex+".")) throw Error("District resource hash mismatch");
+  await verifyDistrictBytes(key,bytes);
   return bytes;
 }
 

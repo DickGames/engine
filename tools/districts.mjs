@@ -69,11 +69,35 @@ export async function bakeDistricts(root,stage,entries,previous) {
   }
   const manifest=validateDistricts({version:spec.version,id:spec.id,revision:spec.revision,
     start:spec.start,districts,resources});
+  // Archive only the current and preceding manifests, without recursively
+  // including release history in the resource graph.
+  async function archive(world) {
+    const data=JSON.stringify(world);
+    await atomicWrite(await projectPath(stage,"districts/objects/"+hash(data)+".json"),data);
+  }
+  await archive(manifest);
   // Keep the immediately preceding release available across the export swap.
   if (previous && await exists(previous)) {
     const old=await projectPath(previous,manifestPath);
     if (await exists(old)) {
-      const prior=validateDistricts(JSON.parse(await readFile(old,"utf8")));
+      let prior=validateDistricts(JSON.parse(await readFile(old,"utf8")));
+      // Re-exporting unchanged content must not consume the retention window.
+      const history="districts/previous.json";
+      if (JSON.stringify(prior)===JSON.stringify(manifest)) {
+        const earlier=await projectPath(previous,history);
+        if (await exists(earlier)) {
+          const key=JSON.parse(await readFile(earlier,"utf8")).manifest;
+          if (typeof key!=="string" || !/^[a-f0-9]{64}\.json$/.test(key))
+            throw Error("Invalid previous district manifest key");
+          const bytes=await readFile(await projectPath(previous,"districts/objects/"+key));
+          if (hash(bytes)+".json"!==key) throw Error("Damaged previous district manifest");
+          prior=validateDistricts(JSON.parse(bytes));
+        }
+      }
+      await archive(prior);
+      if (JSON.stringify(prior)!==JSON.stringify(manifest))
+        await atomicWrite(await projectPath(stage,history),
+          JSON.stringify({manifest:hash(JSON.stringify(prior))+".json"})+"\n");
       for (const key of new Set(prior.districts.flatMap(d=>[...d.required,...d.far,...d.detail]))) {
         if (resources[key]) continue;
         const path="districts/objects/"+key;
