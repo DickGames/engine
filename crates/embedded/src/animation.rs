@@ -181,6 +181,7 @@ pub struct Rig<const MAX_JOINTS: usize> {
     duration: f32,
     legs: Vec<[usize; 3]>,
     pub head: Option<Vec3>,
+    head_parent: Option<usize>,
 }
 
 fn rotation_tracks(
@@ -267,6 +268,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             joints: Vec::new(),
             legs: Vec::new(),
             duration,
+            head_parent: None,
             head: None,
         };
         for node in file.default_scene().ok_or("Missing figure scene")?.nodes() {
@@ -351,6 +353,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             });
         }
         if matches!(role, Bone::Head) {
+            self.head_parent = parent;
             self.head = Some(bind.transform_point3(Vec3::ZERO));
             self.nodes.insert(node.index(), MAX_JOINTS - 1);
         }
@@ -427,6 +430,10 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
     }
 
     pub fn sample_part(&self, part: usize, pose: Pose, palette: &mut [Transform; MAX_JOINTS]) {
+        self.sample_until(part, pose, palette, self.joints.len());
+    }
+
+    fn sample_until(&self, part: usize, pose: Pose, palette: &mut [Transform; MAX_JOINTS], end: usize) {
         let Pose {
             phase,
             stride_yaw,
@@ -438,10 +445,20 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
-            let turn = Quat::from_rotation_y(head_yaw);
+            let mut turn = Quat::from_rotation_y(head_yaw);
+            let mut shift = pivot - turn * pivot;
+            // Head-only draws and picking can precede the torso draw. Resolve
+            // the ancestor chain without depending on another part's palette.
+            if let Some(parent) = self.head_parent {
+                let mut bones = *palette;
+                self.sample_until(self.joints[parent].part, pose, &mut bones, parent + 1);
+                let base = Quat::from_array(bones[parent].rotation);
+                shift = base * shift + Vec3::from_slice(&bones[parent].shift);
+                turn = base * turn;
+            }
             palette[MAX_JOINTS - 1] = Transform {
                 rotation: turn.to_array(),
-                shift: (pivot - turn * pivot).extend(0.).to_array(),
+                shift: shift.extend(0.).to_array(),
             };
             return;
         }
@@ -459,7 +476,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             })
         });
         let time = phase / std::f32::consts::TAU * self.duration;
-        for (i, joint) in self.joints.iter().enumerate() {
+        for (i, joint) in self.joints.iter().take(end).enumerate() {
             if joint.part != part {
                 continue;
             }
@@ -544,6 +561,7 @@ mod tests {
             duration: 0.,
             overlay_seconds: 1.,
             fade_seconds: 0.1,
+            head_parent: None,
             head: Some(Vec3::Y),
             legs: vec![],
             joints: vec![],
@@ -581,6 +599,7 @@ mod tests {
             duration: 1.,
             overlay_seconds: 1.,
             fade_seconds: 0.1,
+            head_parent: None,
             head: None,
             legs: vec![],
             joints: vec![Joint {
@@ -595,6 +614,15 @@ mod tests {
                 overlay: Some(track(1.)),
             }],
         };
+        let mut rig = rig;
+        rig.head = Some(Vec3::Y * 2.);
+        rig.head_parent = Some(0);
+        let mut bones = [<Transform as bytemuck::Zeroable>::zeroed(); 2];
+        rig.sample_part(0, Pose { overlay: Some(0.5), head_yaw: 0.3, ..Default::default() }, &mut bones);
+        let head = Quat::from_array(bones[1].rotation);
+        let point = head * (Vec3::Y * 2.) + Vec3::from_slice(&bones[1].shift);
+        assert!(point.distance(Vec3::Y + Quat::from_rotation_x(1.) * Vec3::Y) < 0.0001);
+        assert!(head.angle_between(Quat::from_rotation_x(1.) * Quat::from_rotation_y(0.3)) < 0.001);
         let held = Action::held(0, 0.75, 0.4).unwrap();
         assert_eq!(held.advance(60.), Some(held));
         assert_eq!(held.blend(0.1), 0.4);

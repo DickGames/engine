@@ -197,3 +197,6 @@ Web Player supports an opt-in FPS overlay via `?stats=1` or `startGame(...,{diag
 
 ### Walk surface flight and running
 Flight supports buffered takeoff, short edge grace, drops and landing on changing support heights. Running shortens stance and increases recovery lift. Native checks in crates/embedded/src/walk.rs (flight_tests) and animation.rs. Browser integration belongs to consuming scenes.
+
+### Animated parent for gaze
+Head-only palette sampling inherits the animated ancestor transform before applying gaze, independent of draw order. Native coverage in animation::tests::overlay_fades_back_to_bind_space.
