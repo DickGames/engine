@@ -1,0 +1,649 @@
+{
+  "inputs": {
+    "viewer": "059e1ed8ee141322c1ad97b57d501746dcbc853a5780ee85d78abbb85f70c9fd",
+    "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+    "runner": "366e7ded5273ff5a0004415df3b2dafb348946c5f58c280f0f0599cfa14da879"
+  },
+  "control": {
+    "visibility": {
+      "visible": 1,
+      "pixels": [
+        44944,
+        0,
+        0
+      ]
+    },
+    "cost": {
+      "forward": {
+        "draws": 1,
+        "entities": 2,
+        "instances": 2,
+        "triangles": 24
+      },
+      "paletteUploadBytes": 0,
+      "palettes": 0,
+      "shadow": {
+        "draws": 2,
+        "entities": 3,
+        "instances": 3,
+        "triangles": 36
+      }
+    }
+  },
+  "passed": {
+    "full": {
+      "p95Within17ms": 100,
+      "p95Within34ms": 100
+    },
+    "cadence": {
+      "p95Within17ms": 100,
+      "p95Within34ms": 100
+    },
+    "cadence-and-shadows": {
+      "p95Within17ms": 100,
+      "p95Within34ms": 100
+    }
+  },
+  "results": [
+    {
+      "name": "webgl2-1-full",
+      "count": 1,
+      "policy": "full",
+      "backend": "Gl",
+      "visible": 1,
+      "minPixels": 10966,
+      "cost": {
+        "forward": {
+          "draws": 1,
+          "entities": 1,
+          "instances": 1,
+          "triangles": 1244
+        },
+        "paletteUploadBytes": 704,
+        "palettes": 1,
+        "shadow": {
+          "draws": 1,
+          "entities": 1,
+          "instances": 1,
+          "triangles": 1244
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.800000000000182,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 1.5,
+        "p95": 1.800000011920929,
+        "p99": 2.200000047683716,
+        "max": 2.299999952316284,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-1-cadence",
+      "count": 1,
+      "policy": "cadence",
+      "backend": "Gl",
+      "visible": 1,
+      "minPixels": 10966,
+      "cost": {
+        "forward": {
+          "draws": 1,
+          "entities": 1,
+          "instances": 1,
+          "triangles": 1244
+        },
+        "paletteUploadBytes": 704,
+        "palettes": 1,
+        "shadow": {
+          "draws": 1,
+          "entities": 1,
+          "instances": 1,
+          "triangles": 1244
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.800000000000182,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 1.199999988079071,
+        "p95": 1.600000023841858,
+        "p99": 1.7999999523162842,
+        "max": 1.9000000357627869,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-1-cadence-and-shadows",
+      "count": 1,
+      "policy": "cadence-and-shadows",
+      "backend": "Gl",
+      "visible": 1,
+      "minPixels": 10966,
+      "cost": {
+        "forward": {
+          "draws": 1,
+          "entities": 1,
+          "instances": 1,
+          "triangles": 1244
+        },
+        "paletteUploadBytes": 704,
+        "palettes": 1,
+        "shadow": {
+          "draws": 1,
+          "entities": 1,
+          "instances": 1,
+          "triangles": 1244
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 1.2000000476837158,
+        "p95": 1.7000000476837158,
+        "p99": 2.600000023841858,
+        "max": 2.800000011920929,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-10-cadence-and-shadows",
+      "count": 10,
+      "policy": "cadence-and-shadows",
+      "backend": "Gl",
+      "visible": 10,
+      "minPixels": 4775,
+      "cost": {
+        "forward": {
+          "draws": 10,
+          "entities": 10,
+          "instances": 10,
+          "triangles": 12440
+        },
+        "paletteUploadBytes": 4224,
+        "palettes": 10,
+        "shadow": {
+          "draws": 10,
+          "entities": 10,
+          "instances": 10,
+          "triangles": 12440
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 1.4000000357627869,
+        "p95": 2,
+        "p99": 2.300000011920929,
+        "max": 2.399999976158142,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-10-cadence",
+      "count": 10,
+      "policy": "cadence",
+      "backend": "Gl",
+      "visible": 10,
+      "minPixels": 4775,
+      "cost": {
+        "forward": {
+          "draws": 10,
+          "entities": 10,
+          "instances": 10,
+          "triangles": 12440
+        },
+        "paletteUploadBytes": 4224,
+        "palettes": 10,
+        "shadow": {
+          "draws": 10,
+          "entities": 10,
+          "instances": 10,
+          "triangles": 12440
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 1.4000000357627869,
+        "p95": 1.899999976158142,
+        "p99": 2.100000023841858,
+        "max": 2.100000023841858,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-10-full",
+      "count": 10,
+      "policy": "full",
+      "backend": "Gl",
+      "visible": 10,
+      "minPixels": 4775,
+      "cost": {
+        "forward": {
+          "draws": 10,
+          "entities": 10,
+          "instances": 10,
+          "triangles": 12440
+        },
+        "paletteUploadBytes": 7040,
+        "palettes": 10,
+        "shadow": {
+          "draws": 10,
+          "entities": 10,
+          "instances": 10,
+          "triangles": 12440
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.799999999999955,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 1.5,
+        "p95": 2,
+        "p99": 2.5,
+        "max": 2.5,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-30-full",
+      "count": 30,
+      "policy": "full",
+      "backend": "Gl",
+      "visible": 30,
+      "minPixels": 2307,
+      "cost": {
+        "forward": {
+          "draws": 30,
+          "entities": 30,
+          "instances": 30,
+          "triangles": 37320
+        },
+        "paletteUploadBytes": 21120,
+        "palettes": 30,
+        "shadow": {
+          "draws": 30,
+          "entities": 30,
+          "instances": 30,
+          "triangles": 37320
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.700000000000273,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 2,
+        "p95": 2.5,
+        "p99": 3.300000011920929,
+        "max": 3.5,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-30-cadence",
+      "count": 30,
+      "policy": "cadence",
+      "backend": "Gl",
+      "visible": 30,
+      "minPixels": 2309,
+      "cost": {
+        "forward": {
+          "draws": 30,
+          "entities": 30,
+          "instances": 30,
+          "triangles": 37320
+        },
+        "paletteUploadBytes": 5632,
+        "palettes": 30,
+        "shadow": {
+          "draws": 30,
+          "entities": 30,
+          "instances": 30,
+          "triangles": 37320
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.799999999999955,
+        "p99": 16.800000000000182,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 2.099999964237213,
+        "p95": 2.5,
+        "p99": 2.800000011920929,
+        "max": 3.199999988079071,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-30-cadence-and-shadows",
+      "count": 30,
+      "policy": "cadence-and-shadows",
+      "backend": "Gl",
+      "visible": 30,
+      "minPixels": 2309,
+      "cost": {
+        "forward": {
+          "draws": 30,
+          "entities": 30,
+          "instances": 30,
+          "triangles": 37320
+        },
+        "paletteUploadBytes": 5632,
+        "palettes": 30,
+        "shadow": {
+          "draws": 30,
+          "entities": 30,
+          "instances": 30,
+          "triangles": 37320
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.800000000000182,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 1.9000000357627869,
+        "p95": 2.299999952316284,
+        "p99": 3.099999964237213,
+        "max": 3.300000011920929,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-60-cadence-and-shadows",
+      "count": 60,
+      "policy": "cadence-and-shadows",
+      "backend": "Gl",
+      "visible": 60,
+      "minPixels": 974,
+      "cost": {
+        "forward": {
+          "draws": 60,
+          "entities": 60,
+          "instances": 60,
+          "triangles": 74640
+        },
+        "paletteUploadBytes": 7040,
+        "palettes": 60,
+        "shadow": {
+          "draws": 44,
+          "entities": 44,
+          "instances": 44,
+          "triangles": 54736
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.799999999999955,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 2.5,
+        "p95": 2.799999952316284,
+        "p99": 2.800000011920929,
+        "max": 2.800000011920929,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-60-cadence",
+      "count": 60,
+      "policy": "cadence",
+      "backend": "Gl",
+      "visible": 60,
+      "minPixels": 974,
+      "cost": {
+        "forward": {
+          "draws": 60,
+          "entities": 60,
+          "instances": 60,
+          "triangles": 74640
+        },
+        "paletteUploadBytes": 7040,
+        "palettes": 60,
+        "shadow": {
+          "draws": 60,
+          "entities": 60,
+          "instances": 60,
+          "triangles": 74640
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999955,
+        "max": 16.799999999999955,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 2.600000023841858,
+        "p95": 2.900000035762787,
+        "p99": 3.100000023841858,
+        "max": 3.199999988079071,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-60-full",
+      "count": 60,
+      "policy": "full",
+      "backend": "Gl",
+      "visible": 60,
+      "minPixels": 974,
+      "cost": {
+        "forward": {
+          "draws": 60,
+          "entities": 60,
+          "instances": 60,
+          "triangles": 74640
+        },
+        "paletteUploadBytes": 42240,
+        "palettes": 60,
+        "shadow": {
+          "draws": 60,
+          "entities": 60,
+          "instances": 60,
+          "triangles": 74640
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.799999999999727,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 2.699999988079071,
+        "p95": 3,
+        "p99": 3.100000023841858,
+        "max": 3.199999988079071,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-100-full",
+      "count": 100,
+      "policy": "full",
+      "backend": "Gl",
+      "visible": 100,
+      "minPixels": 594,
+      "cost": {
+        "forward": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        },
+        "paletteUploadBytes": 70400,
+        "palettes": 100,
+        "shadow": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.799999999999727,
+        "p99": 16.799999999999955,
+        "max": 16.800000000000068,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 3.199999988079071,
+        "p95": 3.800000011920929,
+        "p99": 3.899999976158142,
+        "max": 4,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-100-cadence",
+      "count": 100,
+      "policy": "cadence",
+      "backend": "Gl",
+      "visible": 100,
+      "minPixels": 593,
+      "cost": {
+        "forward": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        },
+        "paletteUploadBytes": 8448,
+        "palettes": 100,
+        "shadow": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.800000000000182,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 3.300000011920929,
+        "p95": 3.600000023841858,
+        "p99": 3.700000047683716,
+        "max": 4,
+        "over100": 0
+      }
+    },
+    {
+      "name": "webgl2-100-cadence-and-shadows",
+      "count": 100,
+      "policy": "cadence-and-shadows",
+      "backend": "Gl",
+      "visible": 100,
+      "minPixels": 593,
+      "cost": {
+        "forward": {
+          "draws": 100,
+          "entities": 100,
+          "instances": 100,
+          "triangles": 124400
+        },
+        "paletteUploadBytes": 8448,
+        "palettes": 100,
+        "shadow": {
+          "draws": 54,
+          "entities": 54,
+          "instances": 54,
+          "triangles": 67176
+        }
+      },
+      "interval": {
+        "count": 120,
+        "p50": 16.699999999999818,
+        "p95": 16.700000000000273,
+        "p99": 16.800000000000182,
+        "max": 16.800000000000182,
+        "over100": 0
+      },
+      "submit": {
+        "count": 120,
+        "p50": 3,
+        "p95": 3.300000011920929,
+        "p99": 3.5,
+        "max": 3.600000023841858,
+        "over100": 0
+      }
+    }
+  ]
+}

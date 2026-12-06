@@ -26,6 +26,41 @@ export function crowdFrame(count) {
   };
 }
 
+// After timing, freeze pose and depth. Only one actor changes albedo in
+// each comparison. Fully hidden geometry cannot change the final image.
+export function auditVisibility(canvas,viewer,frame,time){
+ const ctx=document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+ ctx.canvas.width=canvas.width;ctx.canvas.height=canvas.height;
+ const probe=structuredClone(frame);
+ const black=[0,0,0,1];
+ for(const e of probe.entities)e.color=black;
+ function read(){
+  viewer.render(JSON.stringify(probe),time);
+  ctx.drawImage(canvas,0,0);
+  return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+ }
+ const base=read(),pixels=[];
+ for(const e of probe.entities){
+  e.color=[1,1,1,1];
+  const next=read();
+  let changed=0;
+  for(let i=0;i<base.length;i+=4)
+   if(Math.max(Math.abs(next[i]-base[i]),Math.abs(next[i+1]-base[i+1]),Math.abs(next[i+2]-base[i+2]))>3)changed++;
+  pixels.push(changed);
+  e.color=black;
+ }
+ viewer.render(JSON.stringify(frame),time);
+ return {visible:pixels.filter(n=>n>0).length,pixels};
+}
+
+export function verifyCost(cost,stats,count){
+ const {forward,shadow}=cost;
+ if(forward.entities!==count||shadow.entities!==stats.shadowActors||
+    forward.instances!==stats.visibleInstances||forward.draws+shadow.draws!==stats.drawCalls||
+    forward.triangles+shadow.triangles!==stats.triangles||cost.paletteUploadBytes!==stats.paletteUploadBytes)
+  throw Error("Per-model counters disagree with the Surveyor frame");
+}
+
 export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45}) {
   if (!populations.includes(count) || !policies.includes(policy) || !["webgl2","webgpu"].includes(backend) ||
       !Number.isInteger(frames) || frames<2 || !Number.isInteger(warmup) || warmup<1)
@@ -63,12 +98,45 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
       previous=now;
     }
     const stats=JSON.parse(viewer.stats());
+    const resources=JSON.parse(viewer.resource_stats());
+    verifyCost(resources.models.surveyor.frame,stats,count);
+    const visibility=auditVisibility(canvas,viewer,frame,(frames-1+warmup)/60);
     const gl=backend==="webgl2" ? canvas.getContext("webgl2") : null;
     const debug=gl?.getExtension("WEBGL_debug_renderer_info");
     return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,
       renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,
       browser:navigator.userAgent,resolution:[canvas.width,canvas.height],devicePixelRatio,
       interval:summarize(samples.map(s=>s.interval)),submit:summarize(samples.map(s=>s.submit)),
-      resources:JSON.parse(viewer.resource_stats()),stats,samples};
+      resources,visibility,stats,samples};
   } finally {viewer.free();}
+}
+
+// Negative control: two aligned boxes batch into one forward draw. The back
+// box is fully occluded and the third is outside the camera but casts a shadow.
+export async function checkOcclusion(canvas,backend){
+ const {default:init,Viewer}=await import("/pkg/game_viewer.js");
+ await init();
+ const viewer=await Viewer.create(canvas,backend==="webgl2");
+ try{
+  const frame={camera:{eye:[0,0,5],target:[0,0,0],fov:40},lighting:{shadows:true},
+   entities:[[0,0,1],[0,0,-1],[20,0,0]].map((position,i)=>({id:"box"+i,shape:"box",position}))};
+  const visibility=auditVisibility(canvas,viewer,frame,0);
+  const cost=JSON.parse(viewer.resource_stats()).models.box.frame;
+  if(visibility.visible!==1||!visibility.pixels[0]||cost.forward.entities!==2||
+     cost.forward.draws!==1||cost.shadow.entities!==3||cost.shadow.instances!==3)
+   throw Error("Occlusion control failed "+JSON.stringify({visibility,cost}));
+  frame.entities=[];frame.lighting.shadows=false;
+  viewer.render(JSON.stringify(frame),1);
+  const empty=JSON.parse(viewer.resource_stats()).models.box.frame;
+  if(empty.forward.entities||empty.shadow.draws)throw Error("Stale model counters");
+  return {visibility,cost};
+ }finally{viewer.free()}
+}
+
+export function passedTiers(results){
+ return Object.fromEntries(policies.map(policy=>{
+  const runs=results.filter(r=>r.policy===policy);
+  const maximum=ms=>Math.max(0,...runs.filter(r=>r.visible===r.count&&r.interval.p95<=ms).map(r=>r.count))||null;
+  return [policy,{p95Within17ms:maximum(17),p95Within34ms:maximum(34)}];
+ }));
 }

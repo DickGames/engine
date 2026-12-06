@@ -1,0 +1,64 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Группа персонажей</title>
+<style>
+body{max-width:960px;margin:auto;padding:16px;background:#142228;color:#eff7fa;font:16px/1.5 system-ui}
+canvas{width:100%;aspect-ratio:16/9;background:#21373e}select,button{font:inherit;padding:10px;margin:4px 0;border:0;border-radius:6px;max-width:100%}
+button{background:#9fe8c7}table{width:100%;border-collapse:collapse}td,th{text-align:left;border-bottom:1px solid #52646b;padding:6px}output{display:block;margin:12px 0}
+</style>
+<h1>Группа персонажей</h1>
+<p>Локальная сцена 960 × 540. Во время измерения оставьте вкладку открытой. После каждого этапа проверяем, сколько персонажей видно в последнем кадре.</p>
+<form>
+<select aria-label="Рендер" id="backend"><option value="webgl2">WebGL2</option><option value="webgpu">WebGPU</option></select>
+<select aria-label="Детализация" id="policy"><option value="cadence-and-shadows">Редкие позы и ближние тени</option><option value="cadence">Редкие позы</option><option value="full">Полная детализация</option></select>
+<select aria-label="Число персонажей" id="tier"><option value="all">Все ступени</option></select>
+<button>Запустить</button>
+</form>
+<output role="status">Готово к запуску</output>
+<div id="stage"><canvas width="960" height="540"></canvas></div>
+<table><thead><tr><th>Видно</th><th>p95, мс</th><th>Тени</th><th>Вызовы</th></tr></thead><tbody></tbody></table>
+<p id="summary"></p><button id="save" disabled>Сохранить JSON</button>
+<script type="module">
+import {populations,runCrowd,checkOcclusion,passedTiers} from "./crowd-runner.mjs";
+const el=id=>document.getElementById(id),form=document.querySelector("form"),status=document.querySelector("output");
+for(const n of populations)el("tier").add(new Option(String(n),String(n)));
+let report;
+function canvas(){
+ const c=document.createElement("canvas");c.width=960;c.height=540;
+ el("stage").replaceChildren(c);return c;
+}
+form.onsubmit=async event=>{
+ event.preventDefault();
+ const backend=el("backend").value,policy=el("policy").value;
+ const counts=populations.filter(n=>el("tier").value==="all"||n===Number(el("tier").value));
+ report={backend,policy,counts,results:[],raw:[]};
+ document.querySelector("tbody").replaceChildren();el("summary").textContent="";
+ for(const node of form.elements)node.disabled=true;
+ el("save").disabled=true;
+ try{
+  status.textContent="Проверяем перекрытие объектов…";
+  report.control=await checkOcclusion(canvas(),backend);
+  for(const count of counts){
+   status.textContent="Измеряем группу из "+count+" персонажей…";
+   const r=await runCrowd(canvas(),{backend,count,policy,frames:120});
+   report.raw.push(r);
+   if(r.hidden||r.backend!==(backend==="webgl2"?"Gl":"BrowserWebGpu"))throw Error("Вкладка была скрыта или выбранный рендер недоступен");
+   const cost=r.resources.models.surveyor.frame;
+   report.results.push({policy,count,visible:r.visibility.visible,interval:r.interval});
+   const row=document.querySelector("tbody").insertRow();
+   for(const value of [r.visibility.visible+" / "+count,r.interval.p95.toFixed(2),cost.shadow.entities,cost.forward.draws+cost.shadow.draws])
+    row.insertCell().textContent=value;
+   report.passed=passedTiers(report.results)[policy];
+   el("summary").textContent="Наибольшая проверенная группа, где видны все и p95 до 17 мс — "+(report.passed.p95Within17ms??"нет")+", до 34 мс — "+(report.passed.p95Within34ms??"нет")+".";
+  }
+  status.textContent="Готово. Сетевая нагрузка в этом тесте отсутствует.";
+ }catch(e){report.error=String(e);status.textContent=report.error}
+ finally{for(const node of form.elements)node.disabled=false;el("save").disabled=false}
+};
+el("save").onclick=()=>{
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:"application/json"}));
+ a.download="crowd-"+report.backend+"-"+report.policy+".json";a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+};
+</script></html>

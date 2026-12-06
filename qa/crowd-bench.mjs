@@ -5,7 +5,7 @@ import {join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import {serveRoots} from "./http.mjs";
-import {populations,policies} from "./crowd-runner.mjs";
+import {populations,policies,passedTiers} from "./crowd-runner.mjs";
 const {chromium}=createRequire(new URL("../tools/package.json",import.meta.url))("playwright-core");
 const [dist,out,backend="webgl2",rawFrames="240",only]=process.argv.slice(2);
 if (!dist || !out) throw Error("Pass built viewer directory and output directory");
@@ -30,6 +30,10 @@ try {
   browser=await chromium.launch({executablePath:process.env.CHROME_PATH ||
     (process.platform==="darwin"?"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome":undefined),
     headless:true,ignoreDefaultArgs:["--enable-unsafe-swiftshader"]});
+  const controlPage=await browser.newPage();
+  await controlPage.goto("http://127.0.0.1:"+site.port+"/");
+  const control=await controlPage.evaluate(async backend=>(await import("/runner.mjs")).checkOcclusion(document.querySelector("canvas"),backend),backend);
+  await controlPage.close();
   for(const [index,count] of populations.entries()) {
     if(only!==undefined&&count!==Number(only))continue;
     for(const policy of index%2 ? [...policies].reverse() : policies) {
@@ -46,13 +50,16 @@ try {
         await page.screenshot({path:join(out,name+".png")});
         if(report.hidden || errors.length) throw Error("Invalid run: "+JSON.stringify({hidden:report.hidden,errors}));
         await writeFile(join(out,name+".json"),JSON.stringify({...report,inputs})+"\n");
-        results.push({name,backend:report.backend,interval:report.interval,submit:report.submit});
+        if(report.backend!==(backend==="webgl2"?"Gl":"BrowserWebGpu"))throw Error("Unexpected renderer "+report.backend);
+        results.push({name,count,policy,backend:report.backend,visible:report.visibility.visible,
+          minPixels:Math.min(...report.visibility.pixels),cost:report.resources.models.surveyor.frame,
+          interval:report.interval,submit:report.submit});
       } catch(error) {
         results.push({name,error:error.message,errors});
         process.exitCode=1;
       } finally {
         await page.close();
-        await writeFile(join(out,backend+"-summary.json"),JSON.stringify({inputs,results},null,2)+"\n");
+        await writeFile(join(out,backend+"-summary.json"),JSON.stringify({inputs,control,passed:passedTiers(results),results},null,2)+"\n");
       }
     }
   }

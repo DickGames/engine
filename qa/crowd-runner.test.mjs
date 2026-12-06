@@ -16,3 +16,10 @@ test("isolated stalls remain visible even when p99 misses them",()=>{
   assert.equal(result.max,180);
   assert.equal(summarize([]),null);
 });
+test("tiers exclude hidden actors, slow runs and missing measurements",async()=>{
+ const {passedTiers}=await import("./crowd-runner.mjs");
+ const run=(count,visible,p95)=>({policy:"full",count,visible,interval:{p95}});
+ const result=passedTiers([run(1,1,16),run(10,9,16),run(30,30,32),run(60,60,35),{error:"failed"}]);
+ assert.deepEqual(result.full,{p95Within17ms:1,p95Within34ms:30});
+ assert.equal(result.cadence.p95Within17ms,null);
+});

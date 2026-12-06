@@ -1,6 +1,8 @@
 //! Shared indexed forward renderer used by browser and native hosts.
 pub mod asset;
 mod crowd_quality;
+mod model_cost;
+use model_cost::ModelCost;
 mod gpu_time;
 mod lighting;
 mod reflection;
@@ -146,6 +148,7 @@ struct SurfaceMaterial {
     mode: usize,
 }
 struct Model {
+    cost_slot: usize,
     texture_bytes: u64,
     meshes: Vec<Mesh>,
     mats: Vec<SurfaceMaterial>,
@@ -183,6 +186,7 @@ pub struct Renderer {
     white: TextureView,
     pipelines: Vec<RenderPipeline>,
     models: HashMap<String, Model>,
+    costs: Vec<ModelCost>,
     shadow: Shadow,
     exposure: engine_embedded::environment::Exposure,
     crowd: crowd_quality::CrowdQuality,
@@ -522,6 +526,7 @@ impl Renderer {
             last_instances: 0,
             last_triangles: 0,
             models: Default::default(),
+            costs: Vec::new(),
             instances: buf,
             cap: 1,
             exposure: Default::default(),
@@ -557,6 +562,7 @@ impl Renderer {
         self.models.insert(
             key.into(),
             Model {
+                cost_slot: usize::MAX,
                 texture_bytes: 0,
                 meshes: vec![mesh],
                 mats: vec![material],
@@ -655,6 +661,7 @@ impl Renderer {
         self.models.insert(
             key.into(),
             Model {
+                cost_slot: usize::MAX,
                 texture_bytes,
                 meshes,
                 mats,
@@ -677,6 +684,7 @@ impl Renderer {
             let vertices: u64 = model.meshes.iter().map(|m| m.v.size()).sum();
             let indices: u64 = model.meshes.iter().map(|m| m.i.size()).sum();
             assets.insert(key, serde_json::json!({
+                "frame":self.costs.get(model.cost_slot).unwrap_or(&ModelCost::default()),
                 "vertexBytes": vertices, "indexBytes": indices, "materialTextureBytes": model.texture_bytes,
                 "meshes":model.meshes.len(),"materials":model.mats.len(),
                 "triangles":model.meshes.iter().map(|m|u64::from(m.n)/3).sum::<u64>(),
@@ -837,9 +845,14 @@ impl Renderer {
             self.ensure_primitive(e.shape.as_deref().unwrap_or("box"));
         }
         let map=frame.lighting.environment.as_ref().filter(|_|self.lightmap_enabled).map(|e|e.maps()).unwrap_or_default();
+        self.costs.clear();
+        for model in self.models.values_mut() {
+            model.cost_slot=self.costs.len();
+            self.costs.push(ModelCost::default());
+        }
         self.crowd.begin();
         let mut draws = Vec::new();
-        let mut bones: Vec<Vec<Palette>> = Vec::new();
+        let mut bones: Vec<(usize,Vec<Palette>)> = Vec::new();
         for e in frame.entities.iter().filter(|e| e.visible) {
             let key = e.asset.as_deref().or(e.shape.as_deref()).unwrap_or("box");
             if key == "none" {
@@ -859,6 +872,7 @@ impl Renderer {
             );
             let atlas=map.iter().position(|m|m.receiver.as_deref()==Some(e.id.as_str()))
                 .map_or(0.,|i|(i+1) as f32);
+            let (mut forward_entity,mut shadow_entity)=(false,false);
             let mut append = |index: usize, matrix: Mat4, palette: usize, casts_shadow:bool| {
                 let mesh = &model.meshes[index];
                 let center = matrix.transform_point3(mesh.center);
@@ -878,6 +892,8 @@ impl Renderer {
                     lo = lo.min(center - spread);
                     hi = hi.max(center + spread);
                 }
+                forward_entity |= visible;
+                shadow_entity |= self.shadow.enabled && casts_shadow && model.mats[mesh.mat].mode < 2;
                 draws.push(Draw {
                     atlas,
                     model,
@@ -902,13 +918,13 @@ impl Renderer {
                         let palette = if let Some(si) = node.skin {
                             let skin = &sk.skins[si];
                             let inverse = pose.inverse();
-                            bones.push(
+                            bones.push((model.cost_slot,
                                 skin.joints
                                     .iter()
                                     .zip(&skin.inverse)
                                     .map(|(&j, b)| (inverse * poses[j] * *b).to_cols_array_2d())
                                     .collect(),
-                            );
+                            ));
                             bones.len()
                         } else {
                             0
@@ -921,6 +937,9 @@ impl Renderer {
             } else {
                 append(0, world, 0, true);
             }
+            let cost=&mut self.costs[model.cost_slot];
+            cost.forward.entities+=usize::from(forward_entity);
+            cost.shadow.entities+=usize::from(shadow_entity);
         }
         self.crowd.finish();
         let reflection = frame.lighting.environment.as_ref()
@@ -1022,7 +1041,8 @@ impl Renderer {
         }
         self.palette_upload_bytes=0;
         self.palette_cache.resize_with(bones.len(),Vec::new);
-        for (i, p) in bones.iter().enumerate() {
+        for (i, (slot,p)) in bones.iter().enumerate() {
+            self.costs[*slot].palettes+=1;
             if self.palettes.len() <= i + 1 {
                 let u = uniform(&self.device, "Animated skin", 4096);
                 let b = bind_block(&self.device, &self.skin_layout, &u);
@@ -1033,6 +1053,7 @@ impl Renderer {
                 let bytes=bytemuck::cast_slice(p);
                 self.queue.write_buffer(&self.palettes[i+1].0,0,bytes);
                 self.palette_upload_bytes+=bytes.len();
+                self.costs[*slot].palette_upload_bytes+=bytes.len();
                 self.palette_cache[i].clone_from(p);
             }
         }
@@ -1085,6 +1106,7 @@ impl Renderer {
                     );
                     pass.set_index_buffer(mesh.i.slice(..), mesh.fmt);
                     pass.draw_indexed(0..mesh.n, 0, 0..(end - start) as u32);
+                    self.costs[d.model.cost_slot].shadow.submit(mesh.n,end-start);
                     self.last_draws += 1;
                     self.last_triangles += (mesh.n as u64 / 3) * (end - start) as u64;
                 }
@@ -1130,6 +1152,7 @@ impl Renderer {
                     continue;
                 }
                 let mesh = &d.model.meshes[d.mesh];
+                self.costs[d.model.cost_slot].forward.submit(mesh.n,end-start);
                 self.last_draws += 1;
                 self.last_triangles += (mesh.n as u64 / 3) * (end - start) as u64;
                 let mat = &d.model.mats[mesh.mat];
