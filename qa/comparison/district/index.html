@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><style>*{margin:0}</style><canvas width="960" height="540"></canvas>
+<script type="module">
+import {entities,cameras} from './scene.mjs'
+const canvas=document.querySelector('canvas')
+let draw
+if(location.search==='?engine'){
+ const {default:init,Viewer}=await import('/sdk/game_viewer.js')
+ await init()
+ const v=await Viewer.create(canvas,true)
+ window.backend=v.backend()
+ draw=(camera,tick)=>v.render(JSON.stringify({version:1,tick,camera,entities,hud:{}}),tick/60)
+}else{
+ const p=await import('/pc/playcanvas.min.mjs')
+ const device=new p.WebglGraphicsDevice(canvas,{antialias:false})
+ const app=new p.Application(canvas,{graphicsDevice:device})
+ window.backend=device.deviceType
+ const camera=new p.Entity()
+ camera.addComponent('camera',{fov:50})
+ app.root.addChild(camera)
+ const light=new p.Entity()
+ light.addComponent('light',{type:'directional'})
+ light.setEulerAngles(45,35,0)
+ app.root.addChild(light)
+ app.scene.ambientLight=new p.Color(.55,.55,.55)
+ const materials=new Map()
+ for(const e of entities){
+   const key=e.color.join()
+   if(!materials.has(key)){
+     const m=new p.StandardMaterial()
+     m.diffuse=new p.Color(...e.color)
+     m.update()
+     materials.set(key,m)
+   }
+   const node=new p.Entity()
+   node.addComponent('render',{type:'box',material:materials.get(key)})
+   node.setPosition(...e.position)
+   node.setLocalScale(...e.scale)
+   app.root.addChild(node)
+ }
+ draw=({eye,target})=>{
+   camera.setPosition(...eye)
+   camera.lookAt(...target)
+   app.update(1/60)
+   app.render()
+ }
+}
+draw(cameras[0],0)
+requestAnimationFrame(()=>{
+ window.ready=performance.now()
+ addEventListener('keydown',()=>{
+   const input=performance.now(),times=[]
+   function frame(){
+     times.push(performance.now())
+     const i=times.length
+     draw(cameras[i],i)
+     if(i+1<cameras.length)requestAnimationFrame(frame)
+     else requestAnimationFrame(()=>{window.result={input,times,end:performance.now()}})
+   }
+   requestAnimationFrame(frame)
+ },{once:true})
+})
+</script>
