@@ -95,3 +95,25 @@ test("placement preserves floor support and reserved space or reports no solutio
   await assert.rejects(plan({ids:["missing"]}),/Unknown moving/);
   await assert.rejects(plan({step:0}),/steps/);
 });
+
+test("route sweeps diagonals and turns in travel order, ignoring floor contact",async t=>{
+  const {queryScene}=await import("./scenes.mjs");
+  const root=await mkdtemp(join(tmpdir(),"sweep-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(join(root,"scene.json"),JSON.stringify({version:1,entities:[
+    {id:"actor",position:[0,.5,0]},
+    {id:"floor",position:[0,-.5,0],scale:[20,1,20]},
+    {id:"late",position:[4,.5,1]},
+    {id:"outside",position:[0,.5,4]},
+    {id:"early",position:[2,.5,2]},
+    {id:"above",position:[2,2,2]}
+  ]}));
+  const route={actor:"actor",targets:[[4,.5,4],[4,.5,0]]};
+  const {matches}=await queryScene(root,{route});
+  assert.deepEqual(matches.map(e=>[e.id,e.segment]),[["early",0],["late",1]]);
+  assert.ok(Math.abs(matches[0].distance-Math.SQRT2)<1e-5);
+  const placement={ids:["early"],floor:"floor",route,step:.5};
+  assert.equal((await queryScene(root,{placement:{...placement,radius:.5}})).found,false);
+  assert.equal((await queryScene(root,{placement})).found,true);
+  await assert.rejects(queryScene(root,{route:{...route,targets:[]}}),/targets/);
+});

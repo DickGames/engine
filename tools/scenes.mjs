@@ -1,4 +1,4 @@
-import {inspectArea,placement,spatialEdit} from "./spatial.mjs";
+import {inspectArea,inspectPath,placement,spatialEdit} from "./spatial.mjs";
 import { createHash } from "node:crypto";
 import { readFile, mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -460,6 +460,10 @@ export async function undoScene(root, {checkpoint}) {
 export async function queryScene(root, args = {}) {
   const doc = await inspectScene(root, args.path);
   if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
+  if(args.route!==undefined){
+    if([args.id,args.area,args.near,args.placement].some(v=>v!==undefined))throw Error("Choose route or another query");
+    return {path:doc.path,revision:doc.revision,...await inspectPath(root,doc.path,doc.compiled??doc.scene,args.route)};
+  }
   if(args.placement!==undefined){
     if(args.id!==undefined||args.area!==undefined||args.near!==undefined)throw Error("Choose placement or inspection");
     return {path:doc.path,revision:doc.revision,...await placement(root,doc.path,doc.compiled??doc.scene,args.placement)};

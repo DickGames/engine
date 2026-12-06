@@ -59,12 +59,12 @@ assert.equal(original[2].scale[0],1.5);
 assert.notDeepEqual(original[2].color,(await entity("west/table")).color);
 const before=await run("blocked");
 assert.ok(before.failure?.actual>0 && before.failure.actual<1);
-const area={min:[-.31,.18,-2],max:[.31,.78,3]};
-const obstacles=async()=>(await queryScene(root,{expanded:true,area})).matches.filter(e=>e.id!=="player");
+const route={actor:"player",targets:[[0,.48,-2]],margin:.01};
+const obstacles=async()=>(await queryScene(root,{expanded:true,route})).matches;
 const hits=await obstacles();
 assert.deepEqual(hits.map(e=>e.id).sort(),["west/back","west/chair"]);
 const plan=await queryScene(root,{expanded:true,placement:{
- ids:hits.map(e=>e.id),floor:"floor",reserved:[area]
+ ids:hits.map(e=>e.id),floor:"floor",route
 }});
 assert.ok(plan.found);
 const operations=[];
@@ -78,4 +78,4 @@ assert.deepEqual(await obstacles(),[]);
 assert.deepEqual(await east(),original);
 const after=await run("clear");
 assert.equal(after.passed,true);
-await save("acceptance.json",{steps,before,area,hits,plan,operations,after});
+await save("acceptance.json",{steps,before,route,hits,plan,operations,after});

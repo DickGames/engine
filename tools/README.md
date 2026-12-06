@@ -309,3 +309,17 @@ Reserved boxes keep paths clear. Other authored bounds count as obstacles.
 A failed search means no fit on this grid within the radius. Convert the
 offset to local coordinates for transformed instances before applying edits.
 Check the resulting route in the game.
+
+To locate obstacles along a planned walk, pass the following to scene_inspect.
+
+```json
+{"expanded":true,"route":{"actor":"player","targets":[[2,0.5,2],[2,0.5,5]],"margin":0.05}}
+```
+
+The sweep starts at the centre of the actor's authored world bounds. Each
+target is another centre in metres. Results give the first intersected
+segment (zero based), distance travelled and centre at contact for each
+object. Horizontal margin widens the sweep. Touching the floor is allowed.
+Pass the same route inside placement to keep all segments free when moving
+furniture. Bounds include decorative geometry and omit animation and custom
+physics shapes. Verify actual movement with game_route.

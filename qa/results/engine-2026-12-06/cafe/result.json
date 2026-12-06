@@ -14,17 +14,16 @@
       ]
     }
   ],
-  "area": {
-    "min": [
-      -0.31,
-      0.18,
-      -2
+  "route": {
+    "actor": "player",
+    "targets": [
+      [
+        0,
+        0.48,
+        -2
+      ]
     ],
-    "max": [
-      0.31,
-      0.78,
-      3
-    ]
+    "margin": 0.01
   },
   "hits": [
     {
@@ -43,7 +42,14 @@
       },
       "visible": true,
       "asset": null,
-      "body": "fixed"
+      "body": "fixed",
+      "segment": 0,
+      "distance": 2.3100001,
+      "centre": [
+        0,
+        0.48,
+        0.6899999000000001
+      ]
     },
     {
       "id": "west/back",
@@ -61,7 +67,14 @@
       },
       "visible": true,
       "asset": null,
-      "body": "fixed"
+      "body": "fixed",
+      "segment": 0,
+      "distance": 2.3100001,
+      "centre": [
+        0,
+        0.48,
+        0.6899999000000001
+      ]
     }
   ],
   "plan": {

@@ -172,6 +172,8 @@ export async function placement(root,path,scene,request){
     support.rotation?.slice(0,3).some(v=>Math.abs(v)>1e-7))
     throw Error("Expected an axis-aligned root floor box");
   const all=await measure(root,path,scene);
+  const corridor=request.route===undefined?null:sweep(all,request.route);
+  if(corridor&&ids.includes(request.route.actor))throw Error("Cannot move route actor");
   const base=all.find(e=>e.id===floor).bounds;
   const group=new Set(ids);
   const moving=all.filter(e=>group.has(e.id)).map(e=>e.bounds);
@@ -187,7 +189,7 @@ export async function placement(root,path,scene,request){
   candidates.sort((a,b)=>a.distance-b.distance);
   for(const candidate of candidates){
     const d=candidate.offset;
-    const fits=moving.every(b=>[0,2].every(i=>b.min[i]+d[i]>=base.min[i]-1e-6&&b.max[i]+d[i]<=base.max[i]+1e-6)
+    const fits=moving.every(b=>!corridor?.first(b,d,gap)&&[0,2].every(i=>b.min[i]+d[i]>=base.min[i]-1e-6&&b.max[i]+d[i]<=base.max[i]+1e-6)
       &&!obstacles.some(o=>axes.every(i=>{
         const pad=i===1?0:gap;
         return b.min[i]+d[i]<o.max[i]+pad-1e-6&&b.max[i]+d[i]>o.min[i]-pad+1e-6;
@@ -195,4 +197,58 @@ export async function placement(root,path,scene,request){
     if(fits)return {found:true,...candidate};
   }
   return {found:false};
+}
+
+// Sweep the actor's authored world box from its current centre through
+// successive centre targets. Open intervals allow tangency with the floor.
+function sweep(all,route){
+  const {actor,targets,margin=0}=route??{};
+  const box=all.find(e=>e.id===actor)?.bounds;
+  if(!box||!Array.isArray(targets)||!targets.length||targets.length>512||
+     !targets.every(vec)||!Number.isFinite(margin)||margin<0)
+    throw Error("Expected actor ID, 1..512 world XYZ centre targets and nonnegative margin");
+  const start=axes.map(i=>(box.max[i]+box.min[i])/2);
+  const half=axes.map(i=>(box.max[i]-box.min[i])/2+(i===1?0:margin));
+  const points=[start,...targets];
+  const segments=targets.map((end,index)=>{
+    const from=points[index],delta=axes.map(i=>end[i]-from[i]);
+    return {from,delta,length:Math.hypot(...delta)};
+  });
+  function first(bounds,offset=zero,gap=0){
+    let distance=0;
+    for(const [segment,{from,delta,length}] of segments.entries()){
+      let enter=0,exit=1;
+      for(const i of axes){
+        const pad=half[i]+(i===1?0:gap)-1e-7;
+        const lo=bounds.min[i]+offset[i]-pad-from[i];
+        const hi=bounds.max[i]+offset[i]+pad-from[i];
+        if(lo>=hi){exit=-1;break;}
+        if(delta[i]===0){
+          if(lo>=0||hi<=0){exit=-1;break;}
+        }else{
+          const a=lo/delta[i],b=hi/delta[i];
+          enter=Math.max(enter,Math.min(a,b));
+          exit=Math.min(exit,Math.max(a,b));
+        }
+      }
+      if(enter<exit)return {segment,distance:distance+enter*length,
+        centre:axes.map(i=>from[i]+enter*delta[i])};
+      distance+=length;
+    }
+    return null;
+  }
+  return {points,first};
+}
+
+export async function inspectPath(root,path,scene,route){
+  const all=await measure(root,path,scene);
+  const {points,first}=sweep(all,route);
+  const matches=[];
+  for(const e of all){
+    if(e.id===route.actor)continue;
+    const hit=first(e.bounds);
+    if(hit)matches.push({...e,...hit});
+  }
+  matches.sort((a,b)=>a.distance-b.distance);
+  return {points,matches};
 }
