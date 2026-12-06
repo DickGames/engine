@@ -63,15 +63,19 @@ const area={min:[-.31,.18,-2],max:[.31,.78,3]};
 const obstacles=async()=>(await queryScene(root,{expanded:true,area})).matches.filter(e=>e.id!=="player");
 const hits=await obstacles();
 assert.deepEqual(hits.map(e=>e.id).sort(),["west/back","west/chair"]);
+const plan=await queryScene(root,{expanded:true,placement:{
+ ids:hits.map(e=>e.id),floor:"floor",reserved:[area]
+}});
+assert.ok(plan.found);
 const operations=[];
 for(const hit of hits){
  const {entity}=await queryScene(root,{expanded:true,id:hit.id});
  const [x,y,z]=entity.position;
- operations.push({op:"override",id:"west",entity:hit.id.split("/")[1],values:{position:[x-1.5,y,z-1]}});
+ operations.push({op:"override",id:"west",entity:hit.id.split("/")[1],values:{position:[x+plan.offset[0],y,z+plan.offset[2]]}});
 }
 await applyScene(root,await edit(path,operations));
 assert.deepEqual(await obstacles(),[]);
 assert.deepEqual(await east(),original);
 const after=await run("clear");
 assert.equal(after.passed,true);
-await save("acceptance.json",{steps,before,area,hits,operations,after});
+await save("acceptance.json",{steps,before,area,hits,plan,operations,after});

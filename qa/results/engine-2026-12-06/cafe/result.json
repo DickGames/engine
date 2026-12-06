@@ -64,6 +64,17 @@
       "body": "fixed"
     }
   ],
+  "plan": {
+    "path": "scene.json",
+    "revision": "1cc6206e80f08a6594501e1aef3a6acd77f08a175006e56956fd0197c9741f8b",
+    "found": true,
+    "offset": [
+      -0.8,
+      0,
+      -0.6000000000000001
+    ],
+    "distance": 1
+  },
   "operations": [
     {
       "op": "override",
@@ -71,9 +82,9 @@
       "entity": "chair",
       "values": {
         "position": [
-          -1.5,
+          -0.8,
           0.32,
-          -1
+          -0.6000000000000001
         ]
       }
     },
@@ -83,9 +94,9 @@
       "entity": "back",
       "values": {
         "position": [
-          -1.5,
+          -0.8,
           0.86,
-          -0.6799999999999999
+          -0.2800000000000001
         ]
       }
     }

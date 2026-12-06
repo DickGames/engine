@@ -158,3 +158,41 @@ export async function spatialEdit(scene,op,root,path,cache){
   item.position=position;
   return true;
 }
+
+// Search translations only. Preserve the relative positions of grouped parts.
+export async function placement(root,path,scene,request){
+  const {ids,floor,reserved=[],step=.1,radius=3,gap=.05}=request??{};
+  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||ids.includes(floor)
+    ||![step,radius,gap].every(Number.isFinite)||step<=0||radius<0||gap<0||radius/step>100)
+    throw Error("Expected distinct moving IDs, separate floor, nonnegative gap and radius up to 100 steps");
+  if(!Array.isArray(reserved)||reserved.some(b=>!vec(b?.min)||!vec(b.max)||axes.some(i=>b.min[i]>b.max[i])))
+    throw Error("Expected reserved XYZ boxes");
+  const support=scene.entities.find(e=>e.id===floor);
+  if(!support||support.parent||support.asset||(support.shape??"box")!=="box"||
+    support.rotation?.slice(0,3).some(v=>Math.abs(v)>1e-7))
+    throw Error("Expected an axis-aligned root floor box");
+  const all=await measure(root,path,scene);
+  const base=all.find(e=>e.id===floor).bounds;
+  const group=new Set(ids);
+  const moving=all.filter(e=>group.has(e.id)).map(e=>e.bounds);
+  if(moving.length!==ids.length)throw Error("Unknown moving ID");
+  if(Math.abs(Math.min(...moving.map(b=>b.min[1]))-base.max[1])>1e-5)
+    throw Error("Group must rest at floor height");
+  const obstacles=all.filter(e=>!group.has(e.id)&&e.id!==floor).map(e=>e.bounds).concat(reserved);
+  const candidates=[],n=Math.floor(radius/step+1e-9);
+  for(let x=-n;x<=n;x++)for(let z=-n;z<=n;z++){
+    const distance=Math.hypot(x,z)*step;
+    if(distance<=radius+1e-9)candidates.push({offset:[x*step,0,z*step],distance});
+  }
+  candidates.sort((a,b)=>a.distance-b.distance);
+  for(const candidate of candidates){
+    const d=candidate.offset;
+    const fits=moving.every(b=>[0,2].every(i=>b.min[i]+d[i]>=base.min[i]-1e-6&&b.max[i]+d[i]<=base.max[i]+1e-6)
+      &&!obstacles.some(o=>axes.every(i=>{
+        const pad=i===1?0:gap;
+        return b.min[i]+d[i]<o.max[i]+pad-1e-6&&b.max[i]+d[i]>o.min[i]-pad+1e-6;
+      })));
+    if(fits)return {found:true,...candidate};
+  }
+  return {found:false};
+}

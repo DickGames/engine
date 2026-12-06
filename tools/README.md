@@ -296,3 +296,16 @@ Inside the prefab document use
 `{"op":"onTop","id":"cup","anchor":"table","offset":[1,0,0]}`
 for an upright box support, or `relative` for a world-axis offset between
 root origins. Revert clears all overrides for that local entity.
+
+For a read-only placement proposal pass this to scene_inspect or CLI scene inspect.
+
+```json
+{"expanded":true,"placement":{"ids":["west/seat","west/back"],"floor":"floor","reserved":[{"min":[-0.4,0,-2],"max":[0.4,2,3]}],"step":0.1,"radius":3,"gap":0.05}}
+```
+
+The nearest valid grid translation moves all listed parts together in world
+XZ. Include every moving part. The floor must be an axis-aligned root box.
+Reserved boxes keep paths clear. Other authored bounds count as obstacles.
+A failed search means no fit on this grid within the radius. Convert the
+offset to local coordinates for transformed instances before applying edits.
+Check the resulting route in the game.

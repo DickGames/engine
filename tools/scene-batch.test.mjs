@@ -77,3 +77,21 @@ test("repeat cafes, edit shared table, tint one instance, select by world bounds
   await undoScene(root,{checkpoint});
   assert.equal((await queryScene(root,{expanded:true,area})).total,0);
 });
+
+test("placement preserves floor support and reserved space or reports no solution",async t=>{
+  const {queryScene}=await import("./scenes.mjs");
+  const root=await mkdtemp(join(tmpdir(),"placement-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(join(root,"scene.json"),JSON.stringify({version:1,entities:[
+    {id:"floor",position:[0,-.5,0],scale:[3,1,1]},
+    {id:"seat",position:[0,.5,0]},
+    {id:"wall",position:[-1,.5,0]}
+  ]}));
+  const plan=extra=>queryScene(root,{placement:{ids:["seat"],floor:"floor",gap:0,step:.25,
+    reserved:[{min:[-.5,0,-1],max:[.5,1,1]}],...extra}});
+  assert.deepEqual((await plan()).offset,[1,0,0]);
+  assert.equal((await plan({radius:.9})).found,false);
+  assert.deepEqual((await plan({reserved:[]})).offset,[0,0,0]);
+  await assert.rejects(plan({ids:["missing"]}),/Unknown moving/);
+  await assert.rejects(plan({step:0}),/steps/);
+});
