@@ -412,7 +412,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 Quat::from_rotation_arc(lower.normalize(), (ankle_point - knee_point).normalize());
             // Roll the toe during recovery, returning flat before contact.
             let foot = Quat::from_axis_angle(Vec3::new(cos, 0., -sin),
-                weight * lift * (0.12 + 0.34 * run));
+                weight * lift * 0.4 * run);
             for (i, q, shift) in [
                 (hip, upper_rot, a - upper_rot * a),
                 (knee, lower_rot, knee_point - lower_rot * b),
