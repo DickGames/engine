@@ -8,6 +8,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 struct Cached {
     clock: PoseClock,
+    was_contact: bool,
     tween: Option<Box<Tween>>,
     model: String,
     clip: Option<String>,
@@ -31,6 +32,7 @@ struct Group {
     distance: f32,
     important: bool,
     refresh: bool,
+    contact: bool,
 }
 impl Default for Group {
     fn default() -> Self {
@@ -39,6 +41,7 @@ impl Default for Group {
             distance: f32::INFINITY,
             important: false,
             refresh: false,
+            contact: false,
         }
     }
 }
@@ -50,11 +53,29 @@ pub(crate) struct CrowdQuality {
     cache: HashMap<String, Cached>,
     pub profile: PoseProfile,
     smoothing: bool,
+    contacts: HashMap<String, Vec<[f32; 2]>>,
+    pub contact_samples: usize,
     pub sampled: usize,
     pub reused: usize,
     pub shadowed: usize,
 }
 impl CrowdQuality {
+    // Absolute presentation seconds, inclusive endpoints. Replace atomically
+    // so cancellation and seeking do not depend on a previous frame.
+    pub fn contacts(&mut self, windows: HashMap<String, Vec<[f32; 2]>>) -> Result<(), String> {
+        if windows.iter().any(|(id, ranges)| {
+            !self.actors.contains_key(id)
+                || ranges
+                    .iter()
+                    .any(|[a, b]| !a.is_finite() || !b.is_finite() || a > b)
+        }) {
+            return Err(
+                "Expected configured crowd IDs and ordered finite contact intervals".into(),
+            );
+        }
+        self.contacts = windows;
+        Ok(())
+    }
     pub fn smooth(&mut self, enabled: bool) {
         if self.smoothing != enabled {
             self.cache.clear();
@@ -89,6 +110,9 @@ impl CrowdQuality {
             .values()
             .map(|g| (g.clone(), Group::default()))
             .collect();
+        self.contacts.retain(|id, _| {
+            actors.contains_key(id) && self.membership.get(id) == membership.get(id)
+        });
         self.membership = membership;
         self.actors = actors;
         self.profile = profile;
@@ -98,13 +122,21 @@ impl CrowdQuality {
     pub fn invalidate(&mut self, key: &str) {
         self.cache.retain(|_, c| c.model != key);
     }
-    pub fn begin(&mut self) {
+    pub fn begin(&mut self, time: f32) {
         for g in self.groups.values_mut() {
             g.palettes.clear();
             g.distance = f32::INFINITY;
             g.important = false;
             g.refresh = false;
+            g.contact = false;
         }
+        for (id, ranges) in &self.contacts {
+            if let Some(name) = self.membership.get(id) {
+                self.groups.get_mut(name).unwrap().contact |=
+                    ranges.iter().any(|[a, b]| *a <= time && time <= *b);
+            }
+        }
+        self.contact_samples = 0;
         self.sampled = 0;
         self.reused = 0;
         self.shadowed = 0;
@@ -193,8 +225,19 @@ impl CrowdQuality {
         });
         let mut clock = c.clock;
         let decision = clock.advance(self.profile, time.into(), distance, important, phase);
-        let smooth = self.smoothing && decision.detail != Detail::Near;
-        if decision.sample {
+        let contact = match self.membership.get(id) {
+            Some(name) => self.groups[name].contact,
+            None => self
+                .contacts
+                .get(id)
+                .is_some_and(|ranges| ranges.iter().any(|[a, b]| *a <= time && time <= *b)),
+        };
+        self.contact_samples += usize::from(contact);
+        let smooth = !contact && self.smoothing && decision.detail != Detail::Near;
+        // Re-seed the tween on exit even within one sample bucket, while
+        // preserving the distance hysteresis used by shadow selection.
+        let sample = contact || c.was_contact || decision.sample;
+        if sample {
             if smooth {
                 scratch.sample_local(sk, selected, time, layers)?;
             } else {
@@ -219,10 +262,11 @@ impl CrowdQuality {
                 time,
                 hz,
                 decision.detail,
-                decision.sample,
+                sample,
                 &mut c.matrices,
             );
         }
+        c.was_contact = contact;
         c.clock = clock;
         self.shadowed += usize::from(decision.shadow);
         let slots = self
@@ -247,7 +291,7 @@ mod tests {
         };
         let mut scratch = PoseScratch::default();
         let parts = [("body", "body", 30.), ("coat", coat, distance)];
-        c.begin();
+        c.begin(time);
         for (id, key, d) in parts {
             c.observe(id, key, None, &[], d);
         }
@@ -257,6 +301,34 @@ mod tests {
         }
         c.finish();
         (c.sampled, c.reused, c.shadowed)
+    }
+
+    #[test]
+    fn contact_tracks_outfit_without_enabling_distant_shadows() {
+        let mut c = CrowdQuality::default();
+        let actors = HashMap::from([("body".into(), false), ("coat".into(), false)]);
+        let groups = HashMap::from([
+            ("body".into(), "person".into()),
+            ("coat".into(), "person".into()),
+        ]);
+        c.configure_groups(actors, groups, PoseProfile::default())
+            .unwrap();
+        c.smooth(true);
+        c.contacts(HashMap::from([("coat".into(), vec![[1., 1.2], [2., 2.]])]))
+            .unwrap();
+        assert!(c
+            .contacts(HashMap::from([("body".into(), vec![[2., 1.]])]))
+            .is_err());
+        for t in [1., 1., 1.2, 2., 1.1] {
+            assert_eq!(frame(&mut c, t, "blue", 30.), (2, 0, 0));
+            assert_eq!(c.contact_samples, 2);
+        }
+        // At 17 m a previously far outfit stays far until it crosses 16.2 m.
+        assert_eq!(frame(&mut c, 1.1, "blue", 17.), (2, 0, 0));
+        c.contacts(HashMap::new()).unwrap();
+        assert_eq!(frame(&mut c, 1.1, "blue", 30.), (2, 0, 0));
+        assert_eq!(frame(&mut c, 1.1, "blue", 30.), (0, 2, 0));
+        assert_eq!(c.contact_samples, 0);
     }
 
     #[test]

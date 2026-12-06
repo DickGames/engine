@@ -726,7 +726,7 @@ impl Renderer {
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
-            "sampledActors":self.crowd.sampled,"reusedActors":self.crowd.reused,
+            "contactSamples":self.crowd.contact_samples,"sampledActors":self.crowd.sampled,"reusedActors":self.crowd.reused,
             "shadowActors":if self.shadow.enabled {self.crowd.shadowed}else{0},
             "poseCacheBytes":self.crowd.bytes(),"paletteUploadBytes":self.palette_upload_bytes,
             "shadowPixels":if self.shadow.enabled {1024*1024}else{1},"depthPixels":self.width as u64*self.height as u64,"drawCalls":self.last_draws,"visibleInstances":self.last_instances,"triangles":self.last_triangles})
@@ -746,6 +746,10 @@ impl Renderer {
     }
     pub fn clear_physics_debug(&mut self) {
         self.debug_lines = Default::default();
+    }
+    /// Replace contact windows in render seconds. A window covers the entire outfit.
+    pub fn set_pose_contacts(&mut self,windows:HashMap<String,Vec<[f32;2]>>)->Result<(),String>{
+        self.crowd.contacts(windows)
     }
     pub fn set_pose_smoothing(&mut self,enabled:bool){self.crowd.smooth(enabled);}
     pub fn set_incremental_uploads(&mut self, enabled: bool) {
@@ -864,7 +868,7 @@ impl Renderer {
             model.cost_slot=self.costs.len();
             self.costs.push(ModelCost::default());
         }
-        self.crowd.begin();
+        self.crowd.begin(time);
         if self.crowd.grouped() {
             for e in frame.entities.iter().filter(|e|e.visible) {
                 let key=e.asset.as_deref().or(e.shape.as_deref()).unwrap_or("box");

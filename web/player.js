@@ -41,6 +41,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   let graphicsState="ready", graphicsEpoch=0, restores=0, recoveryError=null;
   let reflections=options.reflections!==false, lightmap=options.lightmap!==false,
     incremental=options.incrementalUploads!==false, smoothing=!!options.poseSmoothing, crowd;
+  let poseContacts;
   const samples=options.samples ?? Number(new URLSearchParams(location.search).get("samples") ?? 1);
   function configureViewer(){
     viewer.set_reflections(reflections);
@@ -48,6 +49,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     viewer.set_incremental_uploads(incremental);
     if(smoothing)viewer.set_pose_smoothing(true);
     if(crowd)viewer.set_crowd(...crowd);
+    if(poseContacts)viewer.set_pose_contacts(poseContacts);
     if(inspectionCamera)viewer.inspection_camera(JSON.stringify(inspectionCamera));
   }
   let debugEnabled = options.physicsDebug === true;
@@ -957,7 +959,19 @@ export async function startGame(canvas, sceneURL, options = {}) {
       setCrowd(actors, {near=6,far=18,hysteresis=0.1,middleHz=24,farHz=10,farShadows=false}={}) {
         const args=[JSON.stringify(actors),near,far,hysteresis,middleHz,farHz,farShadows];
         viewer.set_crowd(...args);
+        // Mirror the renderer's pruning so recovery cannot resurrect a
+        // removed actor's windows or assign them to a different outfit.
+        if(poseContacts){
+          const old=JSON.parse(crowd[0]),next=JSON.parse(args[0]);
+          poseContacts=JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(poseContacts))
+            .filter(([id])=>Object.hasOwn(next,id)&&old[id]?.group===next[id]?.group)));
+        }
         crowd=args;
+      },
+      setPoseContacts(windows) {
+        const json=JSON.stringify(windows);
+        viewer.set_pose_contacts(json);
+        poseContacts=json==="{}"?undefined:json;
       },
       setPoseSmoothing(enabled) {
         viewer.set_pose_smoothing(smoothing=!!enabled);
