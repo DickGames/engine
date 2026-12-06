@@ -35,10 +35,10 @@ export function createTimeline(capacity = 4096, now = () => performance.now()) {
     throw Error("Invalid trace capacity");
   const ring = new Array(capacity);
   let count = 0, longest = null;
-  function record(stage, start, end, {tick, frame, resource, request, lane = "main"} = {}) {
+  function record(stage, start, end, {tick, frame, resource, request, district, object, lane = "main"} = {}) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
       throw Error("Invalid trace interval");
-    const event = {stage, start, duration:end-start, tick, frame, resource, request, lane};
+    const event = {stage, start, duration:end-start, tick, frame, resource, request, district, object, lane};
     ring[count++ % capacity] = event;
     if (lane === "main" && (!longest || event.duration > longest.duration)) longest = event;
   }

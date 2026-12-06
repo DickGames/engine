@@ -16,7 +16,7 @@ try {
   browser=await chromium.launch({channel:"chrome",args:["--enable-unsafe-swiftshader"]});
   const page=await browser.newPage();
   const open=async()=>{
-    await page.goto(site.url+"/?paused&renderer=webgl2");
+    await page.goto(site.url+"/?paused&renderer=webgl2&trace=1");
     await page.waitForFunction(()=>window.engine || window.engineError);
     assert.equal(await page.evaluate(()=>window.engineError),undefined);
   };
@@ -60,12 +60,15 @@ try {
     const message=engine.state().hud.message;
     await engine.changeScene("scenes/terrace.json");
     await engine.load("held",{latestDistrict:true});
+    const install=engine.traceReport().events.find(e=>e.stage==="asset.install");
     engine.save("updated");
     await engine.changeScene("../scenes/terrace.json");
     const slots=Object.keys(localStorage).filter(k=>k.startsWith("engine-sdk.slots."));
-    return {message,records:Object.fromEntries(slots.map(k=>[k.split(":").pop(),JSON.parse(localStorage[k])]))};
+    return {message,install,records:Object.fromEntries(slots.map(k=>[k.split(":").pop(),JSON.parse(localStorage[k])]))};
   });
   assert.equal(restored.message,old);
+  assert.equal(restored.install.object,"newReleaseMarker");
+  assert.equal(restored.install.district,"cafe");
   const {held,updated}=restored.records;
   assert.notEqual(held.scene,updated.scene);
   assert.notEqual(held.districtRelease.manifest,updated.districtRelease.manifest);

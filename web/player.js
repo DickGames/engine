@@ -128,20 +128,22 @@ export async function startGame(canvas, sceneURL, options = {}) {
   const timeline = options.trace || new URLSearchParams(location.search).get("trace")==="1"
     ? createTimeline() : null;
   let gpu;
-  let traceFrame=0, traceRequest=0;
+  let traceFrame=0, traceRequest=0, traceResource=0, traceDistrict;
+  const safeId=id=>typeof id==="string" && /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(id) && id.length<=128 ? id : undefined;
+  const tracePoint=()=>({frame:traceFrame,tick:frame?.tick,district:traceDistrict});
   const resourceIds=new Map();
   function resourceId(href) {
-    if (!resourceIds.has(href)) resourceIds.set(href,resourceIds.size+1);
+    if (!resourceIds.has(href)) resourceIds.set(href,++traceResource);
     return resourceIds.get(href);
   }
   let decodedHighWater = 0;
-  async function ensureAsset(path, address = sceneAddress) {
+  async function ensureAsset(path, address = sceneAddress, object, district=traceDistrict) {
     if (stopped) throw Error("Game is closed");
     const href = new URL(path, address).href;
     if (!loaded.has(href)) {
       const controller = new AbortController();
       requests.set(href, controller);
-      const context=timeline && {request:++traceRequest,resource:resourceId(href)};
+      const context=timeline && {...tracePoint(),district,object:safeId(object),request:++traceRequest,resource:resourceId(href)};
       const queued=timeline?.begin("asset.queue",{...context,lane:"wait"});
       const task = loadQueue.then(async () => {
         queued?.();
@@ -255,7 +257,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   function fallback(state) {
     return state.desired === state.lowURL ? state.baseURL : state.lowURL;
   }
-  const preload = async (frame, address, states) => {
+  const preload = async (frame, address, states, district=traceDistrict) => {
     // Only the initial visible variant is required. Asset uploads are serialized.
     const refs = new Set();
     for (const entity of frame.entities) {
@@ -263,7 +265,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       const state = selection(entity, inspectionCamera ?? frame.camera, address, states);
       refs.add(state.desired);
       try {
-        await ensureAsset(state.desired);
+        await ensureAsset(state.desired,address,entity.id,district);
         failed.delete(state.desired);
       } catch (error) {
         const alternate = fallback(state);
@@ -274,7 +276,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
           error.message,
         );
         refs.add(alternate);
-        await ensureAsset(alternate);
+        await ensureAsset(alternate,address,entity.id,district);
       }
     }
     return refs;
@@ -365,11 +367,14 @@ export async function startGame(canvas, sceneURL, options = {}) {
         candidateFrame,
         nextURL,
         nextSelections,
+        district?.ref.id ?? null,
       );
       if (stopped || serial !== generation)
         throw Error("Scene change cancelled");
       // Submit the candidate surface before releasing the live runtime or its models.
       const oldFrame = frame, oldAddress = sceneAddress, oldSelections = selections;
+      const oldDistrict=traceDistrict;
+      traceDistrict=district?.ref.id;
       frame = candidateFrame;
       sceneAddress = nextURL;
       selections = nextSelections;
@@ -377,6 +382,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
         synchronize(nextGame, false, true);
         present();
       } catch (error) {
+        traceDistrict=oldDistrict;
         frame = oldFrame;
         sceneAddress = oldAddress;
         selections = oldSelections;
@@ -412,21 +418,28 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const encodeStart = frameCpu && performance.now();
     if (reset && debugEnabled) source.set_physics_debug_enabled(true);
     lastInterpolate = interpolate;
+    const point=timeline && tracePoint();
+    const encoded=timeline?.begin("frame.encode",point);
     const packet = source.frame_delta(interpolate && !debugEnabled, reset);
+    encoded?.();
     const applyStart = frameCpu && performance.now();
     if (frameCpu) frameCpu.deltaEncode = applyStart - encodeStart;
-    const decoded=timeline?.begin("frame.decode",{frame:traceFrame,tick:frame?.tick});
+    const decoded=timeline?.begin("frame.decode",point);
     const delta = decode(packet);
+    if(point)point.tick=delta.tick;
     decoded?.();
     if (!delta.reset && delta.sequence !== sequence + 1) {
       return synchronize(source, interpolate, true);
     }
+    const applied=timeline?.begin("frame.apply",point);
     try {
       viewer.apply_delta(packet);
     } catch (error) {
+      applied?.();
       if (!delta.reset) return synchronize(source, interpolate, true);
       throw error;
     }
+    applied?.();
     let entities = frame?.entities ?? [];
     if (delta.order) {
       const previous = delta.reset ? new Map() : new Map(entities.map(e => [e.id, e]));
@@ -460,7 +473,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   function draw(interpolate = false, simulationMs = 0) {
     if (frameCpu) frameCpu.simulation = simulationMs;
     synchronize(game, interpolate, false);
-    const context=timeline && {frame:traceFrame,tick:frame?.tick};
+    const context=timeline && tracePoint();
     const presented=timeline?.begin("render.submit",context);
     const presentStart = frameCpu && performance.now();
     const endGpu=gpu?.begin(context);
@@ -504,7 +517,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       else if (!loaded.has(href) && !failed.has(href) && !changing) {
         // Continue drawing the previous tier during transfer. Repaint paused games on readiness.
         const serial = generation;
-        void ensureAsset(href).then(
+        void ensureAsset(href,sceneAddress,entity.id).then(
           () => {
             if (
               !stopped &&
@@ -557,7 +570,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
   function step(dt, input = {}, interpolate = false) {
     if (stopped) throw new Error("Game is closed");
     if (changing) return frame;
-    const context=timeline && {frame:++traceFrame,tick:frame?.tick};
+    if(timeline)traceFrame++;
+    const context=timeline && tracePoint();
     const simulated=timeline?.begin("simulation",context);
     const simulationStart = frameCpu && performance.now();
     game.step_input(dt, input.x ?? 0, input.z ?? 0, !!input.interact, !!input.restart);
