@@ -1,3 +1,4 @@
+import {posix} from "node:path";
 import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {composeScene} from "./compose.mjs";
@@ -9,7 +10,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 // A compilation cache stores flattened JSON only. GLB bytes are independent
 // inputs to the asset cooker and clip validation still runs on cache hits.
 export async function sceneCompiler(root) {
-  const compiler = await Promise.all(["compose.mjs","probe-bake.mjs","uv-atlas.mjs","spatial.mjs","scenes.mjs","scene-cache.mjs","package-lock.json"]
+  const compiler = await Promise.all(["compose.mjs","probe-bake.mjs","radiance-hdr.mjs","uv-atlas.mjs","spatial.mjs","scenes.mjs","scene-cache.mjs","package-lock.json"]
     .map(async name=>hash(await readFile(new URL(name,import.meta.url)))));
   const schemas=["components.schema.json","resources.schema.json"];
   const hashes=new Map();
@@ -31,7 +32,8 @@ export async function sceneCompiler(root) {
       catch (error) { if (!(error instanceof SyntaxError)) throw error; }
       const deps=cached?.dependencies;
       if (Array.isArray(deps) && deps.includes(entry) &&
-          deps.every(name=>name===entry || scenePath(name) || /^assets\/.+\.glb$/.test(name)) &&
+          deps.every(name=>name===entry || scenePath(name) ||
+            (typeof name==="string" && /^sources\/.+\.hdr$/.test(name) && posix.normalize(name)===name) || /^assets\/.+\.glb$/.test(name)) &&
           typeof cached.output==="string" && hash(cached.output)===cached.digest &&
           await fingerprint(deps)===cached.inputs) {
         return {entry,reused:true,dependencies:deps,scene:JSON.parse(cached.output)};

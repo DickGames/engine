@@ -55,7 +55,8 @@ if(process.argv.includes("--lightmaps")){
     {origin:[-2.9,.04,-4.39],axis:"x",size:[3.05,4.88],thickness,resolution,bake}
   ];
 }
-if(process.argv.includes("--reflections")||process.argv.includes("--reflection-pair"))await (await import("../../../tools/reflection-fixture.mjs")).addReflections(root,scene,occluders);
+if(process.argv.includes("--hdr")||process.argv.includes("--reflections")||process.argv.includes("--reflection-pair"))await (await import("../../../tools/reflection-fixture.mjs")).addReflections(root,scene,occluders);
+if(process.argv.includes("--hdr"))await (await import("../../../tools/hdr-fixture.mjs")).addHDR(root,scene);
 if(process.argv.includes("--reflection-pair")){
   const env=scene.lighting.environment;
   env.reflections=[{...env.reflection,max:[2.9,3.1,1],fade:1},

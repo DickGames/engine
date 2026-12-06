@@ -31,7 +31,10 @@ const incidentLight = fields({
 const length = { type: "number", exclusiveMinimum: 0 };
 const reflectionProbe=fields({
           position:vec3,min:vec3,max:vec3,fade:length,resolution:{enum:[4,8,16,32]},
-          bake:fields({occluders:{type:"array",uniqueItems:true,items:str},samples:{type:"integer",minimum:16,maximum:256}},["occluders"]),
+          bake:fields({panorama:fields({source:{type:"string",pattern:"^sources/.+[.]hdr$"},
+            yawDegrees:{type:"number",minimum:-360,maximum:360},
+            exposureEV:{type:"number",minimum:-12,maximum:12}},["source"]),
+            occluders:{type:"array",uniqueItems:true,items:str},samples:{type:"integer",minimum:16,maximum:256}},["occluders"]),
           scale:length,rgb:{type:"string",pattern:"^[0-9a-f]+$"}
         },["position","min","max","fade","resolution"]);
 const planarMap=fields({

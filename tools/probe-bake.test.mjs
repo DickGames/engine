@@ -175,3 +175,31 @@ test("atlas recipes compile per instance, cache GLB inputs and reject duplicate 
   await save();
   await assert.rejects(build,/Duplicate atlas receiver/);
 });
+
+test("HDR input invalidates scene cache, respects occlusion and stays out of runtime JSON",async t=>{
+  const {root,scene,save}=await fixture(t);
+  const {addHDR,studioHDR}=await import("./hdr-fixture.mjs");
+  const env=scene.lighting.environment;
+  env.reflection={position:[0,0,0],min:[-2,-2,-2],max:[2,2,2],fade:.25,resolution:8};
+  await addHDR(root,scene);await save();
+  const build=async()=>(await sceneCompiler(root))("scene.json");
+  const first=await build();
+  assert.ok(first.dependencies.includes("sources/studio.hdr"));
+  assert.ok(first.scene.lighting.environment.reflection.scale>6);
+  assert.ok(!JSON.stringify(first.scene).includes("studio.hdr"));
+  assert.equal((await build()).reused,true);
+  const bytes=studioHDR();
+  // Reverse horizontal scan order while retaining exactly the same file length.
+  bytes[bytes.indexOf("+X")]=45;
+  await writeFile(join(root,"sources/studio.hdr"),bytes);
+  const flipped=await build();
+  assert.equal(flipped.reused,false);
+  assert.notEqual(flipped.scene.lighting.environment.reflection.rgb,first.scene.lighting.environment.reflection.rgb);
+  scene.entities.push({id:"wall",position:[0,0,1],scale:[100,100,.1],color:[0,0,0,1]});
+  env.reflection.bake.occluders.push("wall");
+  await save();
+  assert.ok((await build()).scene.lighting.environment.reflection.scale<2);
+  env.reflection.bake.panorama.source="sources/../studio.hdr";
+  await save();
+  await assert.rejects(build,/under project sources/);
+});

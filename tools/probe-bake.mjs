@@ -1,6 +1,7 @@
 // Offline, deterministic two-hemisphere diffuse probes. All transport is linear.
 // Only explicitly selected static geometry participates. No textures or skinning.
-import {readFile} from "node:fs/promises";
+import {decodeHDR} from "./radiance-hdr.mjs";
+import {readFile,stat} from "node:fs/promises";
 import {posix} from "node:path";
 import {rasterAtlas,shadeAtlas} from "./uv-atlas.mjs";
 import {projectPath} from "./files.mjs";
@@ -132,11 +133,11 @@ function direction(i,count,sign) {
   const r=Math.sqrt((i+0.5)/count),angle=i*2.399963229728653;
   return [r*Math.cos(angle),sign*Math.sqrt(1-r*r),r*Math.sin(angle)];
 }
-function transport(p,samples,lighting,root) {
+function transport(p,samples,lighting,root,panorama) {
   const outside=lighting.environment.outside;
   const sun=unit(lighting.direction??[0.35,0.85,0.5]);
   const sunPower=(lighting.intensity??2.7)*(outside.sun??1);
-  const sky=d=>add(scale(outside.sky,(1+d[1])/2),scale(outside.ground,(1-d[1])/2));
+  const sky=panorama??(d=>add(scale(outside.sky,(1+d[1])/2),scale(outside.ground,(1-d[1])/2)));
   function radiance(d,i) {
     const surface=hit(root,p,d);
     if (!surface) return sky(d);
@@ -217,7 +218,7 @@ export async function bakeProbes(root,entry,scene,dependencies) {
   const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
   scene.lighting=structuredClone(scene.lighting);
   env=scene.lighting.environment;
-  const trees=new Map();
+  const trees=new Map(),images=new Map();
   async function geometryTree(ids){
     const key=JSON.stringify(ids);
     if(trees.has(key))return trees.get(key);
@@ -245,7 +246,22 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     if(reflection.bake){
       if(reflection.rgb||reflection.scale)throw Error("Choose reflection recipe or baked data");
       const tree=await geometryTree(reflection.bake.occluders);
-      bakeReflection(reflection,scene.lighting,tree);
+      const options=reflection.bake.panorama;
+      let sky;
+      if(options){
+        const name=options.source;
+        if(!name.startsWith("sources/")||name.includes("\\")||posix.normalize(name)!==name)
+          throw Error("HDR must stay under project sources/");
+        if(!images.has(name)){
+          const path=await projectPath(root,name);
+          if((await stat(path)).size>160*1024*1024)throw Error("HDR exceeds 160 MiB");
+          const bytes=await readFile(path);
+          dependencies?.set(name,bytes);
+          images.set(name,decodeHDR(bytes));
+        }
+        sky=images.get(name)(options);
+      }
+      bakeReflection(reflection,scene.lighting,tree,sky);
       delete reflection.bake;
     }else if(!reflection.scale||reflection.rgb?.length!==12*(4*reflection.resolution**2-1))
       throw Error("Incomplete reflection cube");
@@ -292,9 +308,9 @@ export async function bakeProbes(root,entry,scene,dependencies) {
 function cubeDirection(face,u,v){
   return unit([[1,-v,-u],[-1,-v,u],[u,1,v],[u,-1,-v],[u,-v,1],[-u,-v,-1]][face]);
 }
-function bakeReflection(probe,lighting,tree){
+function bakeReflection(probe,lighting,tree,sky){
   const samples=probe.bake.samples??64;
-  const {radiance}=transport(probe.position,samples,lighting,tree);
+  const {radiance}=transport(probe.position,samples,lighting,tree,sky);
   const values=[];
   let peak=1;
   for(let size=probe.resolution,level=0;size>=1;size/=2,level++){
@@ -320,6 +336,7 @@ function bakeReflection(probe,lighting,tree){
       peak=Math.max(peak,...color);values.push(...color);
     }
   }
+  if(!Number.isFinite(Math.fround(peak)))throw Error("Reflection exceeds float range");
   probe.scale=peak;
   probe.rgb=Buffer.from(values.map(v=>Math.round(255*Math.sqrt(Math.max(0,v)/peak)))).toString("hex");
 }
