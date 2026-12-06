@@ -2,6 +2,7 @@
 pub mod asset;
 mod crowd_quality;
 mod model_cost;
+mod compact_vertices;
 use model_cost::ModelCost;
 mod gpu_time;
 mod lighting;
@@ -281,7 +282,7 @@ fn instances(device: &Device, n: usize) -> Buffer {
         mapped_at_creation: false,
     })
 }
-fn upload(device: &Device, p: Primitive) -> Mesh {
+fn upload(device: &Device, mut p: Primitive) -> Mesh {
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
     for v in &p.vertices {
@@ -291,6 +292,8 @@ fn upload(device: &Device, p: Primitive) -> Mesh {
     }
     let center = (hi + lo) * 0.5;
     let radius = (hi - lo).length() * 0.5;
+    // Preserve the original conservative culling bounds, including for skins.
+    compact_vertices::compact(&mut p.vertices, &mut p.indices);
     let v = device.create_buffer_init(&util::BufferInitDescriptor {
         label: Some("Mesh vertices"),
         contents: bytemuck::cast_slice(&p.vertices),

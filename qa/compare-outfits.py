@@ -1,14 +1,18 @@
 """Compare paired crowd-bench runs. Requires Pillow and the original PNGs."""
 import json
-import sys
+import argparse
 from pathlib import Path
 from PIL import Image, ImageChops
 
-root = Path(sys.argv[1])
-baseline = Path(sys.argv[2]) if len(sys.argv)>2 else None
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("root",type=Path)
+parser.add_argument("baseline",type=Path,nargs="?")
+parser.add_argument("--count",type=int,choices=(1,10,30,60,100))
+args = parser.parse_args()
+root, baseline = args.root, args.baseline
 results = []
 for backend in ("webgl2", "webgpu"):
-    for count in (1, 10, 30, 60, 100):
+    for count in ([args.count] if args.count else (1, 10, 30, 60, 100)):
         for policy in ("full", "cadence", "cadence-and-shadows"):
             names = [f"{backend}{suffix}-{count}-{policy}" for suffix in ("", "-split")]
             a, b = [json.loads((root / (n + ".json")).read_text()) for n in names]
@@ -19,6 +23,8 @@ for backend in ("webgl2", "webgpu"):
                 raise ValueError("Mixed builds")
             if any(r["hidden"] or r["visibility"]["visible"] != count for r in (a, b)):
                 raise ValueError(("Incomplete visibility", names))
+            if len(a["samples"]) < 2 or len(b["visibility"]["partPixels"]) != 2*count:
+                raise ValueError(("Incomplete samples", names))
             for i, (one, two) in enumerate(zip(a["samples"], b["samples"], strict=True)):
                 for key in ("sampled", "reused", "shadowed", "triangles"):
                     factor = 1 if key == "triangles" else 2
@@ -45,6 +51,8 @@ for backend in ("webgl2", "webgpu"):
             delta = ImageChops.difference(*images)
             channels = delta.split()
             peak = ImageChops.lighter(channels[0], ImageChops.lighter(*channels[1:]))
+            if peak.getextrema()[1] > 3:
+                raise ValueError(("Split geometry changed final pixels", names))
             def pair(fn):
                 return [fn(a), fn(b)]
             results.append(dict(backend=backend, count=count, policy=policy,

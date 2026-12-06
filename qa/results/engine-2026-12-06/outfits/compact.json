@@ -1,0 +1,248 @@
+[
+  {
+    "backend": "webgl2",
+    "count": 100,
+    "policy": "full",
+    "inputs": {
+      "viewer": "b16f118e6fd557829d3e9244927463049ce338b66b0ea5a4260d973b797157fb",
+      "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+      "runner": "a221d5018146eae7cbcd25313a7363fd8907daa520a4400e4e5a757da8f4cf22",
+      "/lower.glb": "94e0817634b3b4d6c5992fb72eb08667aece7206de49b8019033ff7d3eb260b2",
+      "/upper.glb": "a603fc340e9dd06fbe5cc8120b99a72b88c37b3fc7a0d1935c877f3925dd8f52",
+      "/appearance-pool.mjs": "812ebd78769296fac12903e8d308ec0b7717ea9686ac479f1be2bebb65167f63"
+    },
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "resolution": [
+      960,
+      540
+    ],
+    "samples": 120,
+    "changedPixelsAbove3": 0,
+    "peakDifference": 0,
+    "intervalP95": [
+      16.799999999999955,
+      16.700000000000273
+    ],
+    "submitP95": [
+      3.5,
+      4
+    ],
+    "draws": [
+      200,
+      400
+    ],
+    "paletteBytes": [
+      8448000,
+      8448000
+    ],
+    "residentBytes": [
+      193064,
+      199464
+    ]
+  },
+  {
+    "backend": "webgl2",
+    "count": 100,
+    "policy": "cadence",
+    "inputs": {
+      "viewer": "b16f118e6fd557829d3e9244927463049ce338b66b0ea5a4260d973b797157fb",
+      "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+      "runner": "a221d5018146eae7cbcd25313a7363fd8907daa520a4400e4e5a757da8f4cf22",
+      "/lower.glb": "94e0817634b3b4d6c5992fb72eb08667aece7206de49b8019033ff7d3eb260b2",
+      "/upper.glb": "a603fc340e9dd06fbe5cc8120b99a72b88c37b3fc7a0d1935c877f3925dd8f52",
+      "/appearance-pool.mjs": "812ebd78769296fac12903e8d308ec0b7717ea9686ac479f1be2bebb65167f63"
+    },
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "resolution": [
+      960,
+      540
+    ],
+    "samples": 120,
+    "changedPixelsAbove3": 0,
+    "peakDifference": 0,
+    "intervalP95": [
+      16.799999999999955,
+      16.700000000000273
+    ],
+    "submitP95": [
+      3.099999964237213,
+      3.600000023841858
+    ],
+    "draws": [
+      200,
+      400
+    ],
+    "paletteBytes": [
+      3080704,
+      3080704
+    ],
+    "residentBytes": [
+      193064,
+      199464
+    ]
+  },
+  {
+    "backend": "webgl2",
+    "count": 100,
+    "policy": "cadence-and-shadows",
+    "inputs": {
+      "viewer": "b16f118e6fd557829d3e9244927463049ce338b66b0ea5a4260d973b797157fb",
+      "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+      "runner": "a221d5018146eae7cbcd25313a7363fd8907daa520a4400e4e5a757da8f4cf22",
+      "/lower.glb": "94e0817634b3b4d6c5992fb72eb08667aece7206de49b8019033ff7d3eb260b2",
+      "/upper.glb": "a603fc340e9dd06fbe5cc8120b99a72b88c37b3fc7a0d1935c877f3925dd8f52",
+      "/appearance-pool.mjs": "812ebd78769296fac12903e8d308ec0b7717ea9686ac479f1be2bebb65167f63"
+    },
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "resolution": [
+      960,
+      540
+    ],
+    "samples": 120,
+    "changedPixelsAbove3": 0,
+    "peakDifference": 0,
+    "intervalP95": [
+      16.700000000000273,
+      16.700000000000273
+    ],
+    "submitP95": [
+      3.200000047683716,
+      4.100000023841858
+    ],
+    "draws": [
+      154,
+      308
+    ],
+    "paletteBytes": [
+      3080704,
+      3080704
+    ],
+    "residentBytes": [
+      193064,
+      199464
+    ]
+  },
+  {
+    "backend": "webgpu",
+    "count": 100,
+    "policy": "full",
+    "inputs": {
+      "viewer": "b16f118e6fd557829d3e9244927463049ce338b66b0ea5a4260d973b797157fb",
+      "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+      "runner": "a221d5018146eae7cbcd25313a7363fd8907daa520a4400e4e5a757da8f4cf22",
+      "/lower.glb": "94e0817634b3b4d6c5992fb72eb08667aece7206de49b8019033ff7d3eb260b2",
+      "/upper.glb": "a603fc340e9dd06fbe5cc8120b99a72b88c37b3fc7a0d1935c877f3925dd8f52",
+      "/appearance-pool.mjs": "812ebd78769296fac12903e8d308ec0b7717ea9686ac479f1be2bebb65167f63"
+    },
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "resolution": [
+      960,
+      540
+    ],
+    "samples": 120,
+    "changedPixelsAbove3": 0,
+    "peakDifference": 0,
+    "intervalP95": [
+      16.700000000000273,
+      16.700000000000273
+    ],
+    "submitP95": [
+      1.800000011920929,
+      2.300000011920929
+    ],
+    "draws": [
+      200,
+      400
+    ],
+    "paletteBytes": [
+      8448000,
+      8448000
+    ],
+    "residentBytes": [
+      193064,
+      199464
+    ]
+  },
+  {
+    "backend": "webgpu",
+    "count": 100,
+    "policy": "cadence",
+    "inputs": {
+      "viewer": "b16f118e6fd557829d3e9244927463049ce338b66b0ea5a4260d973b797157fb",
+      "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+      "runner": "a221d5018146eae7cbcd25313a7363fd8907daa520a4400e4e5a757da8f4cf22",
+      "/lower.glb": "94e0817634b3b4d6c5992fb72eb08667aece7206de49b8019033ff7d3eb260b2",
+      "/upper.glb": "a603fc340e9dd06fbe5cc8120b99a72b88c37b3fc7a0d1935c877f3925dd8f52",
+      "/appearance-pool.mjs": "812ebd78769296fac12903e8d308ec0b7717ea9686ac479f1be2bebb65167f63"
+    },
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "resolution": [
+      960,
+      540
+    ],
+    "samples": 120,
+    "changedPixelsAbove3": 0,
+    "peakDifference": 0,
+    "intervalP95": [
+      16.700000000000273,
+      16.700000000000273
+    ],
+    "submitP95": [
+      1.600000023841858,
+      2.200000047683716
+    ],
+    "draws": [
+      200,
+      400
+    ],
+    "paletteBytes": [
+      3080704,
+      3080704
+    ],
+    "residentBytes": [
+      193064,
+      199464
+    ]
+  },
+  {
+    "backend": "webgpu",
+    "count": 100,
+    "policy": "cadence-and-shadows",
+    "inputs": {
+      "viewer": "b16f118e6fd557829d3e9244927463049ce338b66b0ea5a4260d973b797157fb",
+      "model": "c78b432566c74c2ec9f4772d9f23d37614c30a7ae7b0b9fc0ed7b7714be7a646",
+      "runner": "a221d5018146eae7cbcd25313a7363fd8907daa520a4400e4e5a757da8f4cf22",
+      "/lower.glb": "94e0817634b3b4d6c5992fb72eb08667aece7206de49b8019033ff7d3eb260b2",
+      "/upper.glb": "a603fc340e9dd06fbe5cc8120b99a72b88c37b3fc7a0d1935c877f3925dd8f52",
+      "/appearance-pool.mjs": "812ebd78769296fac12903e8d308ec0b7717ea9686ac479f1be2bebb65167f63"
+    },
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "resolution": [
+      960,
+      540
+    ],
+    "samples": 120,
+    "changedPixelsAbove3": 0,
+    "peakDifference": 0,
+    "intervalP95": [
+      16.700000000000273,
+      16.700000000000273
+    ],
+    "submitP95": [
+      1.2999999523162842,
+      2.5
+    ],
+    "draws": [
+      154,
+      308
+    ],
+    "paletteBytes": [
+      3080704,
+      3080704
+    ],
+    "residentBytes": [
+      193064,
+      199464
+    ]
+  }
+]
