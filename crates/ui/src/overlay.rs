@@ -232,7 +232,7 @@ impl Overlay {
                 let fg = if i.selected { bg } else { ink };
                 let fill = if i.selected {
                     gold
-                } else if i.hot || i.focus {
+                } else if !i.disabled && (i.hot || i.focus) {
                     hover
                 } else {
                     bg
@@ -251,7 +251,7 @@ impl Overlay {
                         );
                     }
                 }
-                if i.focus || (g.kind == Kind::Fan && i.hot) {
+                if i.focus || (g.kind == Kind::Fan && i.hot && !i.disabled) {
                     p.rect_stroke(r.expand(2.), 255, (3., gold), StrokeKind::Outside);
                 }
                 let mut ic = c;
@@ -323,6 +323,9 @@ impl Overlay {
                         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                         if i.original { Color32::WHITE } else { tint },
                     );
+                }
+                if i.disabled {
+                    pill(&p, r, bg.gamma_multiply(0.52));
                 }
                 if !i.badge.is_empty() {
                     let b = Rect::from_center_size(

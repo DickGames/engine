@@ -635,6 +635,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-abilities"
+version = "0.1.0"
+
+[[package]]
 name = "engine-core"
 version = "0.1.0"
 dependencies = [
