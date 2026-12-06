@@ -12,14 +12,15 @@ async function fixture(t) {
   const districts=["west","east"].map((id,i)=>({id,scene:id+".json",bounds:[i*10,0,i*10+10,10],
     entry:[i*10+5,0,5],required:["assets/floor.bin"]}));
   await writeFile(join(root,"districts.json"),JSON.stringify({version:1,id:"town",revision:1,start:"west",districts}));
-  async function build(dir,model,prior) {
+  async function build(dir,model,prior,report=false,move=false) {
     const stage=join(root,dir);
     await mkdir(join(stage,"assets"),{recursive:true});
     for (const [file,bytes] of [["floor.bin","floor"],["lamp.glb",model],["far.glb","far"]])
       await writeFile(join(stage,"assets",file),bytes);
     for (const d of districts) await writeFile(join(stage,d.scene),JSON.stringify({
-      entities:[{id:d.id,asset:"assets/lamp.glb",lod:{asset:"assets/far.glb"}}]}));
-    await bakeDistricts(root,stage,districts.map(d=>d.scene),prior && join(root,prior));
+      entities:[{id:d.id,...(move && d.id==="east"?{position:[1,0,0]}:{}),asset:"assets/lamp.glb",lod:{asset:"assets/far.glb"}}]}));
+    const result=await bakeDistricts(root,stage,districts.map(d=>d.scene),prior && join(root,prior));
+    if(report)return result;
     return JSON.parse(await readFile(join(stage,"districts/manifest.json")));
   }
   return {root,build};
@@ -419,4 +420,21 @@ test("coverage handles narrow interior holes, tiled corners, overlaps and parall
   districts[4].bounds=[2.00001,2.00001,4,4];
   assert.deepEqual(move([1,1],[2,2]).delta,[.875,.875]);
   assert.equal(move([3,3],[0,0]).covered,true);
+});
+
+test("one edit isolates east and an identical rebuild compares against installed content",async t=>{
+  const {build}=await fixture(t);
+  const a=await build("a","lamp",null,true);
+  assert.deepEqual(a.changes.added,["west","east"]);
+  assert.equal(a.changes.newBytes,a.uniqueBytes);
+  const b=await build("b","lamp","a",true,true);
+  assert.deepEqual(b.changes.changed,["east"]);
+  assert.deepEqual(b.changes.unchanged,["west"]);
+  assert.ok(b.changes.newBytes>0 && b.changes.sharedBytes>0);
+  assert.equal(b.changes.newBytes+b.changes.sharedBytes,b.uniqueBytes);
+  const c=await build("c","lamp","b",true,true);
+  assert.deepEqual(c.changes.unchanged,["west","east"]);
+  assert.equal(c.changes.newBytes,0);
+  const rollback=await build("d","lamp","c",true);
+  assert.deepEqual(rollback.changes.changed,["east"]);
 });

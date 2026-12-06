@@ -7,6 +7,21 @@ import {validateDistricts} from "../web/districts.mjs";
 const hash=data=>createHash("sha256").update(data).digest("hex");
 const manifestPath="districts/manifest.json";
 
+// Compare the immediately installed build, even when rollback retains an older one.
+function changes(current,previous) {
+  const old=new Map(previous?.districts.map(d=>[d.id,d.content]));
+  const result={added:[],changed:[],unchanged:[],removed:[],newBytes:0,sharedBytes:0};
+  for (const d of current.districts) {
+    const group=!old.has(d.id)?"added":old.get(d.id)===d.content?"unchanged":"changed";
+    result[group].push(d.id);
+    old.delete(d.id);
+  }
+  result.removed=[...old.keys()];
+  for (const [key,r] of Object.entries(current.resources))
+    result[previous?.resources[key]?"sharedBytes":"newBytes"]+=r.bytes;
+  return result;
+}
+
 export async function bakeDistricts(root,stage,entries,previous) {
   const source=await projectPath(root,"districts.json");
   if (!await exists(source)) return null;
@@ -87,11 +102,13 @@ export async function bakeDistricts(root,stage,entries,previous) {
     await atomicWrite(await projectPath(stage,"districts/objects/"+hash(data)+".json"),data);
   }
   await archive(manifest);
+  let installed;
   // Keep the immediately preceding release available across the export swap.
   if (previous && await exists(previous)) {
     const old=await projectPath(previous,manifestPath);
     if (await exists(old)) {
       let prior=validateDistricts(JSON.parse(await readFile(old,"utf8")));
+      installed=prior;
       // Re-exporting unchanged content must not consume the retention window.
       const history="districts/previous.json";
       if (JSON.stringify(prior)===JSON.stringify(manifest)) {
@@ -123,5 +140,5 @@ export async function bakeDistricts(root,stage,entries,previous) {
   await atomicWrite(await projectPath(stage,manifestPath),JSON.stringify(manifest,null,2)+"\n");
   for (const name of ["districts.mjs","resource-stream.mjs","district-cache.mjs"])
     await copyFile(new URL("../web/"+name,import.meta.url),await projectPath(stage,"districts/"+name));
-  return {path:manifestPath,count:districts.length,costs:districts.map(({id,costs})=>({id,...costs})),uniqueBytes:Object.values(resources).reduce((n,r)=>n+r.bytes,0)};
+  return {path:manifestPath,changes:changes(manifest,installed),count:districts.length,costs:districts.map(({id,costs})=>({id,...costs})),uniqueBytes:Object.values(resources).reduce((n,r)=>n+r.bytes,0)};
 }
