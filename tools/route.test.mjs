@@ -59,3 +59,43 @@ test("fixed viewpoints are validated before movement and can be cleared",async()
   await inspectRoute(s,[{ticks:1,camera},{ticks:1,camera:null}],save);
   assert.deepEqual(views,[camera,null]);
 });
+
+const walk={actor:"player",pivotY:1,radius:.06,vertical:.15,path:[[0,0,0],[0,0,1],[1,0,1]]};
+function walker(move){
+  let position=[0,1,0],input;
+  const frame=()=>({entities:[{id:"player",position}]});
+  return {...fixture(),state:()=>({frame:frame()}),input(v){input=v},
+    step(n){assert.equal(n,1);this.tick++;position=move(position,input);return frame()}};
+}
+test("walk follows corners with actual tick accounting and endpoint checks",async()=>{
+  const s=walker(([x,y,z],v)=>[x+v.x*.1,y,z+v.z*.1]);
+  const r=await inspectRoute(s,[{ticks:30,walk,checks:[{entity:"player",path:["position","0"],min:.95}]}],save);
+  assert.equal(r.passed,true);
+  assert.equal(r.tick,20);
+  assert.equal(r.walks[0].reached,3);
+});
+test("walk catches a fall between endpoints and retains the first failing frame",async()=>{
+  const s=walker(()=>[0,.1,.1]);
+  const r=await inspectRoute(s,[{ticks:20,walk}],save);
+  assert.equal(r.failure.reason,"height");
+  assert.equal(r.tick,1);
+  assert.equal(r.frames[0].tick,1);
+});
+test("walk diagnoses drift, blocked input, missing actor, wrong spawn and timeout",async()=>{
+  for(const [move,options,ticks,reason] of [
+    [()=>[.5,1,.1],{},5,"off_path"],[p=>p,{},80,"stalled"],
+    [p=>p,{actor:"other"},5,"missing_position"],[p=>p,{path:[[1,0,0],[2,0,0]]},5,"wrong_start"],
+    [p=>p,{},3,"timeout"]
+  ]){
+    const s=walker(move);
+    const r=await inspectRoute(s,[{ticks,walk:{...walk,...options}}],save);
+    assert.equal(r.failure.reason,reason);
+    assert.equal(r.tick,s.tick);
+  }
+});
+test("invalid walk fails before any step runs",async()=>{
+  const s=fixture();
+  for(const options of [{vertical:0},{path:[[0,0,0],[0,1,0]]},{radius:NaN},{actor:""}])
+    await assert.rejects(inspectRoute(s,[{ticks:1},{ticks:1,walk:{...walk,...options}}],save));
+  assert.equal(s.tick,0);
+});

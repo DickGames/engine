@@ -281,6 +281,45 @@ waypoints. For an unreachable flat layout, opensRoute lists individual
 obstacles whose removal restores access. An empty list can mean multiple
 obstructions. No objects are removed by the planner.
 
+### Walk a planned path in the game
+
+Copy a building_layout result's `paths[i].path` into a game_route step.
+The same JSON array works with `node tools/cli.mjs route GAME steps.json`.
+
+```json
+[{"ticks":400,"walk":{"actor":"player","pivotY":0.7,"radius":0.055,
+  "vertical":0.32,"physics":true,"path":[[-1,0,-0.5],[0,0,-0.5],[6.4,3,-0.5],[7.4,3,-0.5]]}}]
+```
+
+Start at the first point. The game must map X/Z input to world axes and
+expose the actor position. The runner steers through ordinary controls at
+each fixed tick and stops on arrival. Do not combine walk and input in one
+step. ticks limits the duration. Checks run on arrival. Reverse a copy of
+the path for a return trip.
+
+Subtract pivotY from the entity origin to locate its feet. radius is the
+horizontal tracking tolerance in metres, independent of the collision
+radius. Allow for one tick of travel. vertical bounds the difference from
+the interpolated support height. Account for tread height and the leading
+edge of the collider lifting the actor before its centre crosses a step.
+A path within tolerance can still pass over a short gap. This test measures
+the trajectory and does not guarantee continuous ground contact.
+
+The report records reached waypoints, local ticks, feet and maximum errors.
+The first deviation, missing actor, timeout or 60 ticks without measurable
+progress stops the route with a screenshot. Optional physics records
+controller sweeps and returns up to 16 hits from the failing tick. Floor
+contacts may also appear. Recording costs time, so leave it off for timing
+comparisons. The overlay is removed before capture.
+
+Reproduce the [flight results](../qa/results/engine-2026-12-06/flight/)
+with a fresh GAME directory.
+
+```sh
+node tools/stairwell-e2e.mjs --flight GAME
+node tools/walk-acceptance.mjs GAME OUTPUT
+```
+
 ### Spatial scene edits
 
 Use `scene_inspect` with `{"expanded":true,"near":"east/cup","limit":10}` to

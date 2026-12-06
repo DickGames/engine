@@ -100,6 +100,11 @@ export async function preview(
       url: server.url,
       memory: () => page.evaluate(() => window.engine.traceReport?.(true) ?? null),
       traceReport: () => page.evaluate(() => window.engine.traceReport?.() ?? null),
+      physicsRecording: enabled=>page.evaluate(enabled=>window.engine.setPhysicsDebug(enabled),enabled),
+      actorSweeps: actor=>page.evaluate(actor=>{
+        const hits=window.engine.physicsDebug()?.sweeps?.filter(hit=>hit.a===actor)??[];
+        return {count:hits.length,hits:hits.slice(0,16)};
+      },actor),
       async state() {
         return page.evaluate(() => ({
           backend: window.engine.backend(),

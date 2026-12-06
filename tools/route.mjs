@@ -1,3 +1,4 @@
+import { walk, validateWalk } from "./walk.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { normalizeInput, preview } from "./preview.mjs";
@@ -8,7 +9,7 @@ function validate(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length > 512) throw Error("Expected 1..512 route steps");
   for (const s of steps) {
     if (!Number.isInteger(s.ticks) || s.ticks < 1 || s.ticks > 3600 ||
-        Object.keys(s).some(k=>!["ticks","input","checks","capture","district","camera","includeUI"].includes(k)) ||
+        Object.keys(s).some(k=>!["ticks","input","walk","checks","capture","district","camera","includeUI"].includes(k)) ||
         (s.district !== undefined && (typeof s.district!=="string" || !s.district.length)) ||
         (s.includeUI !== undefined && typeof s.includeUI!=="boolean") ||
         (s.capture !== undefined && typeof s.capture !== "boolean") ||
@@ -18,6 +19,10 @@ function validate(steps) {
       if (![eye,target].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) ||
           eye.every((v,i)=>v===target[i]) || !Number.isFinite(fov) || fov<1 || fov>=179)
         throw Error("Invalid route camera");
+    }
+    if ("walk" in s) {
+      validateWalk(s.walk);
+      if ("input" in s) throw Error("walk supplies input");
     }
     normalizeInput(s.input);
     for (const c of s.checks ?? []) {
@@ -33,7 +38,7 @@ function validate(steps) {
 
 export async function inspectRoute(session, steps, save, checkpoint) {
   validate(steps);
-  const frames=[];
+  const frames=[],walks=[];
   let tick=0;
   for (const [index,s] of steps.entries()) {
     session.input(s.input ?? {});
@@ -41,8 +46,15 @@ export async function inspectRoute(session, steps, save, checkpoint) {
     try {
       if (s.district) await session.changeDistrict(s.district);
       if ("camera" in s) await session.inspectCamera(s.camera);
-      state=await session.step(s.ticks);
-      tick+=s.ticks;
+      if (s.walk) {
+        const result=await walk(session,s.walk,s.ticks,()=>tick++);
+        state=result.state;
+        failure=result.failure;
+        walks.push({index,...result.summary});
+      } else {
+        state=await session.step(s.ticks);
+        tick+=s.ticks;
+      }
       if (session.errors.length) failure={errors:session.errors.slice(0,5)};
     } catch (error) {
       failure={error:error.message,lastCompletedTick:tick};
@@ -60,9 +72,9 @@ export async function inspectRoute(session, steps, save, checkpoint) {
     }
     if (failure || s.capture || index===steps.length-1)
       frames.push({index,tick,path:await save(index,await session.capture(s.includeUI ?? false))});
-    if (failure) return {passed:false,index,tick,failure,frames};
+    if (failure) return {passed:false,index,tick,failure,frames,...(walks.length?{walks}:{})};
   }
-  return {passed:true,tick,frames};
+  return {passed:true,tick,frames,...(walks.length?{walks}:{})};
 }
 
 export async function runRoute(root,steps,options={}) {

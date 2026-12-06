@@ -7,8 +7,9 @@ import { chromium } from "playwright-core";
 import { newProject, buildProject, serve } from "./project.mjs";
 
 const buildDemo = process.argv[2] === "--demo";
-if (buildDemo && !process.argv[3]) throw Error("Pass an empty project directory after --demo");
-const root = buildDemo ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), "sdk-stairwell-"));
+const keepFlight = process.argv[2] === "--flight";
+if ((buildDemo || keepFlight) && !process.argv[3]) throw Error("Pass an empty project directory after --demo or --flight");
+const root = buildDemo || keepFlight ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), "sdk-stairwell-"));
 const count = 18, height = 3, run = 6.4, depth = run / count;
 const box = (id, position, scale, extra = {}) => ({
   id, position, scale, body: {kind:"fixed", collision_layers:1, ...extra},
@@ -96,7 +97,7 @@ async function buildAndCheck() {
     await writeFile(join(root,"scene.json"), JSON.stringify(course));
   }
   await buildProject(root);
-  if (buildDemo) return;
+  if (buildDemo || keepFlight) return;
   server = await serve(join(root,"dist"));
   browser = await chromium.launch({channel:"chrome", executablePath:process.env.CHROME_PATH,
     args:["--enable-unsafe-webgpu","--enable-unsafe-swiftshader"]});
@@ -262,5 +263,5 @@ try {
 } finally {
   await browser?.close();
   await server?.stop();
-  if (!buildDemo) await rm(root,{recursive:true,force:true});
+  if (!buildDemo && !keepFlight) await rm(root,{recursive:true,force:true});
 }
