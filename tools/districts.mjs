@@ -51,15 +51,26 @@ export async function bakeDistricts(root,stage,entries,previous) {
       models.push({id:entity.id,near:entity.asset,far:entity.lod?.asset ?? entity.asset});
 
     }
+    const groups=spec.autoHlod
+      ? await (await import("./district-groups.mjs")).bakeGroups(root,stage,scene.entities,spec.autoHlod,store)
+      : [];
+    if(groups.length){
+      const grouped=new Set(groups.flatMap(g=>g.members.map(m=>m.id)));
+      far.clear();
+      for(const e of scene.entities)if(e.asset)(grouped.has(e.id)?detail:far).add(e.lod?.asset??e.asset);
+      for(const e of Object.values(scene.prefab_library??{}).flat())if(e.asset)far.add(e.lod?.asset??e.asset);
+      for(const g of groups)far.add(g.asset);
+    }
     for (const [tier,set] of [["required",required],["far",far],["detail",detail]])
       for (const path of d[tier]??[]) set.add(await asset(path));
     const key=await store(Buffer.from(JSON.stringify(scene)),".json");
     required.add(key);
     far.add(key);
-    const record={id:d.id,source:d.scene,bounds:d.bounds,entry:d.entry,scene:key,
+    const record={...(groups.length?{groups}:{}),id:d.id,source:d.scene,bounds:d.bounds,entry:d.entry,scene:key,
       required:[...required].sort(),far:[...far].sort(),detail:[...detail].sort()};
     const size=keys=>[...new Set(keys)].reduce((sum,k)=>sum+resources[k].bytes,0);
     const costs={
+      ...(groups.length?{groupCount:groups.length,groupBatches:groups.map(({before,after})=>({before,after}))}:{}),
       supportBytes:size(required),farBytes:size([...required,...far]),
       fullBytes:size([...required,...far,...detail]),
       largestModels:models.map(m=>({...m,bytes:size([m.near,m.far])}))

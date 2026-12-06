@@ -224,3 +224,56 @@ test("decoded reservations charge shared support once and skip unaffordable deta
   assert.deepEqual(r.visuals.map(v=>v.level),["far","far"]);
   assert.equal(r.skipped.length,2);
 });
+
+test("group hysteresis, full quality and live edits preserve the original entities",async()=>{
+  const {districtGroups}=await import("../web/districts.mjs");
+  const members=["a","b"].map((id,i)=>({id,asset:id+".glb",position:[i,0,0],
+    rotation:[0,0,0,1],scale:[1,1,1],color:[1,1,1,1]}));
+  const [group]=districtGroups({groups:[{members,distance:10,hysteresis:.1,asset:"group.glb"}]},"https://example.org/a/");
+  const live=new Map(members.map(m=>[m.id,{...structuredClone(m),visible:true}]));
+  const pick=(z,full=false)=>group.choose(live,[0,0,z],full);
+  assert.equal(pick(12),"far");
+  assert.equal(pick(9.5),"far");
+  assert.equal(pick(8),"near");
+  assert.equal(pick(10.5),"near");
+  assert.equal(pick(20,true),"near");
+  assert.equal(pick(20),"far");
+  live.get("b").position[1]=1;
+  assert.equal(pick(20),"invalid");
+  live.get("b").position[1]=0;
+  live.get("b").visible=false;
+  assert.equal(pick(20),"invalid");
+  live.delete("b");
+  assert.equal(pick(20),"invalid");
+});
+
+test("group export is deterministic, survives corrupt cache and skips already instanced models",async t=>{
+  const {importAsset}=await import("./assets.mjs");
+  const {gridModel}=await import("./test-model.mjs");
+  const {readdir}=await import("node:fs/promises");
+  const {root}=await fixture(t);
+  const entities=[];
+  for(const n of [3,5]){
+    const name="grid"+n,source=join(root,name+".gltf");
+    await writeFile(source,JSON.stringify(gridModel(n)));
+    await importAsset(root,source,name,{saveReceipt:false});
+    entities.push({id:name,asset:"assets/"+name+".glb",components:{hlod:true},position:[n,0,0]});
+  }
+  await writeFile(join(root,"districts.json"),JSON.stringify({version:1,id:"town",revision:1,start:"west",
+    autoHlod:{cellSize:10,distance:30},districts:[{id:"west",scene:"scene.json",bounds:[0,0,10,10],entry:[0,0,0]}]}));
+  async function bake(){
+    await writeFile(join(root,"scene.json"),JSON.stringify({version:1,entities}));
+    await bakeDistricts(root,root,["scene.json"]);
+    return JSON.parse(await readFile(join(root,"districts/manifest.json"))).districts[0];
+  }
+  const a=await bake();
+  assert.equal(a.groups[0].before,2);
+  assert.equal(a.groups[0].after,1);
+  assert.equal(a.detail.length,2);
+  assert.deepEqual(await bake(),a);
+  const cache=join(root,".engine-cache/district-groups");
+  await writeFile(join(cache,(await readdir(cache))[0]),"broken");
+  assert.deepEqual(await bake(),a);
+  entities[1].asset=entities[0].asset;
+  assert.equal((await bake()).groups,undefined);
+});

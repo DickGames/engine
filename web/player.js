@@ -257,12 +257,30 @@ export async function startGame(canvas, sceneURL, options = {}) {
   function fallback(state) {
     return state.desired === state.lowURL ? state.baseURL : state.lowURL;
   }
-  const preload = async (frame, address, states, district=traceDistrict) => {
+  let groups=[];
+  const preload = async (frame, address, states, district=traceDistrict, candidates=groups, camera=inspectionCamera??frame.camera) => {
     // Only the initial visible variant is required. Asset uploads are serialized.
-    const refs = new Set();
+    const refs = new Set(),covered=new Set();
+    if(candidates.length){
+      const byId=new Map(frame.entities.map(e=>[e.id,e]));
+      for(const g of candidates){
+        if(g.choose(byId,camera.eye,lodMode==="full")!=="far")continue;
+        try{
+          await ensureAsset(g.href,address,g.members[0].id,district);
+          failed.delete(g.href);
+          refs.add(g.href);
+          for(const m of g.members)covered.add(m.id);
+        }catch(error){
+          if(stopped)throw error;
+          failed.add(g.href);
+          console.warn("Group unavailable, loading individual models",error.message);
+        }
+      }
+    }
     for (const entity of frame.entities) {
+      if(covered.has(entity.id))continue;
       if (!entity.visible || !entity.asset) continue;
-      const state = selection(entity, inspectionCamera ?? frame.camera, address, states);
+      const state = selection(entity, camera, address, states);
       refs.add(state.desired);
       try {
         await ensureAsset(state.desired,address,entity.id,district);
@@ -327,7 +345,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     return enterDistrict(world,id ?? world.start,request);
   }
   async function enterDistrict(world,id,request,saved,expectedURL) {
-    const {fetchDistrictResource,districtRelease}=await districtTools();
+    const {fetchDistrictResource,districtRelease,districtGroups}=await districtTools();
     const district=world.districts.find(d=>d.id===id);
     if (!district) throw Error("Unknown district");
     const url=new URL(district.scene,objectRoot);
@@ -342,7 +360,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     if (request!==districtRequest || stopped) throw Error("District change superseded");
     const logicalURL=new URL(district.source,gameRoot);
     relativeScene(logicalURL,gameRoot);
-    return installScene(url,saved,new TextDecoder().decode(bytes),logicalURL,{world,ref});
+    return installScene(url,saved,new TextDecoder().decode(bytes),logicalURL,{world,ref,groups:districtGroups(district,url)});
   }
   function changeScene(path) {
     const url=new URL(path,logicalScene);
@@ -368,12 +386,14 @@ export async function startGame(canvas, sceneURL, options = {}) {
         nextURL,
         nextSelections,
         district?.ref.id ?? null,
+        district?.groups ?? [],
       );
       if (stopped || serial !== generation)
         throw Error("Scene change cancelled");
       // Submit the candidate surface before releasing the live runtime or its models.
       const oldFrame = frame, oldAddress = sceneAddress, oldSelections = selections;
-      const oldDistrict=traceDistrict;
+      const oldDistrict=traceDistrict,oldGroups=groups;
+      groups=district?.groups??[];
       traceDistrict=district?.ref.id;
       frame = candidateFrame;
       sceneAddress = nextURL;
@@ -382,6 +402,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
         synchronize(nextGame, false, true);
         present();
       } catch (error) {
+        groups=oldGroups;
         traceDistrict=oldDistrict;
         frame = oldFrame;
         sceneAddress = oldAddress;
@@ -499,8 +520,43 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const keep = new Set(pinned),
       visible = new Set();
     const indices = [], assets = [];
+    const overrides=groups.length?new Map():null,waiting=[];
+    const replace=(index,replacement)=>{
+      if(appliedAssets.get(index)!==replacement){indices.push(index);assets.push(replacement);}
+    };
+    const useGroup=g=>{
+      keep.add(g.href);
+      g.showing=true;
+      g.members.forEach((m,i)=>overrides.set(m.id,i===0?g.href:""));
+    };
+    if(groups.length){
+      const byId=new Map(frame.entities.map(e=>[e.id,e]));
+      for(const g of groups){
+        const mode=g.choose(byId,(inspectionCamera??frame.camera).eye,lodMode==="full");
+        if(mode==="far"){
+          keep.add(g.href);
+          if(installed.has(g.href)){useGroup(g);continue;}
+          if(!changing&&!loaded.has(g.href)&&!failed.has(g.href)){
+            const serial=generation;
+            void ensureAsset(g.href,sceneAddress,g.members[0].id).then(()=>{
+              if(!stopped&&!changing&&serial===generation)present();
+            },error=>{
+              if(!stopped&&serial===generation&&error?.name!=="AbortError"){
+                failed.add(g.href);
+                console.warn("Group unavailable, keeping individual models",error.message);
+                present();
+              }
+            });
+          }
+        }
+        if(mode==="near"&&g.showing&&installed.has(g.href))waiting.push(g);
+        else g.showing=false;
+      }
+    }
+    const replacements=overrides?new Map():null;
     frame.entities.forEach((entity, index) => {
       if (!entity.asset || !entity.visible) return;
+      if(overrides?.has(entity.id))return;
       visible.add(entity.id);
       const state = selection(
         entity,
@@ -552,11 +608,17 @@ export async function startGame(canvas, sceneURL, options = {}) {
       const active = state.rendered;
       if (active) keep.add(active);
       if (active && active === state.lowURL) lowInstances++;
-      const replacement = active || "";
-      if (appliedAssets.get(index) !== replacement) {
-        indices.push(index);
-        assets.push(replacement);
-      }
+      if(replacements)replacements.set(entity.id,active||"");
+      else replace(index,active||"");
+    });
+    for(const g of waiting){
+      if(g.members.every(m=>installed.has(replacements.get(m.id))))g.showing=false;
+      else useGroup(g);
+    }
+    if(overrides)frame.entities.forEach((entity,index)=>{
+      if(!entity.asset||!entity.visible)return;
+      const replacement=overrides.get(entity.id)??replacements.get(entity.id);
+      replace(index,replacement);
     });
     for (const id of selections.keys())
       if (!visible.has(id)) selections.delete(id);
@@ -729,7 +791,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
         const previous=inspectionCamera;
         inspectionCamera=next;
         try {
-          await preload(frame,sceneAddress,new Map());
+          await preload(frame,sceneAddress,new Map(),traceDistrict,groups,next??frame.camera);
           viewer.inspection_camera(next ? JSON.stringify(next) : undefined);
           present();
         } catch (error) {
@@ -774,6 +836,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
             owners.get(href).push(id);
           }
         }
+        for(const g of groups)if(g.showing)owners.set(g.href,g.members.map(m=>m.id));
         for (const entity of frame.entities) {
           if (entity.asset || !entity.visible) continue;
           const key=entity.shape ?? "box";
@@ -799,6 +862,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
           assetInstalls,
           assetEvictions,
           lowDetailInstances: lowInstances,
+          activeGroups: groups.filter(g=>g.showing).length,
           qualityTier: profile?.tier ?? null,
           lodMode,
           frameCpuMs: frameCpu && { ...frameCpu },

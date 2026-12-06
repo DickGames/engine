@@ -25,6 +25,20 @@ export function validateDistricts(world) {
           throw Error("Missing or invalid resource: "+key);
       }
     }
+    const grouped=new Set();
+    if (d.groups!==undefined && !Array.isArray(d.groups)) throw Error("Invalid district groups");
+    for(const g of d.groups??[]){
+      if(!d.far.includes(g.asset)||!g.asset.endsWith(".glb")||!Number.isFinite(g.distance)||g.distance<=0||
+         !Number.isFinite(g.hysteresis)||g.hysteresis<0||g.hysteresis>=1||
+         !Array.isArray(g.members)||g.members.length<2)throw Error("Invalid district group");
+      for(const m of g.members){
+        if(typeof m.id!=="string"||!m.id||grouped.has(m.id)||!d.detail.includes(m.asset)||
+           !["position","rotation","scale","color"].every(k=>Array.isArray(m[k])&&
+             m[k].length===(k==="rotation"||k==="color"?4:3)&&m[k].every(Number.isFinite)))
+          throw Error("Invalid or duplicate district group member");
+        grouped.add(m.id);
+      }
+    }
     if (!d.required.includes(d.scene)) throw Error("Missing required scene: "+d.id);
   }
   if (!ids.has(world.start)) throw Error("Unknown start district");
@@ -223,4 +237,28 @@ export function planDistricts(world,{position,velocity=[0,0],ahead=1,
   return {support:unique([...retain,...near(supportRadius,false),...target,...near(supportRadius,true)]),
     visible:unique([...target,...near(visibleRadius,true)]),
     detail:unique([...target,...near(detailRadius,false)])};
+}
+
+// Group membership is a rendering optimization only. Revalidate against the
+// live simulation, including overrides, before hiding any original instance.
+export function districtGroups(district,address){
+  const close=(a,b)=>a?.length===b.length && b.every((x,i)=>Math.abs(a[i]-x)<=1e-5);
+  return (district.groups??[]).map(({asset,members,distance,hysteresis})=>({
+    href:new URL(asset,address).href,members,far:undefined,showing:false,
+    choose(byId,eye,full){
+      let nearest=Infinity;
+      for(const m of members){
+        const e=byId.get(m.id);
+        if(!e?.visible||e.asset!==m.asset||e.animation||
+          !["position","rotation","scale","color"].every(k=>close(e[k],m[k]))){
+          this.far=undefined;
+          return "invalid";
+        }
+        nearest=Math.min(nearest,Math.hypot(...m.position.map((x,i)=>x-eye[i])));
+      }
+      const threshold=distance*(this.far===undefined?1:this.far?1-hysteresis:1+hysteresis);
+      this.far=nearest>threshold;
+      return !full&&this.far?"far":"near";
+    }
+  }));
 }
