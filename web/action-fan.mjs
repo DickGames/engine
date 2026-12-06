@@ -25,7 +25,7 @@ export function bindActionFan(trigger,panel,options) {
     const buttons=items(),offsets=fanOffsets(buttons.length,options.radius,options.start,options.end)
     panel.hidden=false
     trigger.setAttribute('aria-expanded','true')
-    buttons.forEach((b,i)=>{
+    if (!options.externalLayout?.()) buttons.forEach((b,i)=>{
       const [x,y]=offsets[i],at='translate('+x+'px,'+y+'px)'
       b.getAnimations?.().forEach(a=>a.cancel())
       b.style.transform=at

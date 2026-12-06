@@ -694,9 +694,11 @@ dependencies = [
  "egui",
  "egui_wgpu_backend",
  "image",
+ "js-sys",
  "pollster",
  "serde",
  "serde_json",
+ "wasm-bindgen",
  "wgpu",
 ]
 
