@@ -4,6 +4,7 @@
       "ticks": 400,
       "capture": true,
       "walk": {
+        "requireFloor": true,
         "physics": true,
         "actor": "player",
         "pivotY": 0.7,
@@ -358,7 +359,8 @@
             -0.5015679597854614
           ]
         }
-      ]
+      ],
+      "floorChecks": 279
     }
   ],
   "environment": {

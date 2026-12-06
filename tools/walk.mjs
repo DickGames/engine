@@ -5,9 +5,10 @@ const distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2])
 export function validateWalk(w){
   if(!w||typeof w.actor!=='string'||!w.actor||!Number.isFinite(w.pivotY)||
      ![w.radius,w.vertical].every(n=>Number.isFinite(n)&&n>0)||
+     (w.requireFloor!==undefined&&typeof w.requireFloor!=='boolean')||
      (w.physics!==undefined&&typeof w.physics!=='boolean')||
      !Array.isArray(w.path)||w.path.length<2||w.path.length>4096||!w.path.every(xyz)||
-     Object.keys(w).some(k=>!['actor','pivotY','radius','vertical','path','physics'].includes(k)))
+     Object.keys(w).some(k=>!['actor','pivotY','radius','vertical','path','physics','requireFloor'].includes(k)))
     throw Error('Expected walk {actor,pivotY,radius,vertical,path:[[x,y,z],...]}')
   for(let i=1;i<w.path.length;i++)
     if(!distance(w.path[i-1],w.path[i])&&w.path[i-1][1]!==w.path[i][1])
@@ -35,6 +36,11 @@ async function follow(session,w,limit,advance){
     const p=state.entities?.find(e=>e.id===actor)?.position
     if(!xyz(p))return fail('missing_position')
     const feet=[p[0],p[1]-pivotY,p[2]]
+    if(w.requireFloor){
+      const supported=await session.characterOnFloor(actor)
+      if(supported!==true)return fail(supported===false?'no_floor':'floor_unavailable',{feet})
+      summary.floorChecks=(summary.floorChecks??0)+1
+    }
     if(session.errors.length)return fail('browser',{errors:session.errors.slice(0,5),feet})
     const a=path[Math.max(0,index-1)],b=path[index]
     const dx=b[0]-a[0],dz=b[2]-a[2],den=dx*dx+dz*dz

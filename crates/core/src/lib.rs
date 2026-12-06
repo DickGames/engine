@@ -507,6 +507,20 @@ impl World {
             }
         }
     }
+    /// Probe the current pose with the same walkable slope and separation margin
+    /// used for jumping. None means the character or physics is unavailable.
+    pub fn character_on_floor(&mut self, id: &str) -> Option<bool> {
+        #[cfg(feature = "physics")]
+        {
+            let (_, _, slope) = CharacterMotor::character(self, id)?;
+            self.physics.as_mut()?.character_on_floor(id, slope)
+        }
+        #[cfg(not(feature = "physics"))]
+        {
+            let _ = id;
+            None
+        }
+    }
     #[cfg(feature = "physics")]
     pub fn move_character(&mut self, id: &str, delta: V3) -> Option<CharacterMotion> {
         self.move_character_with_mass(id, delta, 0.).map(|(motion, _)| motion)
@@ -1015,6 +1029,9 @@ macro_rules! export_game {
                 }
                 pub fn set_physics_debug_enabled(&mut self, enabled: bool) {
                     self.inner.world.set_physics_debug_enabled(enabled);
+                }
+                pub fn character_on_floor(&mut self, id: &str) -> Option<bool> {
+                    self.inner.world.character_on_floor(id)
                 }
                 pub fn physics_debug_bytes(&self) -> Vec<u8> {
                     self.inner.physics_debug_bytes()

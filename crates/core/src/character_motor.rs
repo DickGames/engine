@@ -39,7 +39,7 @@ impl CharacterMotor {
         self.vertical_speed
     }
 
-    fn character(world: &World, id: &str) -> Option<(EntityKey, V3, f32)> {
+    pub(crate) fn character(world: &World, id: &str) -> Option<(EntityKey, V3, f32)> {
         let entity = world.get(id)?;
         let body = entity.body.as_ref()?;
         if body.kind != BodyKind::Kinematic || body.sensor || entity.parent.is_some() {

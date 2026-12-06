@@ -19,7 +19,7 @@ function plan(y,end){
   assert.equal(result.ok,true)
   return result.paths.find(p=>p.id==='upper/finish').path
 }
-const step=path=>({ticks:400,capture:true,walk:{physics:true,actor:'player',pivotY:.7,radius:.055,vertical:.32,path}})
+const step=path=>({ticks:400,capture:true,walk:{requireFloor:true,physics:true,actor:'player',pivotY:.7,radius:.055,vertical:.32,path}})
 const path=plan(3,7.4)
 for(const [name,steps,expected] of [
   ['return',[step(path),step([...path].reverse())],undefined],
@@ -31,6 +31,7 @@ for(const [name,steps,expected] of [
   console.log(name,passed,tick,failure)
   assert.equal(failure?.reason,expected)
   assert.equal(passed,!expected)
+  if(passed)assert.equal(walks.reduce((n,w)=>n+w.floorChecks,0),tick+steps.length)
   if(name==='wall')assert.ok(failure.sweeps.hits.some(hit=>hit.b==='finish-wall'))
   assert.equal(report.revision.buildStatus,'matching')
   for(const frame of report.frames)await copyFile(join(root,frame.path),join(out,name+'-'+frame.index+'.png'))

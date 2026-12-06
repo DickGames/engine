@@ -99,3 +99,15 @@ test("invalid walk fails before any step runs",async()=>{
     await assert.rejects(inspectRoute(s,[{ticks:1},{ticks:1,walk:{...walk,...options}}],save));
   assert.equal(s.tick,0);
 });
+
+test("required support distinguishes unavailable physics from a gap before height drifts",async()=>{
+  for(const [value,reason] of [[null,"floor_unavailable"],[false,"no_floor"]]){
+    const s=walker(([x,y,z])=>[x,y,z+.1]);
+    s.characterOnFloor=()=>s.tick===2?value:true;
+    const result=await inspectRoute(s,[{ticks:30,walk:{...walk,requireFloor:true}}],save);
+    assert.equal(result.failure.reason,reason);
+    assert.equal(result.tick,2);
+    assert.equal(result.walks[0].floorChecks,2);
+    assert.equal(result.walks[0].maxVertical,0);
+  }
+});

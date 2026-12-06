@@ -111,7 +111,7 @@ const definitions = [
   ],
   ["game_camera","Override the preview viewpoint with eye, target and optional fov. Omit camera to restore the game camera.",{camera:obj}],
   ["game_district","Enter a compiled district with inline physics in the current preview.",{id:str},["id"]],
-  ["game_route", "Replay a fresh exported game. Steps have district, camera, ticks, input, capture, includeUI and checks [{entity?, path: string[], equals or min/max}]. For physical traversal replace input with walk {actor,pivotY,radius,vertical,path} using building_layout XYZ feet, pivot height above feet and horizontal/vertical tolerances in metres. ticks caps travel. Optional walk.physics records controller sweeps on failure. Requires world X/Z controls. Returns first failure and PNG paths.", {steps:{type:"array",items:obj},renderer:str,width:num,height:num,trace:{type:"boolean"}}, ["steps"]],
+  ["game_route", "Replay a fresh exported game. Steps have district, camera, ticks, input, capture, includeUI and checks [{entity?, path: string[], equals or min/max}]. For physical traversal replace input with walk {actor,pivotY,radius,vertical,path} using building_layout XYZ feet, pivot height above feet and horizontal/vertical tolerances in metres. ticks caps travel. walk.requireFloor checks walkable support at spawn and after every tick. Optional walk.physics records controller sweeps on failure. Requires world X/Z controls. Returns first failure and PNG paths.", {steps:{type:"array",items:obj},renderer:str,width:num,height:num,trace:{type:"boolean"}}, ["steps"]],
   ["game_stop", "Close the browser session", {}],
 ];
 function sourcePath(path) {

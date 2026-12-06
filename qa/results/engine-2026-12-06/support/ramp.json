@@ -1,0 +1,179 @@
+{
+  "steps": [
+    {
+      "ticks": 350,
+      "capture": true,
+      "walk": {
+        "actor": "player",
+        "pivotY": 0.7,
+        "radius": 0.06,
+        "vertical": 0.16,
+        "physics": true,
+        "requireFloor": true,
+        "path": [
+          [
+            -1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            4,
+            1,
+            0
+          ],
+          [
+            5,
+            1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "ticks": 350,
+      "capture": true,
+      "walk": {
+        "actor": "player",
+        "pivotY": 0.7,
+        "radius": 0.06,
+        "vertical": 0.16,
+        "physics": true,
+        "requireFloor": true,
+        "path": [
+          [
+            5,
+            1,
+            0
+          ],
+          [
+            4,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            -1,
+            0,
+            0
+          ]
+        ]
+      }
+    }
+  ],
+  "passed": true,
+  "tick": 248,
+  "walks": [
+    {
+      "index": 0,
+      "actor": "player",
+      "reached": 4,
+      "maxVertical": 0.05910472869873051,
+      "maxLateral": 0.0005945263143249314,
+      "samples": [
+        {
+          "tick": 0,
+          "waypoint": 0,
+          "feet": [
+            -1,
+            0.008000004291534468,
+            0
+          ]
+        },
+        {
+          "tick": 20,
+          "waypoint": 1,
+          "feet": [
+            -0.019489683210849762,
+            0.05412786006927495,
+            0.000015088618965819478
+          ]
+        },
+        {
+          "tick": 111,
+          "waypoint": 2,
+          "feet": [
+            3.949409246444702,
+            1.0140392065048218,
+            0.00007615052163600922
+          ]
+        },
+        {
+          "tick": 131,
+          "waypoint": 3,
+          "feet": [
+            4.949529647827148,
+            1.014028000831604,
+            -0.00000761558976591914
+          ]
+        }
+      ],
+      "floorChecks": 132
+    },
+    {
+      "index": 1,
+      "actor": "player",
+      "reached": 4,
+      "maxVertical": 0.06003569364547734,
+      "maxLateral": 0.05047035274741866,
+      "samples": [
+        {
+          "tick": 0,
+          "waypoint": 0,
+          "feet": [
+            4.949529647827148,
+            1.014028000831604,
+            -0.00000761558976591914
+          ]
+        },
+        {
+          "tick": 18,
+          "waypoint": 1,
+          "feet": [
+            4.050393581390381,
+            1.0140357494354248,
+            0.0001037132169585675
+          ]
+        },
+        {
+          "tick": 97,
+          "waypoint": 2,
+          "feet": [
+            0.05469818785786629,
+            0.07267813682556157,
+            0.0000017870373767436831
+          ]
+        },
+        {
+          "tick": 117,
+          "waypoint": 3,
+          "feet": [
+            -0.9477212429046631,
+            0.014011251926422164,
+            -0.0003711635363288224
+          ]
+        }
+      ],
+      "floorChecks": 118
+    }
+  ],
+  "environment": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ]
+  }
+}

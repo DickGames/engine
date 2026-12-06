@@ -13,6 +13,18 @@ pub struct DynamicBodyState {
     pub angular_velocity: V3,
 }
 
+// A vertical sweep cannot land outside its horizontal footprint. Reject
+// near misses before Rapier chooses the nearest hit, otherwise a just-cleared
+// tread edge can mask the lower step during descent.
+fn vertical_candidates(shape: &dyn rapier3d::parry::shape::Shape, at: &Isometry<f32>) -> impl Fn(ColliderHandle, &Collider) -> bool {
+    let footprint = shape.compute_aabb(at);
+    move |_, other| {
+        let bounds = other.compute_aabb();
+        footprint.maxs.x >= bounds.mins.x && footprint.mins.x <= bounds.maxs.x
+            && footprint.maxs.z >= bounds.mins.z && footprint.mins.z <= bounds.maxs.z
+    }
+}
+
 impl World {
     fn dynamic_body_handle(&self, id: &str) -> Result<RigidBodyHandle, String> {
         self.physics
@@ -296,9 +308,10 @@ impl Physics {
         };
         let mut options = rapier3d::parry::query::ShapeCastOptions::with_max_time_of_impact(margin * 1.1 + 0.0001);
         options.compute_impact_geometry_on_penetration = true;
+        let overlaps = vertical_candidates(collider.shape(), collider.position());
         Some(self.query.cast_shape(
             &self.bodies, &self.colliders, collider.position(), &-Vector::y(), collider.shape(), options,
-            QueryFilter::default().groups(collider.collision_groups()).exclude_rigid_body(handle).exclude_sensors(),
+            QueryFilter::default().groups(collider.collision_groups()).exclude_rigid_body(handle).exclude_sensors().predicate(&overlaps),
         ).is_some_and(|(_, hit)| hit.normal1.y + 0.0001 >= slope_degrees.to_radians().cos()))
     }
     pub fn character_motion(
@@ -461,6 +474,7 @@ impl Physics {
                         compute_impact_geometry_on_penetration: true,
                         stop_at_penetration: false,
                     };
+                    let overlaps = vertical_candidates(collider.shape(), at);
                     self.query
                         .cast_shape(
                             &self.bodies,
@@ -469,7 +483,7 @@ impl Physics {
                             &-Vector::y(),
                             collider.shape(),
                             options,
-                            filter,
+                            filter.predicate(&overlaps),
                         )
                         .filter(|(_, hit)| {
                             hit.normal1.y + 0.0001 >= controller.max_slope_climb_angle.cos()
@@ -512,6 +526,7 @@ impl Physics {
             let options = rapier3d::parry::query::ShapeCastOptions::with_max_time_of_impact(
                 offset * 1.1 + 0.0001,
             );
+            let overlaps = vertical_candidates(collider.shape(), &pose);
             if let Some((other, hit)) = self.query.cast_shape(
                 &self.bodies,
                 &self.colliders,
@@ -519,7 +534,7 @@ impl Physics {
                 &-Vector::y(),
                 collider.shape(),
                 options,
-                filter,
+                filter.predicate(&overlaps),
             ) {
                 if hit.normal1.y >= controller.max_slope_climb_angle.cos() {
                     grounded = true;

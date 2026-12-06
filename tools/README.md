@@ -302,8 +302,19 @@ horizontal tracking tolerance in metres, independent of the collision
 radius. Allow for one tick of travel. vertical bounds the difference from
 the interpolated support height. Account for tread height and the leading
 edge of the collider lifting the actor before its centre crosses a step.
-A path within tolerance can still pass over a short gap. This test measures
-the trajectory and does not guarantee continuous ground contact.
+A path within tolerance can still pass over a short gap. Set
+`walk.requireFloor` to true to probe walkable support at the starting pose
+and after each fixed tick, including arrival. The report counts successful
+probes in floorChecks. no_floor means the downward character shape cast
+found no walkable support within the controller separation margin.
+floor_unavailable means the export lacks the API, physics or a supported
+root kinematic actor. Rebuild older exports before enabling this check.
+
+Rust games can call `World::character_on_floor(id)`. In the browser use
+`engine.characterOnFloor(id)`. Both use the current collider pose, collision
+groups and slope limit, ignore sensors and distinguish unavailable from
+false. Only fixed tick boundaries are sampled. Leave this option off for
+intentional airborne movement.
 
 The report records reached waypoints, local ticks, feet and maximum errors.
 The first deviation, missing actor, timeout or 60 ticks without measurable
@@ -318,6 +329,7 @@ with a fresh GAME directory.
 ```sh
 node tools/stairwell-e2e.mjs --flight GAME
 node tools/walk-acceptance.mjs GAME OUTPUT
+node tools/support-acceptance.mjs ANOTHER_EMPTY_GAME OUTPUT
 ```
 
 ### Spatial scene edits

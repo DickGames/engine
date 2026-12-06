@@ -221,3 +221,40 @@ fn dynamic_checkpoint_resumes_translation_and_spin_and_rejects_bad_data_atomical
         assert!((a - b).abs() < 1e-5);
     }
 }
+
+#[test]
+fn support_probe_tracks_current_pose_and_ignores_sensors_and_removed_floors() {
+    let mut r = level(vec![json!({"id":"sensor","position":[0,-0.1,0],
+        "scale":[20,0.2,10],"body":{"kind":"fixed","sensor":true}})]);
+    let w = &mut r.world;
+    assert_eq!(w.character_on_floor("missing"), None);
+    assert_eq!(w.character_on_floor("floor"), None);
+    assert_eq!(w.character_on_floor("hero"), Some(true));
+    w.set_position("hero", [0., 2., 0.]);
+    assert_eq!(w.character_on_floor("hero"), Some(false));
+    w.set_position("hero", [0., 0.51, 0.]);
+    assert_eq!(w.character_on_floor("hero"), Some(true));
+    w.remove("floor");
+    assert_eq!(w.character_on_floor("hero"), Some(false));
+}
+
+#[test]
+fn descending_past_a_tread_edge_snaps_to_the_next_surface() {
+    // At the end of this step the rear of the box clears the high tread
+    // by about 2 mm. A near miss must not hide the lower support.
+    let mut r = Runtime::<Rules>::from_json(&json!({
+        "version":1,"entities":[
+            {"id":"hero","position":[1.6453213,1.714,-0.5],"scale":[0.36,1.4,0.36],
+             "body":{"kind":"kinematic","character":{"step_height":0.22,"step_width":0.09,
+                "max_slope_degrees":40,"snap_distance":0.24,"move_with_platform":true}}},
+            {"id":"high","position":[1.9555556,0.5,0],"scale":[0.35555556,1,4],"body":{"kind":"fixed"}},
+            {"id":"low","position":[1.6,0.41666667,0],"scale":[0.35555556,0.83333333,4],"body":{"kind":"fixed"}}
+        ]
+    }).to_string()).unwrap();
+    let w = &mut r.world;
+    assert_eq!(w.character_on_floor("hero"), Some(true));
+    w.move_character("hero", [-0.05, -0.015, 0.]).unwrap();
+    let [x, y, _] = w.position("hero").unwrap();
+    assert!(x + 0.18 < 1.7777778 && (y - 1.5473).abs() < 0.005, "{x}, {y}");
+    assert_eq!(w.character_on_floor("hero"), Some(true));
+}

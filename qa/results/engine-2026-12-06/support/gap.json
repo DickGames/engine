@@ -1,0 +1,96 @@
+{
+  "steps": [
+    {
+      "ticks": 350,
+      "capture": true,
+      "walk": {
+        "actor": "player",
+        "pivotY": 0.7,
+        "radius": 0.06,
+        "vertical": 0.16,
+        "physics": true,
+        "requireFloor": true,
+        "path": [
+          [
+            -1,
+            0,
+            0
+          ],
+          [
+            5,
+            0,
+            0
+          ]
+        ]
+      }
+    }
+  ],
+  "passed": false,
+  "tick": 24,
+  "failure": {
+    "reason": "no_floor",
+    "actor": "player",
+    "waypoint": 1,
+    "target": [
+      5,
+      0,
+      0
+    ],
+    "feet": [
+      0.19999384880065918,
+      0.010945010185241744,
+      0.000022252859707805328
+    ],
+    "sweeps": {
+      "count": 1,
+      "hits": [
+        {
+          "a": "player",
+          "b": "low",
+          "point": [
+            -0.0254288911819458,
+            0,
+            0.000020563602447509766
+          ],
+          "normal": [
+            1.7175189270801638e-7,
+            1,
+            0
+          ]
+        }
+      ]
+    }
+  },
+  "walks": [
+    {
+      "index": 0,
+      "actor": "player",
+      "reached": 1,
+      "maxVertical": 0.010844993591308638,
+      "maxLateral": 0.000025363015083712526,
+      "samples": [
+        {
+          "tick": 0,
+          "waypoint": 0,
+          "feet": [
+            -1,
+            0.008000004291534468,
+            0
+          ]
+        }
+      ],
+      "floorChecks": 24
+    }
+  ],
+  "environment": {
+    "backend": "Gl",
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "width": 960,
+    "height": 540,
+    "pixelRatio": 1,
+    "canvas": [
+      960,
+      540
+    ]
+  }
+}

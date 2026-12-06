@@ -100,6 +100,7 @@ export async function preview(
       url: server.url,
       memory: () => page.evaluate(() => window.engine.traceReport?.(true) ?? null),
       traceReport: () => page.evaluate(() => window.engine.traceReport?.() ?? null),
+      characterOnFloor: actor=>page.evaluate(id=>window.engine.characterOnFloor?.(id)??null,actor),
       physicsRecording: enabled=>page.evaluate(enabled=>window.engine.setPhysicsDebug(enabled),enabled),
       actorSweeps: actor=>page.evaluate(actor=>{
         const hits=window.engine.physicsDebug()?.sweeps?.filter(hit=>hit.a===actor)??[];

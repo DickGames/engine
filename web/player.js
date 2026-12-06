@@ -809,6 +809,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       setReflections(enabled){viewer.set_reflections(!!enabled);present();},
       setLightmap(enabled){viewer.set_lightmap_enabled(!!enabled);present();},
       setPhysicsDebug,
+      characterOnFloor: id => game.character_on_floor?.(id) ?? null,
       physicsDebug: () => debugPacket ? decode(debugPacket) : null,
       setMuted: value => audio.setMuted(value),
       setQuality(mode) {
