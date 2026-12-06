@@ -1,5 +1,5 @@
 struct PointLamp {pos:vec4<f32>, power:vec4<f32>};
-struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>,points:array<PointLamp,4> };
+struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>,points:array<PointLamp,4>,environment:EnvironmentLight };
 struct Model { model:mat4x4<f32>, normal:mat4x4<f32>, tint:vec4<f32> };
 struct Mat { color:vec4<f32>, params:vec4<f32>, flags:vec4<f32> };
 struct Bones { m:array<mat4x4<f32>,64> };
@@ -54,14 +54,37 @@ struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @l
                 shade=filtered_shadow(shadowmap,shadow_sampler,uv,shadowpos.z-0.0006);
             }
         }
-        rgb=base.rgb*scene.render_settings.y+(diffuse+dist*vis*fres)*scene.light.w*nl*shade;
+        var indirect=base.rgb*scene.render_settings.y;
+        var sun=1.;
+        let count=scene.environment.ground_count.w;
+        if(count>=0.){
+            var incoming=IncidentLight(scene.environment.sky_exposure.xyz,scene.environment.ground_count.xyz,scene.environment.sun.x);
+            for(var k=0u;k<8u;k+=1u){
+                if(f32(k)>=count){break;}
+                incoming=blend_zone(incoming,scene.environment.zones[k],i.world);
+            }
+            sun=incoming.sun;
+            let reflected=reflect(-v,n);
+            let environment_fresnel=f0+(max(vec3<f32>(1.-rough),f0)-f0)*pow(1.-nv,5.);
+            let reflected_light=mix(hemisphere(incoming,reflected),(incoming.sky+incoming.ground)*0.5,rough*rough);
+            indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*hemisphere(incoming,n)
+                +environment_fresnel*reflected_light*(1.-0.5*rough);
+        }
+        rgb=indirect+(diffuse+dist*vis*fres)*scene.light.w*sun*nl*shade;
         for(var j=0u;j<4u;j+=1u){
             if(f32(j)>=scene.render_settings.w){break;}
             let lamp=scene.points[j];let delta=lamp.pos.xyz-i.world;let dist2=max(dot(delta,delta),0.0001);
             let extent=max(0.,1.-dist2/max(lamp.pos.w*lamp.pos.w,0.00001));
             rgb+=base.rgb*lamp.power.rgb*lamp.power.w*extent*extent*max(dot(n,delta*inverseSqrt(dist2)),0.)/(1.+dist2);
         }
+        var visibility=1.;
+        for(var k=0u;k<8u;k+=1u){
+            if(f32(k)>=scene.environment.sun.y){break;}
+            visibility=min(visibility,contact_visibility(scene.environment.contacts[k],i.world,n));
+        }
+        rgb*=visibility;
     }
+    rgb*=scene.environment.sky_exposure.w;
     if(scene.render_settings.x>0.5){rgb=select(1.055*pow(max(rgb,vec3<f32>(0.)),vec3<f32>(1./2.4))-0.055,12.92*rgb,rgb<=vec3<f32>(0.0031308));}
     return vec4<f32>(rgb,base.a);
 }

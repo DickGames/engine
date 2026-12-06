@@ -72,6 +72,50 @@ impl<const B: usize, const J: usize> Crowd<B, J> {
         }
         true
     }
+    /// Update only changed rows of a persistent palette. The callback offset
+    /// is in bytes. Consecutive rows share one upload. A different part range
+    /// or invalidate() forces the entire active prefix to be written again.
+    pub fn upload_changed(
+        &mut self,
+        slot: usize,
+        parts: std::ops::Range<usize>,
+        rig: &Rig<J>,
+        mut write: impl FnMut(u64, &[u8]),
+    ) -> usize {
+        let batch = &mut self.batches[slot];
+        let part = (parts.start, parts.end);
+        let previous = if batch.part == Some(part) {
+            batch.uploaded.as_slice()
+        } else {
+            &[]
+        };
+        let mut bytes = 0;
+        let mut start = 0;
+        while start < batch.poses.len() {
+            if previous.get(start) == Some(&batch.poses[start]) {
+                start += 1;
+                continue;
+            }
+            let mut end = start + 1;
+            while end < batch.poses.len() && previous.get(end) != Some(&batch.poses[end]) {
+                end += 1;
+            }
+            self.scratch.resize(end - start, [Transform::zeroed(); J]);
+            for (bones, pose) in self.scratch.iter_mut().zip(&batch.poses[start..end]) {
+                bones.fill(Transform::zeroed());
+                for i in parts.clone() {
+                    rig.sample_part(i, *pose, bones);
+                }
+            }
+            let data = bytemuck::cast_slice(self.scratch.as_flattened());
+            write((start * std::mem::size_of::<[Transform; J]>()) as u64, data);
+            bytes += data.len();
+            start = end;
+        }
+        batch.uploaded.clone_from(&batch.poses);
+        batch.part = Some(part);
+        bytes
+    }
     /// Each mesh has a persistent palette buffer. Reuse unchanged ranges even
     /// across frames where the mesh was absent. Return whether GPU data changed.
     pub fn upload(

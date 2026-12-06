@@ -1,0 +1,92 @@
+import {createHash} from "node:crypto";
+import {readFile,copyFile,mkdir} from "node:fs/promises";
+import {dirname,join,extname,posix} from "node:path";
+import {atomicWrite,exists,projectPath} from "./files.mjs";
+import {validateDistricts} from "../web/districts.mjs";
+
+const hash=data=>createHash("sha256").update(data).digest("hex");
+const manifestPath="districts/manifest.json";
+
+export async function bakeDistricts(root,stage,entries,previous) {
+  const source=await projectPath(root,"districts.json");
+  if (!await exists(source)) return null;
+  const spec=JSON.parse(await readFile(source,"utf8"));
+  const resources={}, districts=[], inputs=new Map();
+  async function store(bytes,extension) {
+    if (![".glb",".bin",".json"].includes(extension)) throw Error("Unsupported district payload");
+    const key=hash(bytes)+extension;
+    if (!resources[key]) {
+      await atomicWrite(await projectPath(stage,"districts/objects/"+key),bytes);
+      resources[key]={bytes:bytes.length};
+    }
+    return key;
+  }
+  async function asset(name) {
+    if (!name.startsWith("assets/") || posix.normalize(name)!==name || name.includes("\\"))
+      throw Error("Expected exported asset: "+name);
+    if (!inputs.has(name)) inputs.set(name,await store(await readFile(await projectPath(stage,name)),extname(name)));
+    return inputs.get(name);
+  }
+  const autoLod=spec.autoLod
+    ? (await import("./district-lod.mjs")).districtLod(root,stage,spec.autoLod,store)
+    : null;
+  for (const d of spec.districts) {
+    if (!entries.includes(d.scene)) throw Error("Unknown exported scene: "+d.scene);
+    const scene=JSON.parse(await readFile(await projectPath(stage,d.scene),"utf8"));
+    const required=new Set(), far=new Set(), detail=new Set();
+    const models=[];
+    const payload=path=>asset(posix.join(posix.dirname(d.scene),path));
+    for (const entity of [...scene.entities,...Object.values(scene.prefab_library??{}).flat()]) {
+      if (!entity.asset) continue;
+      entity.asset=await payload(entity.asset);
+      if (entity.lod?.asset) entity.lod.asset=await payload(entity.lod.asset);
+      else if (autoLod && !entity.animator) {
+        const generated=await autoLod(entity.asset);
+        if (generated) entity.lod=generated;
+      }
+      if (entity.lod?.asset) {
+        far.add(entity.lod.asset);
+        detail.add(entity.asset);
+      } else far.add(entity.asset);
+      models.push({id:entity.id,near:entity.asset,far:entity.lod?.asset ?? entity.asset});
+
+    }
+    for (const [tier,set] of [["required",required],["far",far],["detail",detail]])
+      for (const path of d[tier]??[]) set.add(await asset(path));
+    const key=await store(Buffer.from(JSON.stringify(scene)),".json");
+    required.add(key);
+    far.add(key);
+    const record={id:d.id,source:d.scene,bounds:d.bounds,entry:d.entry,scene:key,
+      required:[...required].sort(),far:[...far].sort(),detail:[...detail].sort()};
+    const size=keys=>[...new Set(keys)].reduce((sum,k)=>sum+resources[k].bytes,0);
+    const costs={
+      supportBytes:size(required),farBytes:size([...required,...far]),
+      fullBytes:size([...required,...far,...detail]),
+      largestModels:models.map(m=>({...m,bytes:size([m.near,m.far])}))
+        .sort((a,b)=>b.bytes-a.bytes).slice(0,10),
+    };
+    districts.push({...record,costs,content:hash(JSON.stringify(record))});
+  }
+  const manifest=validateDistricts({version:spec.version,id:spec.id,revision:spec.revision,
+    start:spec.start,districts,resources});
+  // Keep the immediately preceding release available across the export swap.
+  if (previous && await exists(previous)) {
+    const old=await projectPath(previous,manifestPath);
+    if (await exists(old)) {
+      const prior=validateDistricts(JSON.parse(await readFile(old,"utf8")));
+      for (const key of new Set(prior.districts.flatMap(d=>[...d.required,...d.far,...d.detail]))) {
+        if (resources[key]) continue;
+        const path="districts/objects/"+key;
+        const from=await projectPath(previous,path);
+        const to=await projectPath(stage,path);
+        if (hash(await readFile(from))!==key.split(".")[0]) throw Error("Damaged previous district payload");
+        await mkdir(dirname(to),{recursive:true});
+        await copyFile(from,to);
+      }
+    }
+  }
+  await atomicWrite(await projectPath(stage,manifestPath),JSON.stringify(manifest,null,2)+"\n");
+  for (const name of ["districts.mjs","resource-stream.mjs"])
+    await copyFile(new URL("../web/"+name,import.meta.url),await projectPath(stage,"districts/"+name));
+  return {path:manifestPath,count:districts.length,costs:districts.map(({id,costs})=>({id,...costs})),uniqueBytes:Object.values(resources).reduce((n,r)=>n+r.bytes,0)};
+}

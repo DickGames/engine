@@ -17,6 +17,7 @@ pub struct Lighting {
     pub intensity: f32,
     pub ambient: f32,
     pub shadows: bool,
+    pub environment: Option<engine_embedded::environment::Environment>,
     pub points: Vec<PointLight>,
 }
 impl Default for Lighting {
@@ -26,6 +27,7 @@ impl Default for Lighting {
             intensity: 2.7,
             ambient: 0.31,
             shadows: false,
+            environment: None,
             points: vec![],
         }
     }
@@ -45,7 +47,7 @@ impl Lighting {
             * Mat4::look_at_rh(c + l * (2. * r + 0.05), c, up)
     }
     pub fn globals(&self, clip: Mat4, eye: Vec3, manual_gamma: bool, light_clip: Mat4) -> Vec<f32> {
-        let mut data = Vec::with_capacity(76);
+        let mut data = Vec::with_capacity(SCENE_BYTES as usize / 4);
         data.extend(clip.to_cols_array());
         data.extend(eye.extend(1.).to_array());
         data.extend(
@@ -71,10 +73,14 @@ impl Lighting {
                 None => data.extend([0.; 8]),
             }
         }
+        data.extend(engine_embedded::environment::Environment::uniforms(
+            self.environment.as_ref(),
+            eye.to_array(),
+        ));
         data
     }
 }
-pub const SCENE_BYTES: u64 = 304;
+pub const SCENE_BYTES: u64 = 304 + 4 * engine_embedded::environment::UNIFORM_FLOATS as u64;
 pub struct Shadow {
     pub layout: BindGroupLayout,
     pub view: TextureView,
@@ -216,5 +222,39 @@ impl Shadow {
             );
             self.enabled = enabled;
         }
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+
+    #[test]
+    fn uniform_layout_matches_shader_and_legacy_exposure_is_neutral() {
+        let light = Lighting::default();
+        let data = light.globals(Mat4::IDENTITY, Vec3::ZERO, false, Mat4::IDENTITY);
+        assert_eq!(data.len() * 4, SCENE_BYTES as usize);
+        assert_eq!(data[76 + 3], 1.);
+        assert_eq!(data[76 + 7], -1.);
+    }
+
+    #[test]
+    fn hidden_contact_sources_are_skipped() {
+        let light: Lighting = serde_json::from_str(
+            r#"{"environment":{
+          "outside":{"sky":[1,1,1],"ground":[0,0,0]},
+          "contacts":[
+            {"entity":"gone","radius":1,"height":1,"strength":1},
+            {"entity":"actor","offset":[0,-1,0],"radius":0.4,"height":0.1,"strength":0.5}
+          ]
+        }}"#,
+        )
+        .unwrap();
+        let env = light.environment.unwrap();
+        let mut data = engine_embedded::environment::Environment::uniforms(Some(&env), [0.; 3]);
+        env.write_contacts(&mut data, |id| (id == "actor").then_some([2., 1., 3.]));
+        assert_eq!(data[9], 1.);
+        let i = engine_embedded::environment::CONTACT_OFFSET;
+        assert_eq!(data[i..i + 6], [2., 0., 3., 0.4, 0.1, 0.5]);
     }
 }

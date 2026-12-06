@@ -21,6 +21,7 @@ const str = { type: "string" },
 const definitions = [
   ["game_revision", "Compare tracked project inputs with export and active session. Does not check SDK or external dependencies.", {}],
   ["room_layout","Plan flat XZ furniture. bounds=[minX,minZ,maxX,maxZ] for actor center, radius in metres, points=[{id,at:[x,z]}] from first to all, fixed=[{id,center,half}], items use candidates or rule {type:free,near?,access?} or {type:along,near,fraction,gap,side,access,seatHeight}. Returns placements, paths or conflicts. No writes.",{bounds:{type:"array"},radius:{type:"number"},points:{type:"array"},fixed:{type:"array"},items:{type:"array"},actors:{type:"array"},grid:{type:"number"},limit:num},["bounds","radius","points"]],
+  ["scene_batch", "Validate linked scenes together. Each edit needs path, expectedRevision and operations. One checkpoint restores all files.", {edits:{type:"array",items:obj},dryRun:{type:"boolean"}}, ["edits"]],
   ["scene_undo", "Restore a scene_apply checkpoint only if the file still matches. Returns an inverse checkpoint.", {checkpoint:str}, ["checkpoint"]],
   ["scene_schema", "Get scene and registered user-component JSON schemas", {}],
   ["scene_inspect", "Read one entity by id or full scene or prefab and SHA-256 revision; expanded includes its compiled runtime representation", { path: str, id: str, expanded: {type:"boolean"} }],
@@ -106,6 +107,9 @@ const definitions = [
     "Capture the rendered game including its HUD as PNG",
     { path: str },
   ],
+  ["game_camera","Override the preview viewpoint with eye, target and optional fov. Omit camera to restore the game camera.",{camera:obj}],
+  ["game_district","Enter a compiled district with inline physics in the current preview.",{id:str},["id"]],
+  ["game_route", "Replay a fresh exported game. Steps have district, camera, ticks, input, capture, includeUI and checks [{entity?, path: string[], equals or min/max}]. Returns first failure and PNG paths.", {steps:{type:"array",items:obj},renderer:str,width:num,height:num,trace:{type:"boolean"}}, ["steps"]],
   ["game_stop", "Close the browser session", {}],
 ];
 function sourcePath(path) {
@@ -113,6 +117,7 @@ function sourcePath(path) {
     path === "Cargo.toml" ||
     path === "scene.json" ||
     path === "game.json" ||
+    path === "districts.json" ||
     path === "ui.json" ||
     path === "components.schema.json" || path === "resources.schema.json" ||
     /^(src|tests|sources|assets|scenes|prefabs)\/.+\.(rs|json|wgsl|gltf|forma|txt|md)$/i.test(
@@ -147,6 +152,7 @@ export async function startMcp(project) {
       case "scene_schema":
         return loadSchemas(root);
       case "scene_inspect": return queryScene(root,args);
+      case "scene_batch": return (await import("./scene-batch.mjs")).applyBatch(root,args);
       case "scene_undo": return undoScene(root,args);
       case "scene_apply":
         return applyScene(root, args);
@@ -224,6 +230,7 @@ export async function startMcp(project) {
           { cwd: root },
         );
         return { passed: true };
+      case "game_route": return (await import("./route.mjs")).runRoute(root,args.steps,args);
       case "game_revision": return revisionStatus(root, session ? running : undefined);
       case "game_run":
         await stop();
@@ -236,6 +243,8 @@ export async function startMcp(project) {
     }
     if (!session) throw Error("Start game_run first");
     switch (name) {
+      case "game_camera": await session.inspectCamera(args.camera ?? null); return {camera:args.camera ?? null};
+      case "game_district": return session.changeDistrict(args.id);
       case "game_scene":
         return session.changeScene(args.path);
       case "game_input":

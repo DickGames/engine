@@ -302,6 +302,8 @@ pub struct Lighting {
     pub intensity: f32,
     pub ambient: f32,
     pub shadows: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<engine_embedded::environment::Environment>,
     pub points: Vec<PointLight>,
 }
 impl Default for Lighting {
@@ -311,6 +313,7 @@ impl Default for Lighting {
             intensity: 2.7,
             ambient: 0.31,
             shadows: false,
+            environment: None,
             points: vec![],
         }
     }
@@ -403,6 +406,7 @@ impl Scene {
             return Err("invalid camera or gravity".into());
         }
         let light = &self.lighting;
+        if let Some(env) = &light.environment { env.validate()?; }
         if self
             .camera
             .ortho_height

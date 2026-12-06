@@ -1,6 +1,8 @@
 //! Shared indexed forward renderer used by browser and native hosts.
 pub mod asset;
 mod lighting;
+mod crowd_quality;
+pub use engine_embedded::pose_quality::PoseProfile;
 mod physics_lines;
 mod shape;
 mod texture;
@@ -156,6 +158,7 @@ struct Draw<'a> {
     depth: f32,
     palette: usize,
     visible: bool,
+    casts_shadow: bool,
 }
 pub struct Renderer {
     pub device: Device,
@@ -174,6 +177,10 @@ pub struct Renderer {
     pipelines: Vec<RenderPipeline>,
     models: HashMap<String, Model>,
     shadow: Shadow,
+    exposure: engine_embedded::environment::Exposure,
+    crowd: crowd_quality::CrowdQuality,
+    palette_cache: Vec<Vec<Palette>>,
+    palette_upload_bytes: usize,
     pose_scratch: asset::PoseScratch,
     last_draws: usize,
     last_instances: usize,
@@ -359,9 +366,8 @@ impl Renderer {
             label: Some("Material"),
             entries: &entries,
         });
-        let shader = device.create_shader_module(engine_embedded::gpu::shadow_shader(
-            include_str!("shader.wgsl"),
-        ));
+        let source = format!("{}\n{}", engine_embedded::environment::WGSL, include_str!("shader.wgsl"));
+        let shader = device.create_shader_module(engine_embedded::gpu::shadow_shader(&source));
         let shadow = Shadow::new(&device, &camera_layout, &mats, &skin_layout, &shader);
         let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
@@ -464,6 +470,9 @@ impl Renderer {
             sampler,
             white,
             shadow,
+            crowd: Default::default(),
+            palette_cache: Vec::new(),
+            palette_upload_bytes: 0,
             pose_scratch: Default::default(),
             pipelines,
             last_draws: 0,
@@ -472,6 +481,7 @@ impl Renderer {
             models: Default::default(),
             instances: buf,
             cap: 1,
+            exposure: Default::default(),
             instance_cache: Vec::new(),
             incremental_uploads: true,
             upload_bytes: 0,
@@ -561,6 +571,7 @@ impl Renderer {
     }
     pub fn install_glb(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
         let asset = Asset::load(bytes)?;
+        self.crowd.invalidate(key);
         let mut image_usage = HashMap::<(usize, bool), bool>::new();
         let mut samplers = HashMap::new();
         for m in &asset.materials {
@@ -611,6 +622,7 @@ impl Renderer {
     }
     pub fn unload_glb(&mut self, key: &str) {
         if key != "box" && key != "sphere" {
+            self.crowd.invalidate(key);
             self.models.remove(key);
         }
     }
@@ -623,6 +635,9 @@ impl Renderer {
             let indices: u64 = model.meshes.iter().map(|m| m.i.size()).sum();
             assets.insert(key, serde_json::json!({
                 "vertexBytes": vertices, "indexBytes": indices, "materialTextureBytes": model.texture_bytes,
+                "meshes":model.meshes.len(),"materials":model.mats.len(),
+                "triangles":model.meshes.iter().map(|m|u64::from(m.n)/3).sum::<u64>(),
+                "skinJoints":model.skeleton.as_ref().map_or(0,|s|s.skins.iter().map(|skin|skin.joints.len()).sum::<usize>()),
             }));
         }
         serde_json::json!({"models": assets, "instanceCacheCpuCapacityBytes":
@@ -638,6 +653,9 @@ impl Renderer {
             "physicsDebugLines":self.debug_lines.len(), "assetInputBytesTotal":self.asset_input_total, "assetGeometryTextureBytesTotal":self.asset_geometry_texture_total,
             "modelCount":self.models.len(),"meshCount":meshes.count(),"vertexBytes":vb,"indexBytes":ib,
             "materialTextureBytes":textures,"instanceBufferBytes":self.instances.size(),"instanceUploadBytes":self.upload_bytes,"incrementalUploads":self.incremental_uploads,"skinUniformBytes":self.palettes.len()*4096,
+            "sampledActors":self.crowd.sampled,"reusedActors":self.crowd.reused,
+            "shadowActors":if self.shadow.enabled {self.crowd.shadowed}else{0},
+            "poseCacheBytes":self.crowd.bytes(),"paletteUploadBytes":self.palette_upload_bytes,
             "shadowPixels":if self.shadow.enabled {1024*1024}else{1},"depthPixels":self.width as u64*self.height as u64,"drawCalls":self.last_draws,"visibleInstances":self.last_instances,"triangles":self.last_triangles})
     }
     pub fn set_physics_debug(
@@ -712,6 +730,13 @@ impl Renderer {
         output.present();
         Ok(())
     }
+    /// Only listed entities use pose LOD. A true value preserves full cadence and shadows.
+    pub fn set_crowd(&mut self, actors: HashMap<String,bool>, profile:PoseProfile)->Result<(),String>{
+        self.crowd.configure(actors,profile)
+    }
+    pub fn reset_exposure(&mut self) {
+        self.exposure = Default::default();
+    }
     pub fn draw(&mut self, view: &TextureView, frame: &Frame, time: f32) -> Result<(), String> {
         let cam = &frame.camera;
         let eye = Vec3::from(cam.eye);
@@ -750,6 +775,7 @@ impl Renderer {
         {
             self.ensure_primitive(e.shape.as_deref().unwrap_or("box"));
         }
+        self.crowd.begin();
         let mut draws = Vec::new();
         let mut bones: Vec<Vec<Palette>> = Vec::new();
         for e in frame.entities.iter().filter(|e| e.visible) {
@@ -769,7 +795,7 @@ impl Renderer {
                 q.normalize(),
                 e.position.into(),
             );
-            let mut append = |index: usize, matrix: Mat4, palette: usize| {
+            let mut append = |index: usize, matrix: Mat4, palette: usize, casts_shadow:bool| {
                 let mesh = &model.meshes[index];
                 let center = matrix.transform_point3(mesh.center);
                 // Transform the local bounding sphere into a conservative world-space box.
@@ -781,11 +807,13 @@ impl Renderer {
                     || planes
                         .iter()
                         .all(|p| p.dot(center.extend(1.)) + p.truncate().abs().dot(spread) >= 0.);
-                if !visible && !self.shadow.enabled {
+                if !visible && !(self.shadow.enabled && casts_shadow) {
                     return;
                 }
-                lo = lo.min(center - spread);
-                hi = hi.max(center + spread);
+                if casts_shadow {
+                    lo = lo.min(center - spread);
+                    hi = hi.max(center + spread);
+                }
                 draws.push(Draw {
                     model,
                     mesh: index,
@@ -794,14 +822,13 @@ impl Renderer {
                     depth: (center - eye).dot(dir),
                     palette,
                     visible,
+                    casts_shadow,
                 });
             };
             if let Some(sk) = &model.skeleton {
-                let poses = self.pose_scratch.evaluate(
-                    sk,
-                    e.animation.as_deref(),
-                    time,
-                    &e.animation_layers,
+                let (poses,casts_shadow) = self.crowd.evaluate(
+                    &mut self.pose_scratch,&e.id,key,sk,e.animation.as_deref(),
+                    &e.animation_layers,time,eye.distance(Vec3::from(e.position)),
                 )?;
                 for &i in &sk.order {
                     let node = sk.nodes[i];
@@ -822,18 +849,29 @@ impl Renderer {
                             0
                         };
                         for &pi in &sk.roots_meshes[mi] {
-                            append(pi, world * pose, palette);
+                            append(pi, world * pose, palette, casts_shadow);
                         }
                     }
                 }
             } else {
-                append(0, world, 0);
+                append(0, world, 0, true);
             }
         }
+        self.crowd.finish();
         let light_clip = frame.lighting.matrix(lo, hi);
-        let globals = frame
+        let mut globals = frame
             .lighting
             .globals(clip, eye, !self.format.is_srgb(), light_clip);
+        if let Some(env) = &frame.lighting.environment {
+            let offset = globals.len() - engine_embedded::environment::UNIFORM_FLOATS;
+            let block = &mut globals[offset..];
+            block[3] = self.exposure.update(time, block[3].log2(), env.adaptation_seconds);
+            env.write_contacts(block, |id| {
+                frame.entities.iter().find(|e| e.visible && e.id == id).map(|e| e.position)
+            });
+        } else {
+            self.exposure = Default::default();
+        }
         self.queue
             .write_buffer(&self.camera.0, 0, bytemuck::cast_slice(&globals));
         if self.shadow.enabled {
@@ -852,6 +890,7 @@ impl Renderer {
                 d.mesh,
                 d.palette,
                 d.visible,
+                d.casts_shadow,
             )
         };
         draws.sort_by(|a, b| {
@@ -905,14 +944,21 @@ impl Renderer {
             self.queue.write_buffer(&self.instances, (first * size_of::<InstanceData>()) as u64, bytes);
             self.upload_bytes += bytes.len();
         }
+        self.palette_upload_bytes=0;
+        self.palette_cache.resize_with(bones.len(),Vec::new);
         for (i, p) in bones.iter().enumerate() {
             if self.palettes.len() <= i + 1 {
                 let u = uniform(&self.device, "Animated skin", 4096);
                 let b = bind_block(&self.device, &self.skin_layout, &u);
                 self.palettes.push((u, b));
             }
-            self.queue
-                .write_buffer(&self.palettes[i + 1].0, 0, bytemuck::cast_slice(p));
+            // Compare actual slot contents, including after a reorder or rig replacement.
+            if !self.incremental_uploads || self.palette_cache[i]!=*p {
+                let bytes=bytemuck::cast_slice(p);
+                self.queue.write_buffer(&self.palettes[i+1].0,0,bytes);
+                self.palette_upload_bytes+=bytes.len();
+                self.palette_cache[i].clone_from(p);
+            }
         }
         self.palettes.truncate(1 + bones.len());
         self.last_draws = 0;
@@ -944,7 +990,7 @@ impl Renderer {
                 while end < draws.len() && key(&draws[end]) == k {
                     end += 1;
                 }
-                if k.0 < 2 {
+                if k.0 < 2 && d.casts_shadow {
                     let mesh = &d.model.meshes[d.mesh];
                     let mat = &d.model.mats[mesh.mat];
                     pass.set_bind_group(1, &mat.bind, &[]);

@@ -110,16 +110,18 @@ function place(entity, instance) {
   }
 }
 
-export async function composeScene(root, entry = "scene.json", edited) {
+export async function composeScene(root, entry = "scene.json", edited, overlay = new Map(), dependencies) {
   if (!scenePath(entry) && !/^assets\/.+\.json$/.test(entry))
     throw Error("Invalid scene path: " + entry);
   const documents = new Map();
   async function load(file) {
     if (!documents.has(file)) {
-      const data =
-        file === entry && edited !== undefined
-          ? edited
-          : JSON.parse(await readFile(await projectPath(root, file), "utf8"));
+      let data = file === entry && edited !== undefined ? edited : overlay.get(file);
+      if (data === undefined) {
+        const bytes = await readFile(await projectPath(root, file));
+        dependencies?.set(file, bytes);
+        data = JSON.parse(bytes.toString("utf8"));
+      }
       validateLayout(data);
       documents.set(file, data);
     }
@@ -229,5 +231,6 @@ export async function composeScene(root, entry = "scene.json", edited) {
     compiled.prefab_library = Object.fromEntries(library);
   }
   await validateScene(root, compiled);
+  if (compiled.lighting?.environment) await (await import("./probe-bake.mjs")).bakeProbes(root,entry,compiled,dependencies);
   return compiled;
 }

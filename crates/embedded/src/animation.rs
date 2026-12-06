@@ -623,6 +623,24 @@ mod tests {
         let point = head * (Vec3::Y * 2.) + Vec3::from_slice(&bones[1].shift);
         assert!(point.distance(Vec3::Y + Quat::from_rotation_x(1.) * Vec3::Y) < 0.0001);
         assert!(head.angle_between(Quat::from_rotation_x(1.) * Quat::from_rotation_y(0.3)) < 0.001);
+        // Reordering or changing one actor must update the matching palette row.
+        let mut crowd=crate::crowd::Crowd::<1,2>::default();
+        let mut rows=[[0;3]];
+        for (step,middle) in [0.,0.4,0.4].into_iter().enumerate() {
+            crowd.begin();
+            for yaw in [0.,middle,0.] {
+                assert!(crowd.push(&[0],Pose{head_yaw:yaw,..Default::default()},0,&mut rows,true));
+            }
+            let mut ranges=vec![];
+            let bytes=crowd.upload_changed(0,0..2,&rig,|offset,data|ranges.push((offset,data.len())));
+            let row=std::mem::size_of::<[Transform;2]>();
+            assert_eq!(bytes,[3*row,row,0][step]);
+            if middle==0. {
+                assert_eq!(ranges,vec![(0,3*row)]);
+            } else if bytes>0 {
+                assert_eq!(ranges,vec![(row as u64,row)]);
+            }
+        }
         let held = Action::held(0, 0.75, 0.4).unwrap();
         assert_eq!(held.advance(60.), Some(held));
         assert_eq!(held.blend(0.1), 0.4);

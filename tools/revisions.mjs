@@ -7,7 +7,7 @@ import {exists,projectPath} from "./files.mjs";
 export async function sourceRevision(root) {
   root = await realpath(root);
   const hash = createHash("sha256");
-  const files = ["scene.json","game.json","ui.json","components.schema.json","resources.schema.json","Cargo.toml"];
+  const files = ["districts.json","scene.json","game.json","ui.json","components.schema.json","resources.schema.json","Cargo.toml"];
   for (const dir of ["src","sources","assets","scenes","prefabs"]) {
     const path = await projectPath(root,dir);
     if (!(await exists(path))) continue;

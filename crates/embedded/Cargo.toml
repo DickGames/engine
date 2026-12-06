@@ -11,6 +11,7 @@ baking = ["gpu", "physics", "dep:serde_bytes", "dep:sha2", "dep:bincode", "dep:s
 gpu = ["dep:wgpu", "dep:glam", "dep:bytemuck", "dep:half"]
 physics = ["dep:rapier3d", "dep:glam"]
 walk = ["dep:serde"]
+environment = ["dep:serde"]
 streaming = ["dep:glam"]
 animation = ["dep:glam", "dep:gltf", "dep:bytemuck"]
 

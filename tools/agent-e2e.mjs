@@ -157,6 +157,12 @@ try {
   });
   assert.equal(invalid.isError, true);
   assert.equal((await call("scene_inspect")).revision, applied.revision);
+  await call("write_file",{path:"districts.json",content:JSON.stringify({
+    version:1,id:"sample",revision:1,start:"first",districts:[
+      {id:"first",scene:"scene.json",bounds:[-5,-5,5,5],entry:[0,0,0]},
+      {id:"second",scene:"scenes/finish.json",bounds:[5,-5,15,5],entry:[10,0,0]},
+    ],
+  })});
   await call("game_test");
   const job = await call("job_start", { operation: "build" });
   let output = "",
@@ -171,6 +177,33 @@ try {
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  const route=await call("game_route",{
+    renderer:"webgl2",width:640,height:360,
+    steps:Array.from({length:10},()=>[
+      {district:"first",ticks:1,checks:[{entity:"player",path:["visible"],equals:true}]},
+      {district:"second",ticks:1,checks:[{path:["hud","title"],equals:"Second level"}]},
+    ]).flat(),
+  });
+  assert.equal(route.passed,true,JSON.stringify(route.failure));
+  assert.equal(route.revision.sessionStatus,"matching");
+  assert.ok(route.timing.longestMainSpan);
+  const samples=JSON.parse(await readFile(join(root,route.memory.path),"utf8"));
+  assert.equal(samples.length,21);
+  const returns=samples.filter(s=>s.index%2===1);
+  assert.equal(returns.length,10);
+  for (const point of returns) {
+    assert.equal(point.assets.filter(a=>!a.builtin).length,0);
+    assert.deepEqual(point.assets.find(a=>a.builtin==="sphere").owners,["finish"]);
+    assert.deepEqual(point.assets,returns[0].assets);
+    assert.equal(point.instanceCacheCpuCapacityBytes,returns[0].instanceCacheCpuCapacityBytes);
+  }
+  for (const point of samples.filter(s=>s.index>=0 && s.index%2===0))
+    assert.ok(point.assets.some(a=>!a.builtin && a.owners.includes("player")));
+  const failedRoute=await call("game_route",{steps:[
+    {ticks:1,checks:[{entity:"missing",path:["visible"],equals:true}]},
+  ]});
+  assert.equal(failedRoute.failure.missing,true);
+  assert.equal((await readFile(join(root,failedRoute.frames[0].path))).subarray(1,4).toString(),"PNG");
   const initial = await call("game_run", {
     renderer: "webgl2",
     width: 640,

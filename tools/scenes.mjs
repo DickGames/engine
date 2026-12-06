@@ -23,6 +23,10 @@ const vector = (size, items = num) => ({
 const vec3 = vector(3),
   quat = vector(4),
   strength = { type: "number", minimum: 0 };
+const incidentLight = fields({
+  sky:vector(3,strength),ground:vector(3,strength),sun:strength,
+  exposure_ev:{type:"number",minimum:-12,maximum:12},
+},["sky","ground"]);
 const length = { type: "number", exclusiveMinimum: 0 };
 const navigationRows = {
   type: "array", minItems: 1,
@@ -74,6 +78,21 @@ export const sceneSchema = fields(
       ortho_height: { type: ["number", "null"], exclusiveMinimum: 0 },
     }),
     lighting: fields({
+      environment:fields({
+        outside:incidentLight,
+        adaptation_seconds:strength,
+        contacts:{type:"array",maxItems:8,items:fields({
+          entity:{type:"string",minLength:1},offset:vec3,
+          radius:{type:"number",exclusiveMinimum:0},height:{type:"number",exclusiveMinimum:0},
+          strength:{type:"number",minimum:0,maximum:1},
+        },["entity","radius","height","strength"])},
+        zones:{type:"array",maxItems:8,items:fields({
+          min:vec3,max:vec3,fade:{type:"number",exclusiveMinimum:0},
+          light:incidentLight,
+          bake:fields({position:vec3,occluders:{type:"array",uniqueItems:true,items:str},
+            samples:{type:"integer",minimum:16,maximum:4096}},["position","occluders"]),
+        },["min","max","fade","light"])},
+      },["outside"]),
       direction: vec3,
       ambient: strength,
       intensity: strength,
@@ -287,6 +306,9 @@ function validateNavigation(navigation, entities) {
 export async function validateScene(root, scene) {
   const { prefab_library, ...level } = scene;
   validateLayout(level);
+  for (const [index,zone] of (level.lighting?.environment?.zones ?? []).entries()) {
+    if (zone.min.some((v,i)=>v>=zone.max[i])) throw Error("Invalid light zone bounds: "+index);
+  }
   const { components: schemas, resources: resourceSchemas } = await loadSchemas(root);
   if (!schemas || typeof schemas !== "object" || Array.isArray(schemas))
     throw Error("Expected a component schema map");
@@ -384,19 +406,7 @@ export async function writeScene(root, path, edit, options = {}) {
     const text = options.original ?? (JSON.stringify(updated, null, 2) + "\n");
     if (options.transaction) {
       const revision = digest(text);
-      const changes = [];
-      for (const key of new Set([...Object.keys(before.scene), ...Object.keys(updated)])) {
-        if (key === "entities") {
-          const a = new Map((before.scene.entities || []).map(e => [e.id, e]));
-          const b = new Map((updated.entities || []).map(e => [e.id, e]));
-          for (const id of new Set([...a.keys(), ...b.keys()])) {
-            if (JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id)))
-              changes.push({id, before:a.get(id), after:b.get(id)});
-          }
-        } else if (JSON.stringify(before.scene[key]) !== JSON.stringify(updated[key])) {
-          changes.push({section:key, before:before.scene[key], after:updated[key]});
-        }
-      }
+      const changes = sceneChanges(before.scene, updated);
       const original = await readFile(target, "utf8");
       if (digest(original) !== before.revision) throw Error("Revision conflict");
       if (options.dryRun) return {path, revision:before.revision, proposedRevision:revision, changes, dryRun:true};
@@ -429,7 +439,33 @@ export async function applyScene(
         "Revision conflict; current revision: " +
           (current?.revision || "missing"),
       );
-    const scene = current.scene;
+    return editEntities(current.scene, operations);
+  }, {transaction:true, dryRun});
+}
+
+export async function undoScene(root, {checkpoint}) {
+  if (!/^[a-f0-9]{64}$/.test(checkpoint)) throw Error("Invalid checkpoint");
+  const raw = await readFile(await projectPath(root, ".engine-cache/undo/"+checkpoint+".json"), "utf8");
+  if (digest(raw) !== checkpoint) throw Error("Damaged checkpoint");
+  const record = JSON.parse(raw);
+  if (record.files) return (await import("./scene-batch.mjs")).restoreBatch(root, record.files);
+  const {path, revision, original} = record;
+  return writeScene(root, path, current => {
+    if (current?.revision !== revision) throw Error("Revision conflict: scene changed after checkpoint");
+    return JSON.parse(original);
+  }, {transaction:true, original});
+}
+
+export async function queryScene(root, args = {}) {
+  const doc = await inspectScene(root, args.path);
+  if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
+  if (args.id === undefined) return doc;
+  const entity = (doc.compiled ?? doc.scene).entities?.find(e => e.id === args.id);
+  if (!entity) throw Error("Unknown entity " + args.id);
+  return {path:doc.path, revision:doc.revision, entity};
+}
+
+export function editEntities(scene, operations) {
     scene.entities ??= [];
     for (const op of operations) {
       if (op.op === "add") {
@@ -455,25 +491,21 @@ export async function applyScene(
       scene.entities[index] = { ...scene.entities[index], ...op.values };
     }
     return scene;
-  }, {transaction:true, dryRun});
 }
 
-export async function undoScene(root, {checkpoint}) {
-  if (!/^[a-f0-9]{64}$/.test(checkpoint)) throw Error("Invalid checkpoint");
-  const raw = await readFile(await projectPath(root, ".engine-cache/undo/"+checkpoint+".json"), "utf8");
-  if (digest(raw) !== checkpoint) throw Error("Damaged checkpoint");
-  const {path, revision, original} = JSON.parse(raw);
-  return writeScene(root, path, current => {
-    if (current?.revision !== revision) throw Error("Revision conflict: scene changed after checkpoint");
-    return JSON.parse(original);
-  }, {transaction:true, original});
-}
-
-export async function queryScene(root, args = {}) {
-  const doc = await inspectScene(root, args.path);
-  if (args.expanded) doc.compiled = await (await import("./compose.mjs")).composeScene(root, doc.path, doc.scene);
-  if (args.id === undefined) return doc;
-  const entity = (doc.compiled ?? doc.scene).entities?.find(e => e.id === args.id);
-  if (!entity) throw Error("Unknown entity " + args.id);
-  return {path:doc.path, revision:doc.revision, entity};
+export function sceneChanges(before, updated) {
+      const changes = [];
+      for (const key of new Set([...Object.keys(before), ...Object.keys(updated)])) {
+        if (key === "entities") {
+          const a = new Map((before.entities || []).map(e => [e.id, e]));
+          const b = new Map((updated.entities || []).map(e => [e.id, e]));
+          for (const id of new Set([...a.keys(), ...b.keys()])) {
+            if (JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id)))
+              changes.push({id, before:a.get(id), after:b.get(id)});
+          }
+        } else if (JSON.stringify(before[key]) !== JSON.stringify(updated[key])) {
+          changes.push({section:key, before:before[key], after:updated[key]});
+        }
+      }
+  return changes;
 }

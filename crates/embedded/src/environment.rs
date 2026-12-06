@@ -1,0 +1,240 @@
+//! Linear incident light above and below a surface. Zones blend in author order.
+//! The camera samples exposure separately from each surface's illumination.
+use serde::{Deserialize, Serialize};
+
+pub const MAX_ZONES: usize = 8;
+pub const MAX_CONTACTS: usize = 8;
+pub const CONTACT_OFFSET: usize = 12 + MAX_ZONES * 16;
+pub const UNIFORM_FLOATS: usize = CONTACT_OFFSET + MAX_CONTACTS * 8;
+pub const WGSL: &str = include_str!("environment.wgsl");
+
+fn one() -> f32 {
+    1.
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IncidentLight {
+    pub sky: [f32; 3],
+    pub ground: [f32; 3],
+    #[serde(default = "one")]
+    pub sun: f32,
+    #[serde(default)]
+    pub exposure_ev: f32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightZone {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub fade: f32,
+    pub light: IncidentLight,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactShadow {
+    pub entity: String,
+    #[serde(default)]
+    pub offset: [f32; 3],
+    pub radius: f32,
+    pub height: f32,
+    pub strength: f32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Environment {
+    #[serde(default)]
+    pub contacts: Vec<ContactShadow>,
+    #[serde(default)]
+    pub adaptation_seconds: f32,
+    pub outside: IncidentLight,
+    #[serde(default)]
+    pub zones: Vec<LightZone>,
+}
+
+impl IncidentLight {
+    fn valid(self) -> bool {
+        self.sky
+            .into_iter()
+            .chain(self.ground)
+            .chain([self.sun])
+            .all(|v| v.is_finite() && v >= 0.)
+            && (-12.0..=12.).contains(&self.exposure_ev)
+    }
+    fn blend(self, other: Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            sky: std::array::from_fn(|i| mix(self.sky[i], other.sky[i])),
+            ground: std::array::from_fn(|i| mix(self.ground[i], other.ground[i])),
+            sun: mix(self.sun, other.sun),
+            exposure_ev: mix(self.exposure_ev, other.exposure_ev),
+        }
+    }
+}
+
+impl LightZone {
+    pub fn weight(&self, p: [f32; 3]) -> f32 {
+        let distance = (0..3)
+            .map(|i| (self.min[i] - p[i]).max(p[i] - self.max[i]).max(0.).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        let t = (1. - distance / self.fade).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+}
+
+impl Environment {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.outside.valid() || self.zones.len() > MAX_ZONES {
+            return Err("Invalid outside light or too many light zones".into());
+        }
+        if !self.adaptation_seconds.is_finite()
+            || self.adaptation_seconds < 0.
+            || self.contacts.len() > MAX_CONTACTS
+            || self.contacts.iter().any(|c| {
+                c.entity.trim().is_empty()
+                    || !c.offset.iter().all(|v| v.is_finite())
+                    || !c.radius.is_finite()
+                    || c.radius <= 0.
+                    || !c.height.is_finite()
+                    || c.height <= 0.
+                    || !(0.0..=1.).contains(&c.strength)
+            })
+        {
+            return Err("Invalid exposure adaptation or contact shadow".into());
+        }
+        for (i, z) in self.zones.iter().enumerate() {
+            if !z.light.valid()
+                || !z.fade.is_finite()
+                || z.fade <= 0.
+                || !(0..3)
+                    .all(|j| z.min[j].is_finite() && z.max[j].is_finite() && z.min[j] < z.max[j])
+            {
+                return Err(format!("Invalid light zone {i}"));
+            }
+        }
+        Ok(())
+    }
+    pub fn sample(&self, p: [f32; 3]) -> IncidentLight {
+        self.zones
+            .iter()
+            .take(MAX_ZONES)
+            .fold(self.outside, |light, z| light.blend(z.light, z.weight(p)))
+    }
+    /// Resolve world-space anchors after animation. Hidden or absent entities
+    /// consume no shading slots. The offset is specified in world units.
+    pub fn write_contacts(
+        &self,
+        out: &mut [f32],
+        mut position: impl FnMut(&str) -> Option<[f32; 3]>,
+    ) {
+        let mut count = 0;
+        for c in self.contacts.iter().take(MAX_CONTACTS) {
+            let Some(p) = position(&c.entity) else {
+                continue;
+            };
+            let start = CONTACT_OFFSET + count * 8;
+            for i in 0..3 {
+                out[start + i] = p[i] + c.offset[i];
+            }
+            out[start + 3] = c.radius;
+            out[start + 4] = c.height;
+            out[start + 5] = c.strength;
+            count += 1;
+        }
+        out[9] = count as f32;
+    }
+
+    /// Three global vec4s followed by four vec4s per zone. Negative count disables
+    /// the environment and preserves legacy ambient shading exactly.
+    pub fn uniforms(environment: Option<&Self>, eye: [f32; 3]) -> [f32; UNIFORM_FLOATS] {
+        let mut out = [0.; UNIFORM_FLOATS];
+        out[3] = 1.;
+        out[7] = -1.;
+        let Some(env) = environment else { return out };
+        out[..3].copy_from_slice(&env.outside.sky);
+        out[3] = env.sample(eye).exposure_ev.exp2();
+        out[4..7].copy_from_slice(&env.outside.ground);
+        out[7] = env.zones.len().min(MAX_ZONES) as f32;
+        out[8] = env.outside.sun;
+        for (dst, z) in out[12..].chunks_exact_mut(16).zip(&env.zones) {
+            dst[..3].copy_from_slice(&z.min);
+            dst[3] = z.fade;
+            dst[4..7].copy_from_slice(&z.max);
+            dst[7] = z.light.sun;
+            dst[8..11].copy_from_slice(&z.light.sky);
+            dst[12..15].copy_from_slice(&z.light.ground);
+        }
+        out
+    }
+}
+
+/// Smooth camera exposure in stops using simulation time. Rewinds reset history.
+#[derive(Default)]
+pub struct Exposure(pub Option<(f32, f32)>);
+impl Exposure {
+    pub fn update(&mut self, time: f32, target_ev: f32, seconds: f32) -> f32 {
+        let ev = match self.0 {
+            Some((last, previous)) if time >= last && seconds > 0. => {
+                target_ev + (previous - target_ev) * (-(time - last) / seconds).exp()
+            }
+            _ => target_ev,
+        };
+        self.0 = Some((time, ev));
+        ev.exp2()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn adaptation_is_independent_of_frame_count() {
+        let mut a = Exposure::default();
+        let mut b = Exposure::default();
+        a.update(0., 0., 1.);
+        b.update(0., 0., 1.);
+        b.update(0.5, 2., 1.);
+        assert!((a.update(1., 2., 1.) - b.update(1., 2., 1.)).abs() < 1e-5);
+        assert_eq!(a.update(0., 2., 1.), 4.);
+    }
+    #[test]
+    fn doorway_blends_stops_and_keeps_surface_light_local() {
+        let outside = IncidentLight {
+            sky: [1.; 3],
+            ground: [0.2; 3],
+            sun: 1.,
+            exposure_ev: 0.,
+        };
+        let inside = IncidentLight {
+            sky: [0.2; 3],
+            ground: [0.1; 3],
+            sun: 0.,
+            exposure_ev: 2.,
+        };
+        let mut env = Environment {
+            contacts: vec![],
+            adaptation_seconds: 0.,
+            outside,
+            zones: vec![LightZone {
+                min: [0.; 3],
+                max: [2.; 3],
+                fade: 2.,
+                light: inside,
+            }],
+        };
+        env.validate().unwrap();
+        assert_eq!(env.sample([-2., 1., 1.]).sun, 1.);
+        assert_eq!(env.sample([1.; 3]).sun, 0.);
+        let eye = [-1., 1., 1.];
+        assert_eq!(env.sample(eye).sun, 0.5);
+        let data = Environment::uniforms(Some(&env), eye);
+        assert_eq!((data[3], data[7], data[15], data[19]), (2., 1., 2., 0.));
+        assert_eq!(Environment::uniforms(None, eye)[7], -1.);
+        env.zones[0].fade = 0.;
+        assert!(env.validate().is_err());
+    }
+}

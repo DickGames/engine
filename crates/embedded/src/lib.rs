@@ -17,7 +17,10 @@ pub mod animation;
 #[cfg(feature = "animation")]
 pub mod crowd;
 
+#[cfg(feature = "environment")]
+pub mod environment;
 pub mod quality;
+pub mod pose_quality;
 pub mod texture;
 
 pub const FIXED_SECONDS: f64 = 1. / 60.;

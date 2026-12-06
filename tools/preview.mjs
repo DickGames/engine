@@ -29,7 +29,7 @@ export function normalizeInput(value = {}) {
 
 export async function preview(
   project,
-  { renderer = "auto", width = 960, height = 540 } = {},
+  { renderer = "auto", width = 960, height = 540, trace = false } = {},
 ) {
   if (!["auto", "webgl2"].includes(renderer)) throw Error("Unknown renderer");
   for (const size of [width, height])
@@ -84,7 +84,7 @@ export async function preview(
     await Promise.race([
       startupFailure,
       (async () => {
-        await page.goto(server.url + "/?paused&renderer=" + renderer);
+        await page.goto(server.url + "/?paused&renderer=" + renderer + (trace ? "&trace=1" : ""));
         await page.waitForFunction(
           () => window.engine || window.engineError,
           {},
@@ -98,6 +98,8 @@ export async function preview(
     let input = normalizeInput();
     return {
       url: server.url,
+      memory: () => page.evaluate(() => window.engine.traceReport?.(true) ?? null),
+      traceReport: () => page.evaluate(() => window.engine.traceReport?.() ?? null),
       async state() {
         return page.evaluate(() => ({
           backend: window.engine.backend(),
@@ -105,6 +107,13 @@ export async function preview(
           stats: window.engine.stats?.(),
         }));
       },
+      inspectCamera: camera=>page.evaluate(camera=>window.engine.inspectCamera(camera),camera),
+      changeDistrict: id => page.evaluate(id=>window.engine.changeDistrict(id),id),
+      environment: () => page.evaluate(()=>({
+        backend:window.engine.backend(),browser:navigator.userAgent,
+        width:innerWidth,height:innerHeight,pixelRatio:devicePixelRatio,
+        canvas:[document.querySelector("canvas").width,document.querySelector("canvas").height],
+      })),
       async changeScene(path) {
         if (
           path !== "scene.json" &&
@@ -143,8 +152,10 @@ export async function preview(
         delete input.commands;
         return frame;
       },
-      async capture() {
-        return page.screenshot({ type: "png" });
+      async capture(includeUI=true) {
+        // Screenshot-only CSS keeps the game paused and simulation state intact.
+        return page.screenshot({type:"png",style:includeUI ? undefined :
+          "body * { visibility:hidden !important } body canvas { visibility:visible !important }"});
       },
       errors,
       async stop() {

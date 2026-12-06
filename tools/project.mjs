@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { atomicWrite, exists, inside, projectPath, run } from "./files.mjs";
-import { composeScene } from "./compose.mjs";
+import { sceneCompiler } from "./scene-cache.mjs";
 import { exportPlayerUI } from "./export-ui.mjs";
 import { modelInfo } from "./cook.mjs";
 import { refreshAssets } from "./assets.mjs";
@@ -143,7 +143,8 @@ export async function buildProject(path) {
       { cwd: root, env },
     );
     // Validate using the project's actual Rust game constructor, including its start hook.
-    const sceneEntries = await prepareSceneContent(root, stage);
+    const compilation = [];
+    const sceneEntries = await prepareSceneContent(root, stage, compilation);
     await atomicWrite(
       join(stage, "package.json"),
       JSON.stringify({ type: "module" }),
@@ -174,6 +175,7 @@ export async function buildProject(path) {
       join(stage, "asset-report.json"),
       JSON.stringify(report, null, 2) + "\n",
     );
+    const districts = await (await import("./districts.mjs")).bakeDistricts(root,stage,sceneEntries,dist);
     await exportPlayerUI(root, stage, sdk);
     if (inputs !== await sourceRevision(root)) throw Error("Project changed during build. Retry.");
     await atomicWrite(join(stage,"author-revision.txt"), inputs+"\n");
@@ -189,14 +191,14 @@ export async function buildProject(path) {
       throw e;
     }
     if (previous) await rm(previous, { recursive: true, force: true });
-    return { project: root, dist, reimported: updated };
+    return { project: root, dist, reimported: updated, compilation, districts };
   } finally {
     if (stage) await rm(stage, { recursive: true, force: true });
     await rm(lock, { recursive: true, force: true });
   }
 }
 // The desktop and web hosts consume exactly the same flattened level files.
-export async function prepareSceneContent(root, stage) {
+export async function prepareSceneContent(root, stage, compilation = []) {
   await mkdir(stage, { recursive: true });
   const entries = ["scene.json"];
   for (const dir of ["scenes", "assets"]) {
@@ -224,9 +226,11 @@ export async function prepareSceneContent(root, stage) {
     }
   }
   const assetRoot = join(await realpath(stage), "assets");
+  const compile = await sceneCompiler(root);
   const clipsByAsset = new Map();
   for (const entry of entries) {
-    const scene = await composeScene(root,entry);
+    const {scene, ...summary} = await compile(entry);
+    compilation.push(summary);
     const actors = [...scene.entities, ...Object.values(scene.prefab_library || {}).flat()];
     for (const actor of actors.filter(entity => entity.animator)) {
       for (const asset of [actor.asset, actor.lod?.asset].filter(Boolean)) {

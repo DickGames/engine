@@ -1,0 +1,183 @@
+// Offline, deterministic two-hemisphere diffuse probes. All transport is linear.
+// Only explicitly selected static geometry participates. No textures or skinning.
+import {readFile} from "node:fs/promises";
+import {posix} from "node:path";
+import {projectPath} from "./files.mjs";
+
+const axes=[0,1,2], zero=[0,0,0], white=[1,1,1];
+const add=(a,b)=>axes.map(i=>a[i]+b[i]);
+const sub=(a,b)=>axes.map(i=>a[i]-b[i]);
+const mul=(a,b)=>axes.map(i=>a[i]*b[i]);
+const scale=(a,t)=>a.map(v=>v*t);
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>axes.map(i=>a[(i+1)%3]*b[(i+2)%3]-a[(i+2)%3]*b[(i+1)%3]);
+const unit=a=>scale(a,1/Math.hypot(...a));
+const epsilon=1e-5;
+
+function transform(entity,p) {
+  const v=mul(p,entity.scale??white);
+  const q=entity.rotation??[0,0,0,1];
+  const t=scale(cross(q,v),2);
+  return add(entity.position??zero,add(v,add(scale(t,q[3]),cross(q,t))));
+}
+function matrix(m,p) {
+  return axes.map(i=>m[i]*p[0]+m[i+4]*p[1]+m[i+8]*p[2]+m[i+12]);
+}
+function triangle(a,b,c,color) {
+  const u=sub(b,a),v=sub(c,a),n=cross(u,v);
+  if (dot(n,n)<1e-18) return null;
+  return {a,u,v,n:unit(n),color:color.map(x=>Math.min(1,Math.max(0,x))),
+    lo:axes.map(i=>Math.min(a[i],b[i],c[i])),hi:axes.map(i=>Math.max(a[i],b[i],c[i]))};
+}
+function tree(items) {
+  if (!items.length) return null;
+  const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
+  for (const t of items) for (const i of axes) {
+    lo[i]=Math.min(lo[i],t.lo[i]); hi[i]=Math.max(hi[i],t.hi[i]);
+  }
+  if (items.length<=8) return {lo,hi,items};
+  const size=sub(hi,lo),i=size.indexOf(Math.max(...size));
+  items.sort((a,b)=>a.lo[i]+a.hi[i]-b.lo[i]-b.hi[i]);
+  const mid=items.length>>1;
+  return {lo,hi,left:tree(items.slice(0,mid)),right:tree(items.slice(mid))};
+}
+function hit(root,p,d,limit=Infinity) {
+  let best=null;
+  function visit(node) {
+    if (!node) return;
+    let near=0,far=limit;
+    for (const i of axes) {
+      if (Math.abs(d[i])<1e-12) {
+        if (p[i]<node.lo[i] || p[i]>node.hi[i]) return;
+        continue;
+      }
+      const a=(node.lo[i]-p[i])/d[i],b=(node.hi[i]-p[i])/d[i];
+      near=Math.max(near,Math.min(a,b)); far=Math.min(far,Math.max(a,b));
+      if (far<near) return;
+    }
+    if (!node.items) {visit(node.left);visit(node.right);return;}
+    for (const t of node.items) {
+      const h=cross(d,t.v),det=dot(t.u,h);
+      if (Math.abs(det)<1e-12) continue;
+      const s=sub(p,t.a),u=dot(s,h)/det;
+      if (u<0 || u>1) continue;
+      const q=cross(s,t.u),v=dot(d,q)/det;
+      if (v<0 || u+v>1) continue;
+      const distance=dot(t.v,q)/det;
+      if (distance<=epsilon || distance>=limit) continue;
+      limit=distance;
+      best={p:add(p,scale(d,distance)),n:dot(t.n,d)>0?scale(t.n,-1):t.n,color:t.color};
+    }
+  }
+  visit(root);
+  return best;
+}
+
+async function geometry(root,entry,entity,entities,dependencies) {
+  const chain=[];
+  for (let e=entity;e;e=entities.get(e.parent)) {
+    if (chain.includes(e)) throw Error("Cyclic probe geometry");
+    if (e.body && !["fixed","static"].includes(e.body.kind))
+      throw Error("Probe requires static geometry: "+e.id);
+    chain.push(e);
+  }
+  const world=p=>chain.reduce((v,e)=>transform(e,v),p);
+  const tint=(entity.color??white).slice(0,3),out=[];
+  if (entity.asset) {
+    const name=posix.join(posix.dirname(entry),entity.asset);
+    if (!name.startsWith("assets/") || !name.endsWith(".glb")) throw Error("Probe requires a project GLB");
+    const bytes=await readFile(await projectPath(root,name));
+    dependencies?.set(name,bytes);
+    const {NodeIO}=await import("@gltf-transform/core");
+    const doc=await new NodeIO().readBinary(bytes);
+    const scene=doc.getRoot().getDefaultScene()??doc.getRoot().listScenes()[0];
+    if (!scene) throw Error("Missing GLB scene: "+name);
+    scene.traverse(node=>{
+      if (node.getSkin()) throw Error("Skinned probe occluder: "+name);
+      const m=node.getWorldMatrix();
+      for (const primitive of node.getMesh()?.listPrimitives()??[]) {
+        if (primitive.getMode()!==4) throw Error("Probe requires triangles: "+name);
+        const mat=primitive.getMaterial();
+        if (mat && mat.getAlphaMode()!=="OPAQUE") continue;
+        const color=mul(tint,mat?.getBaseColorFactor()??white);
+        const positions=primitive.getAttribute("POSITION"),indices=primitive.getIndices();
+        const vertex=i=>world(matrix(m,positions.getElement(indices?indices.getScalar(i):i,[])));
+        for (let i=0;i<(indices??positions).getCount();i+=3)
+          out.push(triangle(vertex(i),vertex(i+1),vertex(i+2),color));
+      }
+    });
+  } else {
+    if ((entity.shape??"box")!=="box") throw Error("Use boxes or GLB for probe geometry: "+entity.id);
+    for (const i of axes) for (const sign of [-1,1]) {
+      const corner=(a,b)=>{
+        const v=[];v[i]=sign/2;v[(i+1)%3]=a/2;v[(i+2)%3]=b/2;
+        return world(v);
+      };
+      const a=corner(-1,-1),b=corner(1,-1),c=corner(1,1),d=corner(-1,1);
+      out.push(triangle(a,b,c,tint),triangle(a,c,d,tint));
+    }
+  }
+  return out.filter(Boolean);
+}
+
+// Cosine-weighted stratification estimates irradiance divided by pi. Secondary
+// rays sample the outside field at a diffuse hit and test direct light visibility.
+function direction(i,count,sign) {
+  const r=Math.sqrt((i+0.5)/count),angle=i*2.399963229728653;
+  return [r*Math.cos(angle),sign*Math.sqrt(1-r*r),r*Math.sin(angle)];
+}
+function bake(zone,lighting,root) {
+  const {position:p,samples=256}=zone.bake;
+  const outside=lighting.environment.outside;
+  const sun=unit(lighting.direction??[0.35,0.85,0.5]);
+  const sunPower=(lighting.intensity??2.7)*(outside.sun??1);
+  const sky=d=>add(scale(outside.sky,(1+d[1])/2),scale(outside.ground,(1-d[1])/2));
+  function radiance(d,i) {
+    const surface=hit(root,p,d);
+    if (!surface) return sky(d);
+    const {n,color}=surface,origin=add(surface.p,scale(n,epsilon*4));
+    const tangent=unit(cross(n,Math.abs(n[1])<0.95?[0,1,0]:[1,0,0]));
+    const b=cross(n,tangent);
+    const r=direction((i*97)%samples,samples,1);
+    const bounce=add(scale(n,r[1]),add(scale(tangent,r[0]),scale(b,r[2])));
+    let incoming=hit(root,origin,bounce)?zero:sky(bounce);
+    if (dot(n,sun)>0 && !hit(root,origin,sun))
+      incoming=add(incoming,scale(white,sunPower*dot(n,sun)/Math.PI));
+    for (const lamp of lighting.points??[]) {
+      const delta=sub(lamp.position,origin),distance=Math.hypot(...delta);
+      if (distance<epsilon || distance>=lamp.range) continue;
+      const l=scale(delta,1/distance);
+      if (dot(n,l)<=0 || hit(root,origin,l,distance)) continue;
+      const attenuation=(1-(distance/lamp.range)**2)**2/(1+distance**2);
+      incoming=add(incoming,scale(lamp.color,lamp.intensity*dot(n,l)*attenuation));
+    }
+    return mul(incoming,color);
+  }
+  function integrate(sign) {
+    let sum=zero;
+    for (let i=0;i<samples;i++) sum=add(sum,radiance(direction(i,samples,sign),i));
+    return scale(sum,1/samples);
+  }
+  return {sky:integrate(1),ground:integrate(-1),sun:hit(root,p,sun)?0:outside.sun??1,
+    exposure_ev:zone.light.exposure_ev??0};
+}
+
+export async function bakeProbes(root,entry,scene,dependencies) {
+  const zones=scene.lighting?.environment?.zones;
+  if (!zones?.some(z=>z.bake)) return;
+  const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
+  scene.lighting=structuredClone(scene.lighting);
+  for (const zone of scene.lighting.environment.zones) {
+    if (!zone.bake) continue;
+    if (zone.bake.position.some((x,i)=>x<zone.min[i] || x>zone.max[i]))
+      throw Error("Probe position outside its zone");
+    const triangles=[];
+    for (const id of zone.bake.occluders) {
+      if (!entities.has(id)) throw Error("Unknown probe occluder: "+id);
+      if (!cache.has(id)) cache.set(id,await geometry(root,entry,entities.get(id),entities,dependencies));
+      for (const t of cache.get(id)) triangles.push(t);
+    }
+    zone.light=bake(zone,scene.lighting,tree(triangles));
+    delete zone.bake;
+  }
+}

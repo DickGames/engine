@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 engine-core = { path = "../core", default-features = false }
-engine-embedded = { path = "../embedded", features = ["gpu"] }
+engine-embedded = { path = "../embedded", features = ["gpu", "environment"] }
 wgpu = { version = "=26.0.1", features = ["webgl"] }
 glam = { version = "0.27", features = ["serde"] }
 bytemuck = { version = "1.16", features = ["derive"] }

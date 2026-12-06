@@ -183,3 +183,71 @@ route rehearsal and rejection on conflicts, including during transfer to the
 seat. This is a deterministic offline check of discs, not network arbitration
 or skeletal collision detection. It searches placements, without scheduling
 waits or testing arbitrary rotations.
+
+### Check a route in a fresh browser
+
+Build the project first. Run `node tools/cli.mjs route DIR steps.json` or pass
+the same array as `steps` to MCP `game_route`. The existing interactive session
+stays open. Each step sets fresh input and advances the specified number of
+60 Hz ticks. Checks read the resulting game state by exact property path,
+including array indices written as strings. Adapt paths to `game_inspect`.
+
+```json
+[
+  {"ticks":30,"input":{"x":1},"capture":true},
+  {"ticks":1,"checks":[{"path":["tick"],"min":31}]}
+]
+```
+
+Use inclusive numeric bounds or JSON `equals`. A missing property fails even
+when expecting null. Checks run at step boundaries. The first failed checkpoint,
+browser errors, requested screenshots and final frame are reported under
+`captures/route-*/` with the replay and revision status. CLI exits nonzero on
+failure. Check revision status separately before accepting evidence from an
+older export. Replay requires the same export and initial game conditions.
+
+### Edit linked scenes together
+
+Use MCP `scene_batch` or `scene DIR batch JSON`. Supply an `edits` array of
+existing scene or prefab paths, each with its own `expectedRevision` and
+`operations` as in scene_apply. Set top-level `dryRun:true` for the grouped
+diff. All project scenes and prefabs are composed against the proposed files
+under cooperative edit locks. Use the returned checkpoint with scene_undo
+for the group, including restoration of original formatting.
+
+Writes replace individual files. Readers outside the locks can see intermediate
+versions. Ordinary write failures trigger rollback. After a process crash,
+check for abandoned .edit-lock directories and the saved group record under
+.engine-cache/undo before recovery. Undo refuses to overwrite unrelated edits.
+
+### Inspect route timing
+
+Rebuild the export to enable timeline.json in route reports. Interactive hosts
+can pass trace:true or open ?trace=1 and call engine.traceReport(). Times are
+milliseconds. The ring keeps the last 4096 completed spans plus the longest
+observed main-thread span. Network waits overlap main work. Render submission
+measures CPU time. WebGL2 timer queries report asynchronous GPU durations when supported. Other GPU times remain unknown. The final model list gives tracked
+buffer and texture bytes once per model, current entity references and explicit
+pins. Resource numbers are session-local. This covers only instrumented stages.
+
+### Scene compilation cache
+
+Build results include a compilation entry for each exported scene with its
+transitive scene dependencies and a reuse flag. The local .engine-cache/scenes
+cache skips flattening unchanged scene graphs. Changes to shared schemas or
+compiler sources invalidate all entries. Model cooking, copying export files
+and validating the Rust constructor remain separate steps.
+
+### District routes and memory
+
+See [districts](../docs/districts.md). A route step may enter a district before
+advancing and may select an entity by ID before resolving a check path.
+Pass an optional JSON options object after the route file (or top-level MCP
+arguments) for renderer, width, height and trace. Use trace=false for a control
+run. The report records browser, canvas size and backend. memory.json records
+tracked model bytes and references before movement and at step boundaries.
+Unowned models are investigation candidates. Cache retention can be intentional.
+Worker hosts may pass a timeline as the fifth pageWorker argument and frame,
+tick and resource metadata as the third prepare argument.
+
+Route screenshots hide overlays by default. Set includeUI:true on a step to inspect the HUD or pause menu. Standalone game_capture keeps the interface visible.

@@ -18,6 +18,7 @@ mod web {
         render: Renderer,
         surface: wgpu::Surface<'static>,
         presentation: crate::frame_delta::Presentation,
+        inspection_camera: Option<engine_render::Camera>,
     }
     #[wasm_bindgen]
     impl Viewer {
@@ -43,7 +44,7 @@ mod web {
                 .await
                 .map_err(|e| JsValue::from_str(&e))?;
             render.configure(&surface);
-            Ok(Self { render, surface, presentation: Default::default() })
+            Ok(Self { render, surface, presentation: Default::default(), inspection_camera: None })
         }
         pub fn resize(&mut self, w: u32, h: u32) {
             self.render.resize(w, h);
@@ -78,6 +79,13 @@ mod web {
         pub fn apply_delta(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
             self.presentation.apply(bytes).map_err(|e| JsValue::from_str(&e))
         }
+        /// A diagnostic viewpoint never changes game state or saved cameras.
+        pub fn inspection_camera(&mut self, json: Option<String>) -> Result<(), JsValue> {
+            self.inspection_camera = json.map(|s| serde_json::from_str(&s))
+                .transpose().map_err(|e| JsValue::from_str(&e.to_string()))?;
+            self.render.reset_exposure();
+            Ok(())
+        }
         pub fn render_current(&mut self, indices: &[u32], assets: Vec<String>, time: f32) -> Result<(), JsValue> {
             let frame = &mut self.presentation.frame;
             if indices.len() != assets.len() || indices.iter().any(|&i| i as usize >= frame.entities.len()) {
@@ -88,7 +96,14 @@ mod web {
                 e.visible = !asset.is_empty();
                 e.asset = Some(asset);
             }
-            self.render.render_surface(&self.surface, frame, time).map_err(|e| JsValue::from_str(&e))
+            if let Some(camera) = &mut self.inspection_camera {
+                std::mem::swap(&mut frame.camera, camera);
+            }
+            let result = self.render.render_surface(&self.surface, frame, time);
+            if let Some(camera) = &mut self.inspection_camera {
+                std::mem::swap(&mut frame.camera, camera);
+            }
+            result.map_err(|e| JsValue::from_str(&e))
         }
         /// Supply the current physics snapshot, or an empty slice to hide the overlay.
         pub fn set_physics_debug(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
@@ -96,6 +111,13 @@ mod web {
                 Some(rmp_serde::from_slice(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?)
             };
             self.render.set_physics_debug(snapshot.as_ref()).map_err(|e| JsValue::from_str(&e))
+        }
+        pub fn set_crowd(&mut self, actors_json:&str, near:f32, far:f32, hysteresis:f32,
+            middle_hz:f32, far_hz:f32, far_shadows:bool) -> Result<(),JsValue> {
+            let actors=serde_json::from_str(actors_json).map_err(|e|JsValue::from_str(&e.to_string()))?;
+            self.render.set_crowd(actors,engine_render::PoseProfile {
+                near,far,hysteresis,middle_hz,far_hz,far_shadows,
+            }).map_err(|e|JsValue::from_str(&e))
         }
         pub fn set_incremental_uploads(&mut self, enabled: bool) {
             self.render.set_incremental_uploads(enabled);

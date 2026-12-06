@@ -1,0 +1,60 @@
+// node qa/crowd-bench.mjs DIST OUTPUT_DIR [webgl2|webgpu] [frames]
+import {createRequire} from "node:module";
+import {mkdir,writeFile,readFile} from "node:fs/promises";
+import {join,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {createHash} from "node:crypto";
+import {serveRoots} from "./http.mjs";
+import {populations,policies} from "./crowd-runner.mjs";
+const {chromium}=createRequire(new URL("../tools/package.json",import.meta.url))("playwright-core");
+const [dist,out,backend="webgl2",rawFrames="240"]=process.argv.slice(2);
+if (!dist || !out) throw Error("Pass built viewer directory and output directory");
+const frames=Number(rawFrames),qa=fileURLToPath(new URL("./",import.meta.url));
+const assets=resolve(qa,"../examples/switchpost/assets");
+const hash=async path=>createHash("sha256").update(await readFile(path)).digest("hex");
+const inputs={viewer:await hash(join(dist,"game_viewer_bg.wasm")),model:await hash(join(assets,"surveyor.glb")),
+  runner:await hash(join(qa,"crowd-runner.mjs"))};
+await mkdir(out,{recursive:true});
+const site=await serveRoots({pkg:resolve(dist),assets},undefined,async(_,res,url)=>{
+  if(url.pathname==="/runner.mjs"){
+    res.setHeader("Content-Type","text/javascript");res.end(await readFile(join(qa,"crowd-runner.mjs")));return true;
+  }
+  if(url.pathname!=="/")return false;
+  res.setHeader("Content-Type","text/html");
+  res.end('<style>body{margin:0}</style><canvas width="960" height="540"></canvas>');return true;
+});
+let browser;
+const results=[];
+try {
+  browser=await chromium.launch({executablePath:process.env.CHROME_PATH ||
+    (process.platform==="darwin"?"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome":undefined),
+    headless:true,ignoreDefaultArgs:["--enable-unsafe-swiftshader"]});
+  for(const [index,count] of populations.entries()) {
+    for(const policy of index%2 ? [...policies].reverse() : policies) {
+      const name=[backend,count,policy].join("-");
+      const page=await browser.newPage({viewport:{width:960,height:540}});
+      const errors=[];
+      page.on("pageerror",e=>errors.push(e.message));
+      try {
+        await page.goto("http://127.0.0.1:"+site.port+"/");
+        const report=await page.evaluate(async options=>{
+          const {runCrowd}=await import("/runner.mjs");
+          return runCrowd(document.querySelector("canvas"),options);
+        },{count,policy,frames,backend});
+        await page.screenshot({path:join(out,name+".png")});
+        if(report.hidden || errors.length) throw Error("Invalid run: "+JSON.stringify({hidden:report.hidden,errors}));
+        await writeFile(join(out,name+".json"),JSON.stringify({...report,inputs})+"\n");
+        results.push({name,backend:report.backend,interval:report.interval,submit:report.submit});
+      } catch(error) {
+        results.push({name,error:error.message,errors});
+        process.exitCode=1;
+      } finally {
+        await page.close();
+        await writeFile(join(out,backend+"-summary.json"),JSON.stringify({inputs,results},null,2)+"\n");
+      }
+    }
+  }
+} finally {
+  await browser?.close();
+  site.server.close();
+}

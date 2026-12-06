@@ -1,5 +1,5 @@
 import { createAdaptiveProfile } from "./adaptive-profile.mjs";
-import { createDiagnostics } from "./diagnostics.js";
+import { createDiagnostics, createTimeline, gpuTimer } from "./diagnostics.js";
 import { decode } from "./msgpack/decode.mjs";
 import initViewer, { Viewer } from "./game_viewer.js";
 import { openSaveSlots, relativeScene, sceneFromSave } from "./save-slots.js";
@@ -125,6 +125,15 @@ export async function startGame(canvas, sceneURL, options = {}) {
     assetInstalls = 0,
     assetEvictions = 0,
     lowInstances = 0;
+  const timeline = options.trace || new URLSearchParams(location.search).get("trace")==="1"
+    ? createTimeline() : null;
+  let gpu;
+  let traceFrame=0, traceRequest=0;
+  const resourceIds=new Map();
+  function resourceId(href) {
+    if (!resourceIds.has(href)) resourceIds.set(href,resourceIds.size+1);
+    return resourceIds.get(href);
+  }
   let decodedHighWater = 0;
   async function ensureAsset(path, address = sceneAddress) {
     if (stopped) throw Error("Game is closed");
@@ -132,8 +141,12 @@ export async function startGame(canvas, sceneURL, options = {}) {
     if (!loaded.has(href)) {
       const controller = new AbortController();
       requests.set(href, controller);
+      const context=timeline && {request:++traceRequest,resource:resourceId(href)};
+      const queued=timeline?.begin("asset.queue",{...context,lane:"wait"});
       const task = loadQueue.then(async () => {
+        queued?.();
         if (controller.signal.aborted) return;
+        const received=timeline?.begin("asset.fetch",{...context,lane:"wait"});
         const response = await fetch(href, { signal: controller.signal });
         if (!response.ok)
           throw Error("Asset " + path + " (" + response.status + ")");
@@ -154,6 +167,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
           }
           chunks.push(value);
         }
+        received?.();
+        const copied=timeline?.begin("asset.copy",context);
         const data = new Uint8Array(length);
         let at = 0;
         for (const bytes of chunks) {
@@ -161,8 +176,10 @@ export async function startGame(canvas, sceneURL, options = {}) {
           at += bytes.length;
         }
         chunks.length = 0;
+        copied?.();
         if (!stopped && loaded.get(href) === task) {
-          viewer.install_glb(href, data);
+          const installedSpan=timeline?.begin("asset.install",context);
+          try { viewer.install_glb(href, data); } finally { installedSpan?.(); }
           assetInstalls++;
           installed.add(href);
           decodedHighWater = Math.max(decodedHighWater, length);
@@ -239,7 +256,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const refs = new Set();
     for (const entity of frame.entities) {
       if (!entity.visible || !entity.asset) continue;
-      const state = selection(entity, frame.camera, address, states);
+      const state = selection(entity, inspectionCamera ?? frame.camera, address, states);
       refs.add(state.desired);
       try {
         await ensureAsset(state.desired);
@@ -280,17 +297,39 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const text = slots.read(slot);
     return installScene(sceneFromSave(text, saveKey, gameRoot), text);
   }
-  function changeScene(path) {
-    return installScene(new URL(path, sceneAddress));
+  let inspectionCamera=null;
+  let districtManifest,logicalScene=sceneAddress;
+  let districtRequest=0;
+  async function changeDistrict(id) {
+    const request=++districtRequest;
+    const base=new URL("districts/manifest.json",gameRoot);
+    const {validateDistricts,fetchDistrictResource}=await import(new URL("districts/districts.mjs",gameRoot));
+    if (!districtManifest) districtManifest=validateDistricts(await (await checked(base)).json());
+    const district=districtManifest.districts.find(d=>d.id===(id ?? districtManifest.start));
+    if (!district) throw Error("Unknown district");
+    // Standard games construct physics directly from the compiled scene.
+    // External collision pages require an embedded host with an activation hook.
+    if (district.required.some(key=>key!==district.scene))
+      throw Error("External support pages require districtStream activation");
+    const key=district.scene;
+    const bytes=await fetchDistrictResource(base,key,undefined,districtManifest.resources[key].bytes);
+    if (request!==districtRequest || stopped) throw Error("District change superseded");
+    const logicalURL=new URL(district.source,gameRoot);
+    relativeScene(logicalURL,gameRoot);
+    return installScene(new URL("objects/"+key,base),undefined,new TextDecoder().decode(bytes),logicalURL);
   }
-  async function installScene(nextURL, saved) {
+  function changeScene(path) {
+    return installScene(new URL(path, logicalScene));
+  }
+  async function installScene(nextURL, saved, verifiedSource, logicalURL=nextURL) {
+    districtRequest++;
     if (changing || stopped) throw Error("Scene change unavailable");
     changing = true;
     const serial = ++generation;
     let nextGame;
     const before = new Set(loaded.keys());
     try {
-      const nextSource = await (await checked(nextURL)).text();
+      const nextSource = verifiedSource ?? await (await checked(nextURL)).text();
       nextGame = saved === undefined ? new gameModule.Game(nextSource)
         : gameModule.Game.fromSave(nextSource, saveKey, saved);
       const nextSelections = new Map();
@@ -322,6 +361,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       audio.stop();
       game.free();
       game = nextGame;
+      logicalScene=logicalURL;
       nextGame = null;
       pinned.clear();
       evictExcept(refs);
@@ -347,7 +387,9 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const packet = source.frame_delta(interpolate && !debugEnabled, reset);
     const applyStart = frameCpu && performance.now();
     if (frameCpu) frameCpu.deltaEncode = applyStart - encodeStart;
+    const decoded=timeline?.begin("frame.decode",{frame:traceFrame,tick:frame?.tick});
     const delta = decode(packet);
+    decoded?.();
     if (!delta.reset && delta.sequence !== sequence + 1) {
       return synchronize(source, interpolate, true);
     }
@@ -390,13 +432,18 @@ export async function startGame(canvas, sceneURL, options = {}) {
   function draw(interpolate = false, simulationMs = 0) {
     if (frameCpu) frameCpu.simulation = simulationMs;
     synchronize(game, interpolate, false);
+    const context=timeline && {frame:traceFrame,tick:frame?.tick};
+    const presented=timeline?.begin("render.submit",context);
     const presentStart = frameCpu && performance.now();
-    present();
+    const endGpu=gpu?.begin(context);
+    try { present(); } finally { endGpu?.(); presented?.(); }
+    const updated=timeline?.begin("audio.ui",context);
     const uiStart = frameCpu && performance.now();
     if (frameCpu) frameCpu.present = uiStart - presentStart;
     audio.update(frame);
     ui?.update(frame);
     options.onFrame?.(structuredClone(frame));
+    updated?.();
     if (frameCpu) frameCpu.ui = performance.now() - uiStart;
     return frame;
   }
@@ -416,7 +463,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       visible.add(entity.id);
       const state = selection(
         entity,
-        frame.camera,
+        inspectionCamera ?? frame.camera,
         sceneAddress,
         selections,
       );
@@ -482,8 +529,11 @@ export async function startGame(canvas, sceneURL, options = {}) {
   function step(dt, input = {}, interpolate = false) {
     if (stopped) throw new Error("Game is closed");
     if (changing) return frame;
+    const context=timeline && {frame:++traceFrame,tick:frame?.tick};
+    const simulated=timeline?.begin("simulation",context);
     const simulationStart = frameCpu && performance.now();
     game.step_input(dt, input.x ?? 0, input.z ?? 0, !!input.interact, !!input.restart);
+    simulated?.();
     draw(interpolate, frameCpu ? performance.now() - simulationStart : 0);
     for (const event of frame.game_events || []) {
       if (event.kind === "save_game") {
@@ -558,6 +608,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     requests.clear();
     audio.dispose();
     ui?.dispose();
+    gpu?.dispose();
     viewer?.free();
     game.free();
     loaded.clear();
@@ -579,7 +630,10 @@ export async function startGame(canvas, sceneURL, options = {}) {
         canvas = next;
       }
     }
-    viewer ||= await Viewer.create(canvas, true);
+    if (!viewer) {
+      viewer = await Viewer.create(canvas, true);
+      if (timeline) gpu=gpuTimer(canvas.getContext("webgl2"));
+    }
     viewer.set_incremental_uploads(options.incrementalUploads !== false);
     resize();
     synchronize(game, false, true);
@@ -620,6 +674,29 @@ export async function startGame(canvas, sceneURL, options = {}) {
     return {
       step: (dt, input, interpolate) => structuredClone(step(dt, input, interpolate)),
       changeScene,
+      changeDistrict,
+      async inspectCamera(camera) {
+        if (changing || stopped) throw Error("Camera unavailable");
+        const next=camera==null ? null : structuredClone(camera);
+        if (next) {
+          next.fov ??= 50;
+          if (![next.eye,next.target].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) ||
+              next.eye.every((v,i)=>v===next.target[i]) || !(Number.isFinite(next.fov)&&next.fov>=1&&next.fov<179))
+            throw Error("Invalid inspection camera");
+        }
+        const previous=inspectionCamera;
+        inspectionCamera=next;
+        try {
+          await preload(frame,sceneAddress,new Map());
+          viewer.inspection_camera(next ? JSON.stringify(next) : undefined);
+          present();
+        } catch (error) {
+          inspectionCamera=previous;
+          viewer.inspection_camera(previous ? JSON.stringify(previous) : undefined);
+          present();
+          throw error;
+        }
+      },
       setPhysicsDebug,
       physicsDebug: () => debugPacket ? decode(debugPacket) : null,
       setMuted: value => audio.setMuted(value),
@@ -632,6 +709,9 @@ export async function startGame(canvas, sceneURL, options = {}) {
         lodMode = checkedLodMode(mode);
         present();
       },
+      setCrowd(actors, {near=6,far=18,hysteresis=0.1,middleHz=24,farHz=10,farShadows=false}={}) {
+        viewer.set_crowd(JSON.stringify(actors),near,far,hysteresis,middleHz,farHz,farShadows);
+      },
       setIncrementalUploads(enabled) {
         viewer.set_incremental_uploads(enabled);
       },
@@ -641,6 +721,33 @@ export async function startGame(canvas, sceneURL, options = {}) {
       deleteSave: (slot = "quick") => slots.remove(slot),
       command: (name) => game.command(name),
       state: () => decode(game.frame_bytes(false)),
+      traceReport: (memoryOnly=false) => {
+        if (!timeline) return null;
+        const {models,instanceCacheCpuCapacityBytes}=JSON.parse(viewer.resource_stats());
+        const owners=new Map();
+        for (const [id,state] of selections) {
+          for (const href of new Set([state.rendered,state.desired])) {
+            if (!href) continue;
+            if (!owners.has(href)) owners.set(href,[]);
+            owners.get(href).push(id);
+          }
+        }
+        for (const entity of frame.entities) {
+          if (entity.asset || !entity.visible) continue;
+          const key=entity.shape ?? "box";
+          if (!owners.has(key)) owners.set(key,[]);
+          owners.get(key).push(entity.id);
+        }
+        // Never export request URLs (they can contain signed query strings).
+        const assets=Object.entries(models).map(([href,bytes])=>({
+          resource:resourceId(href),builtin:["box","sphere"].includes(href)?href:null,pinned:pinned.has(href),owners:owners.get(href) ?? [],
+          ...bytes,knownBytes:bytes.vertexBytes+bytes.indexBytes+bytes.materialTextureBytes,
+        })).sort((a,b)=>b.knownBytes-a.knownBytes);
+        const memory={assets,instanceCacheCpuCapacityBytes};
+        if (memoryOnly) return memory;
+        const gpuTiming=gpu?.report() ?? null;
+        return {...timeline.report(),...memory,gpuTiming,gpuMs:gpuTiming?.samples.at(-1)?.ms ?? null};
+      },
       resourceStats: () => JSON.parse(viewer.resource_stats()),
       stats: () => {
         const data = viewer.stats?.();

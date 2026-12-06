@@ -1,0 +1,114 @@
+import { isDeepStrictEqual } from "node:util";
+import { randomUUID } from "node:crypto";
+import { normalizeInput, preview } from "./preview.mjs";
+import { atomicWrite, projectPath } from "./files.mjs";
+import { builtRevision, revisionStatus } from "./revisions.mjs";
+
+function validate(steps) {
+  if (!Array.isArray(steps) || !steps.length || steps.length > 512) throw Error("Expected 1..512 route steps");
+  for (const s of steps) {
+    if (!Number.isInteger(s.ticks) || s.ticks < 1 || s.ticks > 3600 ||
+        Object.keys(s).some(k=>!["ticks","input","checks","capture","district","camera","includeUI"].includes(k)) ||
+        (s.district !== undefined && (typeof s.district!=="string" || !s.district.length)) ||
+        (s.includeUI !== undefined && typeof s.includeUI!=="boolean") ||
+        (s.capture !== undefined && typeof s.capture !== "boolean") ||
+        (s.checks !== undefined && !Array.isArray(s.checks))) throw Error("Invalid route step");
+    if (s.camera!=null) {
+      const {eye,target,fov=50}=s.camera;
+      if (![eye,target].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)) ||
+          eye.every((v,i)=>v===target[i]) || !Number.isFinite(fov) || fov<1 || fov>=179)
+        throw Error("Invalid route camera");
+    }
+    normalizeInput(s.input);
+    for (const c of s.checks ?? []) {
+      if (!Array.isArray(c.path) || !c.path.length || !c.path.every(k=>typeof k==="string" && k.length) ||
+          Object.keys(c).some(k=>!["path","entity","equals","min","max"].includes(k)) ||
+          ("entity" in c && (typeof c.entity!=="string" || !c.entity.length)) ||
+          ("equals" in c ? "min" in c || "max" in c :
+            (!("min" in c || "max" in c) || ("min" in c && !Number.isFinite(c.min)) ||
+             ("max" in c && !Number.isFinite(c.max)) || c.min>c.max))) throw Error("Invalid route check");
+    }
+  }
+}
+
+export async function inspectRoute(session, steps, save, checkpoint) {
+  validate(steps);
+  const frames=[];
+  let tick=0;
+  for (const [index,s] of steps.entries()) {
+    session.input(s.input ?? {});
+    let state,failure=null;
+    try {
+      if (s.district) await session.changeDistrict(s.district);
+      if ("camera" in s) await session.inspectCamera(s.camera);
+      state=await session.step(s.ticks);
+      tick+=s.ticks;
+      if (session.errors.length) failure={errors:session.errors.slice(0,5)};
+    } catch (error) {
+      failure={error:error.message,lastCompletedTick:tick};
+    }
+    await checkpoint?.({index,tick});
+    for (const check of s.checks ?? []) {
+      if (failure) break;
+      let actual=check.entity ? state.entities?.find(e=>e.id===check.entity) : state;
+      for (const key of check.path) {
+        actual=actual && typeof actual==="object" && Object.hasOwn(actual,key) ? actual[key] : undefined;
+      }
+      const ok="equals" in check ? isDeepStrictEqual(actual,check.equals) :
+        Number.isFinite(actual) && actual >= (check.min ?? -Infinity) && actual <= (check.max ?? Infinity);
+      if (!ok) failure={check,actual,missing:actual===undefined};
+    }
+    if (failure || s.capture || index===steps.length-1)
+      frames.push({index,tick,path:await save(index,await session.capture(s.includeUI ?? false))});
+    if (failure) return {passed:false,index,tick,failure,frames};
+  }
+  return {passed:true,tick,frames};
+}
+
+export async function runRoute(root,steps,options={}) {
+  validate(steps);
+  const dir="captures/route-"+randomUUID();
+  async function save(name,data) {
+    const path=dir+"/"+name;
+    await atomicWrite(await projectPath(root,path),data);
+    return path;
+  }
+  const running=await builtRevision(root);
+  const {renderer,width,height,trace=true}=options;
+  const session=await preview(root,{renderer,width,height,trace});
+  try {
+    const replay=await save("steps.json",JSON.stringify(steps));
+    const samples=[];
+    const sample=async point=>{
+      const memory=await session.memory();
+      if (memory) samples.push({...point,...memory});
+    };
+    await sample({index:-1,tick:0});
+    const result=await inspectRoute(session,steps,(i,png)=>save(i+".png",png),sample);
+    const memory=samples.length ? {
+      path:await save("memory.json",JSON.stringify(samples)),
+      ...compareMemory(samples[0],samples.at(-1)),
+    } : null;
+    const trace=await session.traceReport();
+    const timing=trace ? {path:await save("timeline.json",JSON.stringify(trace)),
+      longestMainSpan:trace.longestMainSpan,dropped:trace.dropped,gpuSamples:trace.gpuTiming?.samples.length ?? null} : null;
+    const environment=await session.environment();
+    const report={...result,replay,environment,options:{renderer,width,height,trace},timing,memory,revision:await revisionStatus(root,running)};
+    return {...report,report:await save("report.json",JSON.stringify(report))};
+  } finally { await session.stop(); }
+}
+
+// Compare checkpoints from one session only. An unreferenced model may be
+// deliberately cached. Report candidates without labelling them as leaks.
+export function compareMemory(before,after) {
+  const total=s=>s.assets.reduce((sum,a)=>sum+a.knownBytes,0);
+  const initial=new Set(before.assets.map(a=>a.resource));
+  const remaining=after.assets.filter(a=>!initial.has(a.resource));
+  const unowned=after.assets.filter(a=>!a.builtin && !a.pinned && !a.owners.length);
+  return {
+    modelBytes:total(after),modelDelta:total(after)-total(before),
+    instanceCacheDelta:after.instanceCacheCpuCapacityBytes-before.instanceCacheCpuCapacityBytes,
+    addedCount:remaining.length,largestAdded:remaining.slice(0,5),
+    unownedCount:unowned.length,largestUnowned:unowned.slice(0,5),
+  };
+}
