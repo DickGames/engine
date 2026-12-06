@@ -29,6 +29,13 @@ const incidentLight = fields({
   exposure_ev:{type:"number",minimum:-12,maximum:12},
 },["sky","ground"]);
 const length = { type: "number", exclusiveMinimum: 0 };
+const planarMap=fields({
+          origin:vec3,axis:{enum:["x","y","z","-x","-y","-z"]},
+          size:vector(2,length),thickness:length,resolution:{type:"integer",minimum:2,maximum:16},
+          bake:fields({occluders:{type:"array",uniqueItems:true,items:str},
+            samples:{type:"integer",minimum:16,maximum:1024}},["occluders"]),
+          pixels:{type:"array",maxItems:256,items:vector(3,strength)}
+        },["origin","axis","size","thickness","resolution"]);
 const navigationRows = {
   type: "array", minItems: 1,
   items: { type: "array", minItems: 1, items: { type: ["number", "null"] } },
@@ -81,13 +88,8 @@ export const sceneSchema = fields(
     lighting: fields({
       environment:fields({
         outside:incidentLight,
-        lightmap:fields({
-          origin:vec3,axis:{enum:["x","y","z","-x","-y","-z"]},
-          size:vector(2,length),thickness:length,resolution:{type:"integer",minimum:2,maximum:16},
-          bake:fields({occluders:{type:"array",uniqueItems:true,items:str},
-            samples:{type:"integer",minimum:16,maximum:1024}},["occluders"]),
-          pixels:{type:"array",maxItems:256,items:vector(3,strength)}
-        },["origin","axis","size","thickness","resolution"]),
+        lightmap:planarMap,
+        lightmaps:{type:"array",maxItems:8,items:planarMap},
         adaptation_seconds:strength,
         contacts:{type:"array",maxItems:8,items:fields({
           entity:{type:"string",minLength:1},offset:vec3,
@@ -314,6 +316,9 @@ function validateNavigation(navigation, entities) {
 export async function validateScene(root, scene) {
   const { prefab_library, ...level } = scene;
   validateLayout(level);
+  const env=level.lighting?.environment;
+  if(env?.lightmap && env.lightmaps?.length)throw Error("Choose lightmap or lightmaps");
+  if(env?.lightmaps?.reduce((n,m)=>n+m.resolution**2,0)>768)throw Error("Lightmaps exceed 768 texels");
   for (const [index,zone] of (level.lighting?.environment?.zones ?? []).entries()) {
     if (zone.min.some((v,i)=>v>=zone.max[i])) throw Error("Invalid light zone bounds: "+index);
   }

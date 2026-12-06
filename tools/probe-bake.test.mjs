@@ -83,3 +83,24 @@ test("planar irradiance tracks orientation, spatial occlusion and cache invalida
   await save();
   await assert.rejects(build(),/complete pixels/);
 });
+
+test("multiple projections share geometry, retain order and enforce the combined budget",async t=>{
+  const {root,scene,save}=await fixture(t);
+  const env=scene.lighting.environment;
+  delete env.zones;
+  scene.entities.push({id:"roof",position:[0,1,0],scale:[200,.1,200],color:[0,0,0,1]});
+  const floor={origin:[0,0,0],axis:"y",size:[1,1],thickness:.1,resolution:2,
+    bake:{samples:16,occluders:["roof"]}};
+  env.lightmaps=[floor,{...floor,axis:"-y",resolution:3}];
+  await save();
+  const [a,b]=(await composeScene(root)).lighting.environment.lightmaps;
+  assert.deepEqual(a.pixels,Array(4).fill([0,0,0]));
+  assert.deepEqual(b.pixels,Array(9).fill([1,1,1]));
+  env.lightmap=floor;
+  await save();
+  await assert.rejects(composeScene(root),/Choose lightmap/);
+  delete env.lightmap;
+  env.lightmaps=Array(4).fill({...floor,resolution:16});
+  await save();
+  await assert.rejects(composeScene(root),/768 texels/);
+});

@@ -47,6 +47,14 @@ if(process.argv.includes("--lightmap")){
   scene.lighting.environment.lightmap={origin:[-2.89,.04,-4.39],axis:"y",
     size:[5.78,4.88],thickness:.08,resolution:16,bake:{occluders,samples:256}};
 }
+if(process.argv.includes("--lightmaps")){
+  const bake={occluders,samples:256},thickness=.08,resolution=16;
+  scene.lighting.environment.lightmaps=[
+    {origin:[-2.89,.04,-4.39],axis:"y",size:[5.78,4.88],thickness,resolution,bake},
+    {origin:[-2.89,.04,-4.4],axis:"z",size:[5.78,3.05],thickness,resolution,bake},
+    {origin:[-2.9,.04,-4.39],axis:"x",size:[3.05,4.88],thickness,resolution,bake}
+  ];
+}
 const seat={version:1,entities:[
   {id:"seat",position:[0,0.23,0],scale:[0.45,0.46,0.45],color:[...teal,1],
    components:{actions:{sit:{approach:[-1,0.5,0],reach:0.8,

@@ -80,33 +80,36 @@ impl Lighting {
         data
     }
 }
-// Two vec4 headers followed by a row-major RGB grid padded to vec4.
-pub const LIGHTMAP_BYTES: u64 = 16 * (2 + 16 * 16);
-pub fn lightmap_data(
-    map: Option<&engine_embedded::environment::PlanarLightmap>,
-) -> Result<Vec<[f32; 4]>, String> {
-    let Some(m) = map else {
-        return Ok(vec![[0.; 4]]);
-    };
-    m.validate()?;
-    let [x, y, z] = m.origin;
-    let axis = match m.axis.as_str() {
-        "x" => 1.,
-        "y" => 2.,
-        "z" => 3.,
-        "-x" => -1.,
-        "-y" => -2.,
-        _ => -3.,
-    };
-    let mut data = vec![
-        [x, y, z, m.resolution as f32],
-        [m.size[0], m.size[1], m.thickness, axis],
-    ];
-    data.extend(m.pixels.iter().map(|&[r, g, b]| [r, g, b, 0.]));
+use engine_embedded::environment::{PlanarLightmap, MAX_MAPS, MAX_TEXELS};
+// One count, three vec4s per projection and a shared row-major RGB pool.
+pub const LIGHTMAP_BYTES: u64 = 16 * (1 + 3 * MAX_MAPS + MAX_TEXELS) as u64;
+pub fn lightmap_data(maps: &[PlanarLightmap]) -> Result<Vec<[f32; 4]>, String> {
+    if maps.len() > MAX_MAPS || maps.iter().map(|m| m.pixels.len()).sum::<usize>() > MAX_TEXELS {
+        return Err("Planar lightmap budget exceeded".into());
+    }
+    let mut data = vec![[0.; 4]; 1 + 3 * MAX_MAPS];
+    data[0][0] = maps.len() as f32;
+    for (i, m) in maps.iter().enumerate() {
+        m.validate()?;
+        let [x, y, z] = m.origin;
+        let axis = match m.axis.as_str() {
+            "x" => 1.,
+            "y" => 2.,
+            "z" => 3.,
+            "-x" => -1.,
+            "-y" => -2.,
+            _ => -3.,
+        };
+        data[1 + 3 * i] = [x, y, z, m.resolution as f32];
+        data[2 + 3 * i] = [m.size[0], m.size[1], m.thickness, axis];
+        data[3 + 3 * i][0] = (data.len() - 1 - 3 * MAX_MAPS) as f32;
+        data.extend(m.pixels.iter().map(|&[r, g, b]| [r, g, b, 0.]));
+    }
     Ok(data)
 }
 pub const SCENE_BYTES: u64 = 304 + 4 * engine_embedded::environment::UNIFORM_FLOATS as u64;
 pub struct Shadow {
+    pub lightmaps: Buffer,
     pub layout: BindGroupLayout,
     pub view: TextureView,
     pub bind: BindGroup,
@@ -142,6 +145,7 @@ impl Shadow {
                     ty: BindingType::Sampler(SamplerBindingType::Comparison),
                     count: None,
                 },
+                super::block(2, ShaderStages::FRAGMENT),
             ],
         });
         let pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -180,7 +184,7 @@ impl Shadow {
             multiview: None,
             cache: None,
         });
-        let ub = uniform(device, "Shadow scene", SCENE_BYTES + LIGHTMAP_BYTES);
+        let ub = uniform(device, "Shadow scene", SCENE_BYTES);
         let group = bind_block(device, camera, &ub);
         let sampler = device.create_sampler(&SamplerDescriptor {
             compare: Some(CompareFunction::LessEqual),
@@ -188,11 +192,13 @@ impl Shadow {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let (view, bind) = Self::target(device, &layout, &sampler, 1);
+        let lightmaps = uniform(device, "Planar lightmaps", LIGHTMAP_BYTES);
+        let (view, bind) = Self::target(device, &layout, &sampler, &lightmaps, 1);
         Self {
             layout,
             view,
             bind,
+            lightmaps,
             globals: (ub, group),
             pipeline,
             enabled: false,
@@ -203,6 +209,7 @@ impl Shadow {
         device: &Device,
         layout: &BindGroupLayout,
         sampler: &Sampler,
+        lightmaps: &Buffer,
         side: u32,
     ) -> (TextureView, BindGroup) {
         let view = device
@@ -233,6 +240,10 @@ impl Shadow {
                     binding: 1,
                     resource: BindingResource::Sampler(sampler),
                 },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: lightmaps.as_entire_binding(),
+                },
             ],
         });
         (view, bind)
@@ -243,6 +254,7 @@ impl Shadow {
                 device,
                 &self.layout,
                 &self.sampler,
+                &self.lightmaps,
                 if enabled { 1024 } else { 1 },
             );
             self.enabled = enabled;
@@ -282,4 +294,27 @@ mod environment_tests {
         let i = engine_embedded::environment::CONTACT_OFFSET;
         assert_eq!(data[i..i + 6], [2., 0., 3., 0.4, 0.1, 0.5]);
     }
+}
+
+#[test]
+fn projections_pack_mixed_sizes_without_crossing_the_webgl_uniform_limit() {
+    let map = |resolution: u32, axis: &str, value: f32| PlanarLightmap {
+        origin: [0.; 3],
+        axis: axis.into(),
+        size: [2., 3.],
+        thickness: 0.1,
+        resolution,
+        pixels: vec![[value; 3]; (resolution * resolution) as usize],
+    };
+    let data = lightmap_data(&[map(2, "y", 1.), map(3, "-z", 2.)]).unwrap();
+    assert_eq!(data[0][0], 2.);
+    assert_eq!(data[5][3], -3.);
+    assert_eq!(data[6][0], 4.);
+    let start = 1 + 3 * MAX_MAPS;
+    assert_eq!(data[start + 3][0], 1.);
+    assert_eq!(data[start + 4][0], 2.);
+    assert_eq!(data.len(), start + 13);
+    assert!(LIGHTMAP_BYTES <= 16384);
+    assert!(lightmap_data(&vec![map(16, "x", 0.); 4]).is_err());
+    assert!(lightmap_data(&vec![map(2, "x", 0.); 9]).is_err());
 }

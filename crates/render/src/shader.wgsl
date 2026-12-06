@@ -1,6 +1,7 @@
 struct PointLamp {pos:vec4<f32>, power:vec4<f32>};
-struct PlanarMap { origin_count:vec4<f32>, extent_axis:vec4<f32>, pixels:array<vec4<f32>,256> };
-struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>,points:array<PointLamp,4>,environment:EnvironmentLight, baked:PlanarMap };
+struct Projection { origin_count:vec4<f32>, extent_axis:vec4<f32>, start:vec4<f32> };
+struct PlanarMap { counts:vec4<f32>, planes:array<Projection,8>, pixels:array<vec4<f32>,768> };
+struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>,points:array<PointLamp,4>,environment:EnvironmentLight };
 struct Model { model:mat4x4<f32>, normal:mat4x4<f32>, tint:vec4<f32> };
 struct Mat { color:vec4<f32>, params:vec4<f32>, flags:vec4<f32> };
 struct Bones { m:array<mat4x4<f32>,64> };
@@ -14,6 +15,7 @@ struct Bones { m:array<mat4x4<f32>,64> };
 @group(1) @binding(6) var normal_sampler:sampler;
 @group(2) @binding(0) var<uniform> bones:Bones;
 struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) uv:vec2<f32>, @location(3) color:vec4<f32> };
+@group(3) @binding(2) var<uniform> baked:PlanarMap;
 @group(3) @binding(0) var shadowmap:texture_depth_2d;
 @group(3) @binding(1) var shadow_sampler:sampler_comparison;
 @vertex fn vs(@location(0) pos:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) color:vec4<f32>,@location(4) j:vec4<u32>,@location(5) w:vec4<f32>,@location(6) m0:vec4<f32>,@location(7) m1:vec4<f32>,@location(8) m2:vec4<f32>,@location(9) m3:vec4<f32>,@location(10) n0:vec4<f32>,@location(11) n1:vec4<f32>,@location(12) n2:vec4<f32>,@location(13) tint:vec4<f32>)->Out{
@@ -30,11 +32,11 @@ struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @l
 }
 // Replace only the diffuse environment term. Direct lamps, sun, specular
 // response and contacts remain dynamic. UV axes follow world XYZ order.
-fn mapped_diffuse(p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
-    let count=u32(scene.baked.origin_count.w);
+fn project_diffuse(plane:Projection,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
+    let count=u32(plane.origin_count.w);
     if(count<2u){return fallback;}
-    let delta=p-scene.baked.origin_count.xyz;
-    let extent=scene.baked.extent_axis;
+    let delta=p-plane.origin_count.xyz;
+    let extent=plane.extent_axis;
     let axis=u32(abs(extent.w))-1u;
     var uv=delta.xy;
     if(axis==0u){uv=delta.yz;}
@@ -45,11 +47,19 @@ fn mapped_diffuse(p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
     let grid=uv*f32(count-1u);
     let cell=min(vec2<u32>(grid),vec2<u32>(count-2u));
     let t=grid-vec2<f32>(cell);
-    let a=cell.y*count+cell.x;
+    let a=u32(plane.start.x)+cell.y*count+cell.x;
     let b=a+count;
-    let row0=mix(scene.baked.pixels[a].xyz,scene.baked.pixels[a+1u].xyz,t.x);
-    let row1=mix(scene.baked.pixels[b].xyz,scene.baked.pixels[b+1u].xyz,t.x);
+    let row0=mix(baked.pixels[a].xyz,baked.pixels[a+1u].xyz,t.x);
+    let row1=mix(baked.pixels[b].xyz,baked.pixels[b+1u].xyz,t.x);
     return mix(fallback,mix(row0,row1,t.y),weight);
+}
+fn mapped_diffuse(p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
+    var result=fallback;
+    for(var k=0u;k<8u;k+=1u){
+        if(k>=u32(baked.counts.x)){break;}
+        result=project_diffuse(baked.planes[k],p,n,result);
+    }
+    return result;
 }
 @fragment fn fs(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     let base=textureSample(tex,samp,i.uv)*i.color*mat.color;

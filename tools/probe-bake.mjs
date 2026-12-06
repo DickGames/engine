@@ -169,17 +169,22 @@ function bake(zone,lighting,root,normalAxis) {
 
 export async function bakeProbes(root,entry,scene,dependencies) {
   const env=scene.lighting?.environment;
-  if (!env?.lightmap&&!env?.zones?.some(z=>z.bake)) return;
+  if (!env?.lightmap&&!env?.lightmaps?.length&&!env?.zones?.some(z=>z.bake)) return;
   const entities=new Map(scene.entities.map(e=>[e.id,e])),cache=new Map();
   scene.lighting=structuredClone(scene.lighting);
+  const trees=new Map();
   async function geometryTree(ids){
+    const key=JSON.stringify(ids);
+    if(trees.has(key))return trees.get(key);
     const triangles=[];
     for(const id of ids){
       if(!entities.has(id))throw Error("Unknown probe occluder: "+id);
       if(!cache.has(id))cache.set(id,await geometry(root,entry,entities.get(id),entities,dependencies));
       for(const t of cache.get(id))triangles.push(t);
     }
-    return tree(triangles);
+    const result=tree(triangles);
+    trees.set(key,result);
+    return result;
   }
   for (const zone of scene.lighting.environment.zones??[]) {
     if (!zone.bake) continue;
@@ -188,23 +193,24 @@ export async function bakeProbes(root,entry,scene,dependencies) {
     zone.light=bake(zone,scene.lighting,await geometryTree(zone.bake.occluders));
     delete zone.bake;
   }
-  const map=scene.lighting.environment.lightmap;
-  if(!map)return;
-  const n=map.resolution;
-  if(!map.bake){
-    if(map.pixels?.length!==n*n)throw Error("Lightmap requires a recipe or complete pixels");
-    return;
+  const {lightmap,lightmaps=[]}=scene.lighting.environment;
+  for(const map of lightmap?[lightmap]:lightmaps){
+    const n=map.resolution;
+    if(!map.bake){
+      if(map.pixels?.length!==n*n)throw Error("Lightmap requires a recipe or complete pixels");
+      continue;
+    }
+    if(map.pixels)throw Error("Choose lightmap recipe or pixels");
+    const geometryRoot=await geometryTree(map.bake.occluders);
+    const axis="xyz".indexOf(map.axis.at(-1)),uv=axes.filter(i=>i!==axis);
+    map.pixels=[];
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+      const position=[...map.origin];
+      position[axis]+=(map.axis.startsWith("-")?-1:1)*epsilon*8;
+      position[uv[0]]+=map.size[0]*x/(n-1);
+      position[uv[1]]+=map.size[1]*y/(n-1);
+      map.pixels.push(bake({bake:{position,samples:map.bake.samples}},scene.lighting,geometryRoot,map.axis));
+    }
+    delete map.bake;
   }
-  if(map.pixels)throw Error("Choose lightmap recipe or pixels");
-  const geometryRoot=await geometryTree(map.bake.occluders);
-  const axis="xyz".indexOf(map.axis.at(-1)),uv=axes.filter(i=>i!==axis);
-  map.pixels=[];
-  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-    const position=[...map.origin];
-    position[axis]+=(map.axis.startsWith("-")?-1:1)*epsilon*8;
-    position[uv[0]]+=map.size[0]*x/(n-1);
-    position[uv[1]]+=map.size[1]*y/(n-1);
-    map.pixels.push(bake({bake:{position,samples:map.bake.samples}},scene.lighting,geometryRoot,map.axis));
-  }
-  delete map.bake;
 }

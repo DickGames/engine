@@ -48,6 +48,8 @@ pub struct ContactShadow {
 pub struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lightmap: Option<PlanarLightmap>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lightmaps: Vec<PlanarLightmap>,
     #[serde(default)]
     pub contacts: Vec<ContactShadow>,
     #[serde(default)]
@@ -120,9 +122,25 @@ impl LightZone {
     }
 }
 
+pub const MAX_MAPS: usize = 8;
+pub const MAX_TEXELS: usize = 768;
 impl Environment {
+    pub fn maps(&self) -> &[PlanarLightmap] {
+        self.lightmap
+            .as_ref()
+            .map(std::slice::from_ref)
+            .unwrap_or(&self.lightmaps)
+    }
     pub fn validate(&self) -> Result<(), String> {
-        if let Some(map) = &self.lightmap {
+        if self.lightmap.is_some() && !self.lightmaps.is_empty() {
+            return Err("Choose lightmap or lightmaps".into());
+        }
+        if self.maps().len() > MAX_MAPS
+            || self.maps().iter().map(|m| m.pixels.len()).sum::<usize>() > MAX_TEXELS
+        {
+            return Err("Planar lightmap budget exceeded".into());
+        }
+        for map in self.maps() {
             map.validate()?;
         }
         if !self.outside.valid() || self.zones.len() > MAX_ZONES {
@@ -254,6 +272,7 @@ mod tests {
         };
         let mut env = Environment {
             lightmap: None,
+            lightmaps: vec![],
             contacts: vec![],
             adaptation_seconds: 0.,
             outside,

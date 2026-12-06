@@ -5,6 +5,7 @@ import {join} from "node:path";
 import {chromium} from "playwright-core";
 import {serve} from "./project.mjs";
 const [dist,out]=process.argv.slice(2);
+const count=process.argv.includes("--lightmaps")?3:1;
 await mkdir(out,{recursive:true});
 const site=await serve(dist);
 let browser;
@@ -38,16 +39,17 @@ try{
     return {samples:values.length,gpuP95Ms:values[Math.ceil(.95*values.length)-1]??null};
    },enabled);
    const g=await stats();
-   assert.equal(g.lightmapTexels,enabled?256:0);
+   assert.equal(g.lightmapCount,enabled?count:0);
+   assert.equal(g.lightmapTexels,enabled?256*count:0);
    const png=await page.screenshot({style:"body *{visibility:hidden!important}body canvas{visibility:visible!important}"});
    await writeFile(join(out,renderer+"-"+(enabled?"on":"off")+".png"),png);
    images.push("data:image/png;base64,"+png.toString("base64"));
-   results.push({renderer,enabled,capacity:g.lightmapUniformCapacityBytes,...timing});
+   results.push({renderer,enabled,maps:g.lightmapCount,capacity:g.lightmapUniformCapacityBytes,...timing});
   }
   await page.evaluate(()=>engine.changeDistrict("terrace"));
   assert.equal((await stats()).lightmapTexels,0);
   await page.evaluate(()=>engine.changeDistrict("cafe"));
-  assert.equal((await stats()).lightmapTexels,256);
+  assert.equal((await stats()).lightmapTexels,256*count);
   assert.deepEqual(errors,[]);
   await page.close();
  }
@@ -61,9 +63,24 @@ try{
    frames.push(ctx.getImageData(0,0,800,500).data);
   }
   const mean=(a,b)=>frames[a].reduce((s,v,i)=>s+Math.abs(v-frames[b][i]),0)/(800*500*3);
-  return {glChange:mean(0,1),gpuChange:mean(2,3),backendDifference:mean(1,3)};
+  // Fixed camera and viewport. Check interior patches away from seams.
+  function patch(a,x,y,w,h){
+   let sum=0;
+   for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)for(let c=0;c<3;c++){
+    const k=4*(j*800+i)+c;
+    sum+=Math.abs(frames[a][k]-frames[a+1][k]);
+   }
+   return sum/(w*h*3);
+  }
+  const surfaces=[0,2].map(a=>({west:patch(a,3,60,33,90),back:patch(a,200,10,280,105),floor:patch(a,100,360,230,110)}));
+  return {glChange:mean(0,1),gpuChange:mean(2,3),backendDifference:mean(1,3),surfaces};
  },images);
  console.log(diff);
+ for(const area of diff.surfaces){
+  assert.ok(area.floor>1);
+  if(count===3)assert.ok(area.west>1&&area.back>1);
+  else assert.ok(area.west<.1&&area.back<.1);
+ }
  assert.ok(diff.glChange>.1&&diff.gpuChange>.1&&diff.backendDifference<2);
  await writeFile(join(out,"results.json"),JSON.stringify({browser:browser.version(),results,diff},null,2)+"\n");
 }finally{await browser?.close();await site.stop()}
