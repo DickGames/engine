@@ -20,8 +20,18 @@ const split=process.env.DG_SPLIT_SURVEYOR==="1";
 const smoothing=process.env.DG_SMOOTH_POSES==="1";
 const sync=process.env.DG_SYNC_POSES==="1",profile=process.env.DG_GPU_TIME==="1";
 const street=process.env.DG_STREET==="1";
-const prefix=backend+(street?"-street":"")+(sync?"-sync":"")+(profile?"-gpu":"")+(split?"-split":"")+(smoothing?"-smooth":"");
+const packed=process.env.DG_PACK_SURVEYOR==="1";
+if(packed&&split)throw Error("Choose packed or split");
+const prefix=backend+(packed?"-packed":"")+(street?"-street":"")+(sync?"-sync":"")+(profile?"-gpu":"")+(split?"-split":"")+(smoothing?"-smooth":"");
 const extra=new Map();
+if(packed){
+  const {packSkinned}=await import("../tools/skinned-outfit.mjs");
+  const parts=splitSurveyor(await readFile(join(assets,"surveyor.glb")));
+  const {output,stats}=await packSkinned(parts.map(bytes=>({bytes})));
+  if(stats.after!==1)throw Error("Expected one packed primitive");
+  extra.set("/assets/surveyor.glb",output);
+  inputs.packed=createHash("sha256").update(output).digest("hex");
+}
 if(profile)extra.set("/diagnostics.js",await readFile(join(qa,"../web/diagnostics.js")));
 if(split){
   const [lower,upper]=splitSurveyor(await readFile(join(assets,"surveyor.glb")));

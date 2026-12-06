@@ -8,10 +8,11 @@ import { atomicWrite, run } from "./files.mjs";
 const [command, folder, ...rest] = process.argv.slice(2);
 const project = resolve(folder || ".");
 const usage =
-  "Commands: compare DIR BEFORE_REPORT AFTER_REPORT [CHANGES_JSON] | pack-rigid SOURCE.glb OUTPUT.glb | ui-snapshot DIR STATE.json OUTPUT.png [WIDTH HEIGHT] | route DIR STEPS.json [OPTIONS_JSON] | layout FILE.json | scene DIR inspect|apply|batch|undo|status [JSON] | new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR [--capture OUTPUT.png] | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
+  "Commands: compare DIR BEFORE_REPORT AFTER_REPORT [CHANGES_JSON] | pack-skinned OUTPUT.glb PARTS_JSON | pack-rigid SOURCE.glb OUTPUT.glb | ui-snapshot DIR STATE.json OUTPUT.png [WIDTH HEIGHT] | route DIR STEPS.json [OPTIONS_JSON] | layout FILE.json | scene DIR inspect|apply|batch|undo|status [JSON] | new DIR | compose DIR [LEVEL.json] | build DIR | run DIR [PORT] | native DIR [--capture OUTPUT.png] | serve DIR [PORT] | test DIR | import DIR SOURCE [NAME] [--lod RATIO] | mcp DIR | play DIR [REPLAY.json] [CAPTURE.png]";
 async function main() {
   switch (command) {
     case "compare": return (await import("./route-compare.mjs")).compareRoutes(project,{before:rest[0],after:rest[1],changes:JSON.parse(rest[2]??"[]")});
+    case "pack-skinned": return (await import("./skinned-outfit.mjs")).packFile(JSON.parse(rest[0]),project);
     case "pack-rigid": return (await import("./rigid-outfit.mjs")).packFile(project,rest[0]);
     case "ui-snapshot": {
       if (![2,4].includes(rest.length) || !rest[1].endsWith(".png")) throw Error(usage);
