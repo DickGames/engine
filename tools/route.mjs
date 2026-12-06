@@ -103,9 +103,9 @@ export async function runRoute(root,steps,options={}) {
       path:await save("memory.json",JSON.stringify(samples)),
       ...compareMemory(samples[0],samples.at(-1)),
     } : null;
-    const trace=await session.traceReport();
-    const timing=trace ? {path:await save("timeline.json",JSON.stringify(trace)),
-      longestMainSpan:trace.longestMainSpan,dropped:trace.dropped,gpuSamples:trace.gpuTiming?.samples.length ?? null} : null;
+    const timeline=await session.traceReport();
+    const timing=timeline ? {path:await save("timeline.json",JSON.stringify(timeline)),
+      longestMainSpan:timeline.longestMainSpan,dropped:timeline.dropped,gpuSamples:timeline.gpuTiming?.samples.length ?? null} : null;
     const environment=await session.environment();
     const report={...result,replay,environment,options:{renderer,width,height,trace},timing,memory,revision:await revisionStatus(root,running)};
     return {...report,report:await save("report.json",JSON.stringify(report))};

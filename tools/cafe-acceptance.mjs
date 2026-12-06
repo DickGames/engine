@@ -67,6 +67,8 @@ const steps=[{ticks:150,checks:[{entity:"player",path:["position","2"],max:-1}]}
 async function run(name){
  await call("game_build");
  const result=await call("game_route",{steps,renderer:"webgl2",width:960,height:540});
+ assert.equal(result.options.trace,true);
+ assert.ok(result.timing?.path);
  await copyFile(join(root,result.frames[0].path),join(root,name+".png"));
  console.log(name,result.failure??result.passed);
  return result;
@@ -83,15 +85,18 @@ const obstacles=async()=>(await call("scene_inspect",{expanded:true,route})).mat
 const hits=await obstacles();
 assert.deepEqual(hits.map(e=>e.id).sort(),["west/back","west/chair"]);
 const plan=await call("scene_inspect",{expanded:true,placement:{
- ids:hits.map(e=>e.id),floor:"floor",route,edit:true
+ ids:hits.map(e=>e.id),floor:"floor",route,edit:true,clearRoute:true
 }});
 assert.ok(plan.found);
 const {operations}=plan.edit;
 await call("scene_apply",{...plan.edit,dryRun:true});
-await call("scene_apply",plan.edit);
+const applied=await call("scene_apply",plan.edit);
 assert.deepEqual(await obstacles(),[]);
 assert.deepEqual(await east(),original);
 const after=await run("clear");
 assert.equal(after.passed,true);
-await writeFile(join(root,"acceptance.json"),JSON.stringify({calls,steps,before,route,hits,plan,operations,after},null,2));
+const review=await call("game_compare",{before:before.report,after:after.report,changes:applied.changes});
+assert.ok(review.sameSteps&&review.paired===1&&!review.beforePassed&&review.afterPassed);
+console.log("Review",join(root,review.path));
+await writeFile(join(root,"acceptance.json"),JSON.stringify({review,calls,steps,before,route,hits,plan,operations,after},null,2));
 }finally{child.stdin.end()}

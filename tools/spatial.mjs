@@ -176,10 +176,18 @@ export async function placement(root,path,scene,request){
   if(corridor&&ids.includes(request.route.actor))throw Error("Cannot move route actor");
   const base=all.find(e=>e.id===floor).bounds;
   const group=new Set(ids);
+  if(request.clearRoute!==undefined&&typeof request.clearRoute!=="boolean")
+    throw Error("Expected boolean clearRoute");
+  if(request.clearRoute&&!corridor)throw Error("clearRoute requires a route");
   const moving=all.filter(e=>group.has(e.id)).map(e=>e.bounds);
   if(moving.length!==ids.length)throw Error("Unknown moving ID");
   if(Math.abs(Math.min(...moving.map(b=>b.min[1]))-base.max[1])>1e-5)
     throw Error("Group must rest at floor height");
+  if(request.clearRoute){
+    const blockers=all.filter(e=>!group.has(e.id)&&e.id!==request.route.actor&&corridor.first(e.bounds))
+      .map(e=>e.id);
+    if(blockers.length)return {found:false,blockers};
+  }
   const obstacles=all.filter(e=>!group.has(e.id)&&e.id!==floor).map(e=>e.bounds).concat(reserved);
   const candidates=[],n=Math.floor(radius/step+1e-9);
   for(let x=-n;x<=n;x++)for(let z=-n;z<=n;z++){
@@ -257,7 +265,7 @@ export async function inspectPath(root,path,scene,route){
 // so the collision proposal must have included those descendants as well.
 export function placementEdit(source,scene,ids,offset){
   const selected=new Set(ids);
-  const local=new Set(source.entities.map(e=>e.id));
+  const local=new Set((source.entities??[]).map(e=>e.id));
   const operations=[];
   for(const e of scene.entities){
     if(e.parent){
@@ -280,4 +288,15 @@ export function placementEdit(source,scene,ids,offset){
     operations.push({op:"override",id:owner.id,entity:e.id.slice(owner.id.length+1),values:{position:pose}});
   }
   return operations;
+}
+
+// Check the actual composed result, including other edits in the same batch.
+// A zero-radius search checks the proposed location without silently moving it.
+export async function verifyPlacement(root,path,scene,request){
+  if(request===undefined)return;
+  if(!request||typeof request!=="object"||Array.isArray(request))
+    throw Error("Expected placement constraints");
+  const result=await placement(root,path,scene,{...request,radius:0});
+  if(!result.found)
+    throw Error("Placement conflict in "+path+(result.blockers?" (route blocked by "+result.blockers.join(", ")+")":"")+". Inspect the scene again before applying.");
 }

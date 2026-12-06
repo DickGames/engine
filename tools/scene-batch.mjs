@@ -1,3 +1,4 @@
+import {verifyPlacement} from "./spatial.mjs";
 import {createHash} from "node:crypto";
 import {mkdir, readFile, readdir, rmdir} from "node:fs/promises";
 import {relative, join} from "node:path";
@@ -62,7 +63,10 @@ async function transact(root,edits,dryRun,restore) {
       files.push({path,target,original,text,revision,proposedRevision:hash(text),
         changes:sceneChanges(before,after)});
     }
-    for (const path of paths) await composeScene(root,path,undefined,overlay);
+    for (const path of paths) {
+      const compiled=await composeScene(root,path,undefined,overlay);
+      if(!restore)await verifyPlacement(root,path,compiled,requests.get(path)?.requirePlacement);
+    }
     const result={dryRun,files:files.map(({path,revision,proposedRevision,changes})=>
       ({path,revision:dryRun?revision:proposedRevision,proposedRevision,changes}))};
     if (dryRun || !files.length) return result;

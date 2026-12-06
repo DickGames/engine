@@ -27,13 +27,13 @@ const definitions = [
   ["scene_batch", "Validate linked scenes together. Each edit needs path, expectedRevision and operations. One checkpoint restores all files.", {edits:{type:"array",items:obj},dryRun:{type:"boolean"}}, ["edits"]],
   ["scene_undo", "Restore a scene_apply checkpoint only if the file still matches. Returns an inverse checkpoint.", {checkpoint:str}, ["checkpoint"]],
   ["scene_schema", "Get scene and registered user-component JSON schemas", {}],
-  ["scene_inspect", "atlas {receiver,resolution?} checks UV islands, shared texels and filtering bleed without baking. Read by id, area {min,max} XYZ bounds, near entity ID, or full scene with revision. expanded includes prefab entities. route {actor,targets,margin} sweeps actor bounds through XYZ centre targets. placement {ids,floor,route,reserved,step,radius,gap,edit} proposes a free world offset around reserved XYZ boxes. With expanded:true and placement.edit:true, pass the returned non-null edit directly to scene_apply. Select entire moving hierarchies. Area uses conservative world bounds and optional limit 1..500.", { path: str, id: str, area:obj, atlas:obj, route:obj, placement:obj, near:str, limit:num, expanded: {type:"boolean"} }],
+  ["scene_inspect", "atlas {receiver,resolution?} checks UV islands, shared texels and filtering bleed without baking. Read by id, area {min,max} XYZ bounds, near entity ID, or full scene with revision. expanded includes prefab entities. route {actor,targets,margin} sweeps actor bounds through XYZ centre targets. placement {ids,floor,route,reserved,step,radius,gap,edit,clearRoute} proposes a free world offset around reserved XYZ boxes. With expanded:true and placement.edit:true, pass the returned non-null edit directly to scene_apply. Select entire moving hierarchies. clearRoute also rejects stationary route blockers. Area uses conservative world bounds and optional limit 1..500.", { path: str, id: str, area:obj, atlas:obj, route:obj, placement:obj, near:str, limit:num, expanded: {type:"boolean"} }],
   [
     "scene_apply",
-    "Preview with dryRun=true or commit and receive a checkpoint. Operations: add {entity}, patch {id,values}, remove {id}, scene {values}, relative or onTop {id,anchor,offset}, repeat {id,ids,step}, override {id,entity,values}, revert {id,entity}.",
+    "Preview with dryRun=true or commit and receive a checkpoint. Preserve requirePlacement from scene_inspect to check the resulting location against current geometry. Operations: add {entity}, patch {id,values}, remove {id}, scene {values}, relative or onTop {id,anchor,offset}, repeat {id,ids,step}, override {id,entity,values}, revert {id,entity}.",
     {
       path: str,
-      dryRun: {type:"boolean"}, expectedRevision: str,
+      dryRun: {type:"boolean"}, expectedRevision: str, requirePlacement:obj,
       operations: { type: "array", items: obj },
     },
     ["expectedRevision", "operations"],
@@ -115,6 +115,7 @@ const definitions = [
   ["game_district","Enter a compiled district with inline physics in the current preview.",{id:str},["id"]],
   ["game_native_capture", "Build the native host and capture the first fixed tick without opening a window. Returns a fresh PNG under captures/, its image and the graphics backend.", {}],
   ["game_route", "Replay a fresh exported game or use renderer native to compile a single scene for offscreen capture without UI or browser traces. Steps have district, camera, ticks, input, capture, includeUI and checks [{entity?, path: string[], equals or min/max}]. For physical traversal replace input with walk {actor,pivotY,radius,vertical,path} using building_layout XYZ feet, pivot height above feet and horizontal/vertical tolerances in metres. ticks caps travel. walk.requireFloor checks walkable support at spawn and after every tick. Optional walk.physics records controller sweeps on failure. Requires world X/Z controls. Returns first failure and PNG paths.", {steps:{type:"array",items:obj},renderer:str,width:num,height:num,trace:{type:"boolean"}}, ["steps"]],
+  ["game_compare","Create a standalone local HTML comparison of two game_route report paths. Include changes from scene_apply if available.",{before:str,after:str,changes:{type:"array",items:obj}},["before","after"]],
   ["game_stop", "Close the browser session", {}],
 ];
 function sourcePath(path) {
@@ -252,6 +253,7 @@ export async function startMcp(project) {
           {type:"image",mimeType:"image/png",data:(await readFile(output)).toString("base64")}
         ]};
       }
+      case "game_compare": return (await import("./route-compare.mjs")).compareRoutes(root,args);
       case "game_route": return (await import("./route.mjs")).runRoute(root,args.steps,args);
       case "game_revision": return revisionStatus(root, session ? running : undefined);
       case "game_run":

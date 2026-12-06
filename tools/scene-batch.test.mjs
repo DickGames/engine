@@ -153,3 +153,82 @@ test("placement edits move complete hierarchies once and refuse partial selectio
   assert.throws(()=>edit(["back"]),/full moving hierarchy/);
   assert.deepEqual(edit(["seat","back"]),[{op:"patch",id:"seat",values:{position:[1,0,-1]}}]);
 });
+
+test("placement checks changed prefab obstacles and the final batch before writing any file",async t=>{
+  const {queryScene,applyScene}=await import("./scenes.mjs");
+  const root=await mkdtemp(join(tmpdir(),"placement-conflict-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(join(root,"prefabs"));
+  const prefab="prefabs/wall.json",path="scene.json";
+  const wall=position=>JSON.stringify({version:1,entities:[{id:"wall",position}]});
+  const original=JSON.stringify({version:1,entities:[
+    {id:"floor",position:[0,-.5,0],scale:[12,1,12]},
+    {id:"seat",position:[0,.5,0]}],instances:[{id:"room",source:prefab}]});
+  const far=wall([4,.5,4]);
+  await writeFile(join(root,path),original);
+  await writeFile(join(root,prefab),far);
+  const {edit}=await queryScene(root,{expanded:true,placement:{edit:true,ids:["seat"],floor:"floor",
+    reserved:[{min:[-.5,0,-.5],max:[.5,1,.5]}]}});
+  const position=edit.operations[0].values.position;
+  await applyScene(root,{...edit,dryRun:true});
+  const other={path:prefab,expectedRevision:(await inspectScene(root,prefab)).revision,
+    operations:[{op:"patch",id:"wall",values:{position}}]};
+  for(const dryRun of [true,false])
+    await assert.rejects(applyBatch(root,{edits:[edit,other],dryRun}),/Placement conflict/);
+  assert.equal(await readFile(join(root,prefab),"utf8"),far);
+  await writeFile(join(root,prefab),wall(position));
+  for(const dryRun of [true,false])
+    await assert.rejects(applyScene(root,{...edit,dryRun}),/Placement conflict/);
+  assert.equal(await readFile(join(root,path),"utf8"),original);
+  // A coordinated edit can clear the obstacle in the same transaction.
+  other.expectedRevision=(await inspectScene(root,prefab)).revision;
+  other.operations[0].values.position=[4,.5,4];
+  const {checkpoint}=await applyBatch(root,{edits:[edit,other]});
+  await undoScene(root,{checkpoint});
+  assert.equal(await readFile(join(root,path),"utf8"),original);
+  assert.equal(await readFile(join(root,prefab),"utf8"),wall(position));
+});
+
+test("placement re-reads replaced GLB geometry even with unchanged scene revision",async t=>{
+  const {Document,NodeIO}=await import("@gltf-transform/core");
+  const {queryScene,applyScene}=await import("./scenes.mjs");
+  const root=await mkdtemp(join(tmpdir(),"placement-model-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(join(root,"assets"));
+  const asset="assets/panel.glb";
+  async function panel(width){
+    const d=new Document(),buffer=d.createBuffer();
+    const positions=d.createAccessor().setType("VEC3").setBuffer(buffer)
+      .setArray(new Float32Array([-width,0,-width,width,0,-width,0,1,width]));
+    const primitive=d.createPrimitive().setAttribute("POSITION",positions);
+    d.createScene().addChild(d.createNode().setMesh(d.createMesh().addPrimitive(primitive)));
+    await writeFile(join(root,asset),await new NodeIO().writeBinary(d));
+  }
+  await panel(.1);
+  const original=JSON.stringify({version:1,entities:[
+    {id:"floor",position:[0,-.5,0],scale:[12,1,12]},
+    {id:"seat",position:[0,.5,0]},{id:"panel",position:[3,0,3],asset}]});
+  await writeFile(join(root,"scene.json"),original);
+  const {edit}=await queryScene(root,{placement:{edit:true,ids:["seat"],floor:"floor",
+    reserved:[{min:[-.5,0,-.5],max:[.5,1,.5]}]}});
+  await applyScene(root,{...edit,dryRun:true});
+  await panel(6);
+  await assert.rejects(applyScene(root,edit),/Placement conflict/);
+  assert.equal(await readFile(join(root,"scene.json"),"utf8"),original);
+});
+
+test("clearRoute reports stationary blockers even far from the proposed destination",async t=>{
+  const {queryScene,applyScene}=await import("./scenes.mjs");
+  const root=await mkdtemp(join(tmpdir(),"clear-route-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(join(root,"scene.json"),JSON.stringify({version:1,entities:[
+    {id:"floor",position:[0,-.5,0],scale:[20,1,20]},
+    {id:"actor",position:[0,.5,-4]},{id:"seat",position:[0,.5,0]},
+    {id:"wall",position:[0,.5,4]}]}));
+  const placement={ids:["seat"],floor:"floor",edit:true,route:{actor:"actor",targets:[[0,.5,6]]}};
+  const {edit}=await queryScene(root,{placement});
+  const blocked=await queryScene(root,{placement:{...placement,clearRoute:true}});
+  assert.deepEqual(blocked.blockers,["wall"]);
+  assert.equal(blocked.edit,null);
+  await assert.rejects(applyScene(root,{...edit,requirePlacement:{...placement,clearRoute:true}}),/route blocked by wall/);
+});

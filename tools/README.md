@@ -401,8 +401,11 @@ rotated and scaled instances. Shared prefab files stay unchanged. A null edit
 means either no fit or no movement needed. Check `found` to distinguish them.
 
 Preview the returned `edit` with `scene_apply` and `dryRun:true`, then submit
-the same edit without dryRun. Its revision covers the target file. Repeat
-inspection if referenced prefabs or geometry changed. Replay the route in
+the same edit without dryRun. Keep the returned `requirePlacement` field.
+The revision covers the target file. Both preview and commit also check the
+proposed location against current composed geometry, including other edits
+in a scene_batch. An unrelated prefab change can pass if the location still
+fits. External writers can still race this check. Replay the route in
 the game to verify physics. See [the CLI and MCP example](cafe-acceptance.mjs).
 
 To locate obstacles along a planned walk, pass the following to scene_inspect.
@@ -416,7 +419,9 @@ target is another centre in metres. Results give the first intersected
 segment (zero based), distance travelled and centre at contact for each
 object. Horizontal margin widens the sweep. Touching the floor is allowed.
 Pass the same route inside placement to keep all segments free when moving
-furniture. Bounds include decorative geometry and omit animation and custom
+furniture. Set `placement.clearRoute:true` to reject stationary blockers
+anywhere along the route. Their IDs appear in `blockers`. Without this option
+the route constrains only the moved group. Bounds include decorative geometry and omit animation and custom
 physics shapes. Verify actual movement with game_route.
 
 For cross-target physics replays, opt in with `features = ["deterministic-physics"]`
@@ -425,6 +430,23 @@ Rapier enhanced determinism and physics even with default features disabled.
 It can change trajectories and computational cost. Keep the same settings
 for replay producers and consumers. Check your own scenes against the
 [paired route examples](../qa/results/engine-2026-12-06/native-route/README.md).
+
+### Compare two route runs
+
+Pass the relative `report` paths from two game_route calls to MCP
+`game_compare` as `before` and `after`. Optionally include the `changes`
+array from scene_apply. The equivalent CLI command is
+
+```sh
+node tools/cli.mjs compare PROJECT captures/route-A/report.json captures/route-B/report.json
+```
+
+Open the returned HTML under the project's captures directory. It embeds
+the frames and supplied change list. Check the replay warning and revisions.
+Frames pair only when both step index and simulation tick match. Missing
+frames stay visible as gaps. The supplied changes are caller annotations.
+The report can contain private scene data and stays outside the web export.
+Run `node tools/cli.mjs serve PROJECT` to play the latest export locally.
 
 ### Packing animated rigid parts
 

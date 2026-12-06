@@ -1,4 +1,4 @@
-import {inspectArea,inspectPath,placement,placementEdit,spatialEdit} from "./spatial.mjs";
+import {inspectArea,inspectPath,placement,placementEdit,verifyPlacement,spatialEdit} from "./spatial.mjs";
 import { createHash } from "node:crypto";
 import { readFile, mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -434,7 +434,8 @@ export async function writeScene(root, path, edit, options = {}) {
       : null;
     const updated = await edit(structuredClone(before));
     const { composeScene } = await import("./compose.mjs");
-    await composeScene(root, path, updated);
+    const compiled=await composeScene(root, path, updated);
+    await verifyPlacement(root,path,compiled,options.requirePlacement);
     const text = options.original ?? (JSON.stringify(updated, null, 2) + "\n");
     if (options.transaction) {
       const revision = digest(text);
@@ -456,7 +457,7 @@ export async function writeScene(root, path, edit, options = {}) {
 }
 export async function applyScene(
   root,
-  { path = "scene.json", expectedRevision, operations, dryRun = false },
+  { path = "scene.json", expectedRevision, operations, dryRun = false, requirePlacement },
 ) {
   if (typeof dryRun !== "boolean") throw Error("Expected boolean dryRun");
   if (
@@ -472,7 +473,7 @@ export async function applyScene(
           (current?.revision || "missing"),
       );
     return editEntities(current.scene, operations,root,path);
-  }, {transaction:true, dryRun});
+  }, {transaction:true, dryRun, requirePlacement});
 }
 
 export async function undoScene(root, {checkpoint}) {
@@ -510,7 +511,7 @@ export async function queryScene(root, args = {}) {
     if(args.placement.edit){
       if(!args.expanded&&doc.scene.instances?.length)throw Error("Use expanded:true to include prefab obstacles");
       result.edit=result.found&&result.distance>0?{
-        path:doc.path,expectedRevision:doc.revision,
+        path:doc.path,expectedRevision:doc.revision,requirePlacement:args.placement,
         operations:placementEdit(doc.scene,scene,args.placement.ids,result.offset)
       }:null;
     }
