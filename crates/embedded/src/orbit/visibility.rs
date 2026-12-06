@@ -325,3 +325,24 @@ fn open_top_and_hint() {
             .hint
     );
 }
+
+impl Mask {
+    /// Gate the world-space room cut on actual obstruction. Use one fade for
+    /// all architectural layers, including neighbouring walls under a roof.
+    pub fn room_cut(&self, center: Vec3, radius: f32) -> (super::Reveal, f32) {
+        let amount = self.opacity.into_iter().fold(0.0_f32, f32::max);
+        if amount <= 0. {
+            return (super::Reveal::default(), 0.);
+        }
+        (super::Reveal(center.extend(radius).to_array()), amount)
+    }
+}
+#[test]
+fn room_cut_tracks_obstruction() {
+    let mut mask = Mask::default();
+    assert_eq!(mask.room_cut(Vec3::Y, 1.).0 .0, [0.; 4]);
+    mask.opacity = [0., 0.7, 0.3, 0.];
+    let (cut, fade) = mask.room_cut(Vec3::Y, 1.);
+    assert_eq!(fade, 0.7);
+    assert_eq!(cut.0, [0., 1., 0., 1.]);
+}
