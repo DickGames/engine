@@ -61,13 +61,27 @@ export function verifyCost(cost,stats,count){
   throw Error("Model counters disagree with the Surveyor frame");
 }
 
-export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45,split=false,smoothing=false}) {
+export function gpuWindow(report,frames,source) {
+  if(!report)return null;
+  const seen=new Map();
+  for(const row of report.samples){
+    if(!Number.isInteger(row.frame)||row.frame<0||row.frame>=frames||!Number.isFinite(row.ms)||row.ms<0)continue;
+    seen.set(row.frame,seen.has(row.frame)?null:row);
+  }
+  const samples=[...seen.values()].filter(Boolean);
+  return {source,missing:frames-samples.length,duplicates:seen.size-samples.length,
+    duration:summarize(samples.map(r=>r.ms)),samples};
+}
+
+export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,warmup=45,split=false,smoothing=false,sync=false,profile=false}) {
   if (!populations.includes(count) || !policies.includes(policy) || !["webgl2","webgpu"].includes(backend) ||
       !Number.isInteger(frames) || frames<2 || !Number.isInteger(warmup) || warmup<1)
     throw Error("Invalid crowd benchmark settings");
   const {default:init,Viewer}=await import("/pkg/game_viewer.js");
   await init();
-  const viewer=await Viewer.create(canvas,backend==="webgl2");
+  const viewer=profile ? await Viewer.create_profiled(canvas,backend==="webgl2",1,true)
+    : await Viewer.create(canvas,backend==="webgl2");
+  const timer=profile && backend==="webgl2" ? (await import("/diagnostics.js")).gpuTimer(canvas.getContext("webgl2")) : null;
   try {
     const parts=split?["lower","upper"]:["surveyor"];
     for(const part of parts){
@@ -91,13 +105,16 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
       const time=(i+warmup)/60;
       frame.entities.forEach((e,index)=>{
         const j=Math.floor(index/parts.length);
-        e.animation_layers[0].time=time+j*.137;
+        e.animation_layers[0].time=time+(sync?0:j*.137);
         e.position[1]=.02*Math.sin(time*2+j);
       });
       const encoded=JSON.stringify(frame);
+      const end=timer?.begin({frame:i<0?frames-i:i,tick:i});
+      if(profile && backend==="webgpu" && i>=0)viewer.tag_gpu_frame(i,i);
       const start=performance.now();
       viewer.render(encoded,time);
       const submit=performance.now()-start;
+      end?.();
       const stats=JSON.parse(viewer.stats());
       if (stats.sampledActors+stats.reusedActors!==count*parts.length) throw Error("Incomplete actor part submission");
       if(split && (stats.sampledActors%2 || stats.reusedActors%2 || stats.shadowActors%2))
@@ -109,6 +126,13 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
       previous=now;
     }
     const stats=JSON.parse(viewer.stats());
+    let gpu=null;
+    if(profile)for(let attempt=0;attempt<10;attempt++){
+      await new Promise(requestAnimationFrame);
+      const report=timer?.report()??JSON.parse(viewer.gpu_report());
+      gpu=gpuWindow(report,frames,timer?"elapsed":"pass-timestamps");
+      if(!gpu || !gpu.missing)break;
+    }
     const resources=JSON.parse(viewer.resource_stats());
     let outfits;
     if(split){
@@ -126,12 +150,12 @@ export async function runCrowd(canvas,{backend="webgl2",count,policy,frames=240,
     }
     const gl=backend==="webgl2" ? canvas.getContext("webgl2") : null;
     const debug=gl?.getExtension("WEBGL_debug_renderer_info");
-    return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,smoothing,
+    return {backend:viewer.backend(),requestedBackend:backend,count,policy,warmup,hidden,smoothing,sync,profile,gpu,
       renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,
       browser:navigator.userAgent,resolution:[canvas.width,canvas.height],devicePixelRatio,
       interval:summarize(samples.map(s=>s.interval)),submit:summarize(samples.map(s=>s.submit)),
       resources,outfits,visibility,stats,samples};
-  } finally {viewer.free();}
+  } finally {timer?.dispose();viewer.free();}
 }
 
 // Negative control: two aligned boxes batch into one forward draw. The back

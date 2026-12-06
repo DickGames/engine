@@ -41,3 +41,12 @@ test("two independently skinned Surveyor parts partition the original triangles"
  }
  assert.deepEqual(parts.flatMap(triangles).sort(),triangles(source).sort());
 });
+import {gpuWindow} from "./crowd-runner.mjs";
+test("GPU window excludes warmup, duplicate tags and invalid durations",()=>{
+  assert.equal(gpuWindow(null,3,"elapsed"),null);
+  const result=gpuWindow({samples:[[-1,4],[0,0],[1,2],[1,3],[2,-1],[3,8]].map(([frame,ms])=>({frame,ms}))},3,"elapsed");
+  assert.equal(result.duration.count,1);
+  assert.equal(result.duration.p50,0);
+  assert.equal(result.missing,2);
+  assert.equal(result.duplicates,1);
+});
