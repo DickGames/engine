@@ -70,3 +70,6 @@ pub mod hiz;
 
 #[cfg(all(feature = "animation", feature = "physics"))]
 pub mod interaction;
+
+#[cfg(any(feature = "gpu", feature = "physics"))]
+pub mod orbit;
