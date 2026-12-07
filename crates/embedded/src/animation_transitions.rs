@@ -124,34 +124,41 @@ impl Transition {
         side: Vec2,
         pull: f32,
     ) -> ChairSample {
-        let approach = self.interval(0., 0.32);
-        let enter = self.interval(0.32, 0.54);
-        let bend = self.interval(0.54, 0.79);
-        let tuck = self.interval(0.79, 1.);
-        let offset = pull * (self.interval(0., 0.31) - tuck);
-        let chair = seat - forward * offset;
+        let approach = self.interval(0., 0.20);
+        let pull_phase = self.interval(0.20, 0.39);
+        let bend = self.interval(0.64, 0.84);
+        let tuck = self.interval(0.84, 1.);
+        let chair = seat - forward * pull * (pull_phase - tuck);
         let stand = seat + forward * (0.37 - pull);
-        let delta = start - seat;
-        let rear = (-delta.dot(forward)).max(0.);
-        let aisle = stand + side * 0.57;
-        // Round the back corner before crossing the chair's centre line.
-        let corner = seat + side * 0.57 - forward * rear;
-        let direct = delta.dot(forward) > 0.28 && delta.dot(side).abs() < 0.42;
-        let path = if direct {
-            start.lerp(stand, approach)
-        } else if rear > 0.42 {
+        let rear = (-(start - seat).dot(forward)).max(0.);
+        let beside = seat + side * 0.53 - forward * 0.10;
+        let corner = seat + side * 0.53 - forward * rear;
+        let path = if rear > 0.42 {
             start
-                .lerp(corner, self.interval(0., 0.16))
-                .lerp(aisle, self.interval(0.16, 0.32))
+                .lerp(corner, self.interval(0., 0.10))
+                .lerp(beside, self.interval(0.10, 0.20))
         } else {
-            start.lerp(aisle, approach)
+            start.lerp(beside, approach)
         };
-        let body = path.lerp(stand, enter).lerp(chair, bend);
+        let body = if pull <= 0. {
+            start.lerp(stand, self.interval(0., 0.64))
+        } else {
+            (path - forward * pull * pull_phase)
+                .lerp(stand + side * 0.53, self.interval(0.39, 0.50))
+                .lerp(stand, self.interval(0.50, 0.64))
+        }
+        .lerp(chair, bend);
+        let grip = if pull > 0. {
+            self.interval(0.12, 0.20) * (1. - self.interval(0.39, 0.46))
+        } else {
+            0.
+        };
         ChairSample {
             chair,
             body,
+            grip,
             blend: SeatBlend {
-                align: self.interval(0., 0.54),
+                align: self.interval(0., 0.64),
                 bend,
             },
         }
@@ -159,6 +166,7 @@ impl Transition {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ChairSample {
+    pub grip: f32,
     pub chair: Vec2,
     pub body: Vec2,
     pub blend: SeatBlend,
