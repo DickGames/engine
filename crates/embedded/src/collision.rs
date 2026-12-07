@@ -78,6 +78,10 @@ impl Positions {
 }
 
 impl TrianglePage {
+    pub(crate) fn intersects_bounds(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        (0..3).all(|i| self.bounds.mins[i] <= high[i] && self.bounds.maxs[i] >= low[i])
+    }
+
     pub fn contains_bounds(&self, point: [f32; 3]) -> bool {
         (0..3).all(|i| point[i] >= self.bounds.mins[i] && point[i] <= self.bounds.maxs[i])
     }

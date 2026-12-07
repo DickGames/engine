@@ -1,6 +1,7 @@
 use super::{
     building_selection, in_footprint, BuildingZone, CameraCollision, WallMode, WallSelection,
 };
+use crate::collision::TrianglePage;
 use crate::orbit::{Framing, Orbit};
 use glam::Vec3;
 use std::collections::BTreeMap;
@@ -143,6 +144,21 @@ impl WallHistory {
 }
 
 impl AdaptiveOrbit {
+    fn reveal_if_blocked(&mut self, query: &Query<'_>, shot: &mut Shot, ceiling_probe: f32) {
+        if let Some(revealed) = query.reveal_blocked_subject(shot, ceiling_probe) {
+            for id in revealed
+                .frame
+                .walls
+                .ids
+                .into_iter()
+                .filter(|&id| id != 0 && !shot.frame.walls.hides(id))
+            {
+                self.walls.ids.insert(id, (true, 0.));
+            }
+            *shot = revealed;
+        }
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -178,8 +194,42 @@ impl AdaptiveOrbit {
             .sqrt()
             + 0.04)
             .max(0.14);
+        // All candidate arms, including a retreat on the previous bearing,
+        // fit inside this box. Include off-axis probes before filtering once
+        // for the whole frame. Preserve page order for ties and section limits.
+        let mut reach = length;
+        if let Some(last) = self.last {
+            reach = reach.max(last.distance).max(pivot.distance(self.last_eye));
+        }
+        let extent = Vec3::splat(reach + radius + 0.001);
+        let mut low = pivot - extent;
+        let mut high = pivot + extent;
+        high.y = high.y.max(pivot.y + profile.ceiling_probe);
+        if let Some(h) = request.sill_probe {
+            low.y = low.y.min(request.feet.y + h);
+            high.y = high.y.max(request.feet.y + h);
+        }
+        for &point in request.landmarks {
+            low = low.min(point);
+            high = high.max(point);
+        }
+        let nearby = |page: &TrianglePage| page.intersects_bounds(low.to_array(), high.to_array());
+        let solids = collision
+            .meshes
+            .values()
+            .chain(collision.interiors.values().filter(|_| collision.indoor))
+            .filter(|page| nearby(page))
+            .collect();
+        let sections = collision
+            .sections
+            .values()
+            .flat_map(|parts| parts.iter())
+            .filter(|(_, page)| nearby(page))
+            .map(|(&id, page)| (id, page))
+            .collect();
         let query = Query {
-            collision,
+            solids,
+            sections,
             request,
             length,
             comfort,
@@ -204,9 +254,11 @@ impl AdaptiveOrbit {
             let desired = query.sections(pose, profile.ceiling_probe);
             let walls = self.walls.resolve(desired, query.request.walls, dt);
             let full = query.request.walls == WallMode::Full;
-            let mut frame = query
-                .shot(pose, profile.ceiling_probe, Some(walls), full)
-                .frame;
+            let mut shot = query.shot(pose, profile.ceiling_probe, Some(walls), full);
+            if !full && shot.frame.visible_landmarks < 2 {
+                self.reveal_if_blocked(&query, &mut shot, profile.ceiling_probe);
+            }
+            let mut frame = shot.frame;
             if !full {
                 let eye = frame.orbit.eye;
                 frame.foreground = query.geometry(walls).any(|(id, page)| {
@@ -367,18 +419,7 @@ impl AdaptiveOrbit {
             && query.pivot.distance_squared(self.last_pivot) < 0.001_f32.powi(2)
             && shot.frame.visible_landmarks < 2
         {
-            if let Some(revealed) = query.reveal_blocked_subject(&shot, profile.ceiling_probe) {
-                for id in revealed
-                    .frame
-                    .walls
-                    .ids
-                    .into_iter()
-                    .filter(|&id| id != 0 && !shot.frame.walls.hides(id))
-                {
-                    self.walls.ids.insert(id, (true, 0.));
-                }
-                shot = revealed;
-            }
+            self.reveal_if_blocked(&query, &mut shot, profile.ceiling_probe);
         }
         self.blocked_for = if shot.score.0 == 0 && !query.request.landmarks.is_empty() {
             self.blocked_for + dt
@@ -410,7 +451,8 @@ fn step_towards(from: f32, to: f32, step: f32) -> f32 {
 }
 
 struct Query<'a> {
-    collision: &'a CameraCollision,
+    solids: Vec<&'a TrianglePage>,
+    sections: Vec<(u16, &'a TrianglePage)>,
     request: OrbitRequest<'a>,
     length: f32,
     comfort: f32,
@@ -498,31 +540,18 @@ impl Query<'_> {
         &self,
         cut: WallSelection,
     ) -> impl Iterator<Item = (u16, &crate::collision::TrianglePage)> + '_ {
-        self.collision
-            .meshes
-            .values()
-            .chain(
-                self.collision
-                    .interiors
-                    .values()
-                    .filter(|_| self.collision.indoor),
-            )
-            .map(|page| (0, page))
-            .chain(self.collision.sections.values().flat_map(move |sections| {
-                sections
-                    .iter()
-                    .filter(move |&(&id, _)| {
-                        id != self.request.silhouette_section && !cut.hides(id)
-                    })
-                    .map(|(&id, page)| (id, page))
-            }))
+        self.solids.iter().map(|&page| (0, page)).chain(
+            self.sections
+                .iter()
+                .copied()
+                .filter(move |&(id, _)| id != self.request.silhouette_section && !cut.hides(id)),
+        )
     }
 
-    fn silhouette_geometry(&self) -> impl Iterator<Item = &crate::collision::TrianglePage> + '_ {
-        self.collision
-            .sections
-            .values()
-            .filter_map(|parts| parts.get(&self.request.silhouette_section))
+    fn silhouette_geometry(&self) -> impl Iterator<Item = &TrianglePage> + '_ {
+        self.sections
+            .iter()
+            .filter_map(|&(id, page)| (id == self.request.silhouette_section).then_some(page))
     }
 
     fn solid_silhouettes(&self) -> impl Iterator<Item = &crate::collision::TrianglePage> + '_ {
@@ -698,12 +727,7 @@ impl Query<'_> {
         let inside = active.is_some_and(|&(bounds, _)| in_footprint(r.feet, bounds, -0.20));
         let mut ids = [0; 12];
         let mut next = 0;
-        for (&id, page) in self
-            .collision
-            .sections
-            .values()
-            .flat_map(|parts| parts.iter())
-        {
+        for &(id, page) in &self.sections {
             if id == r.silhouette_section || active.is_some_and(|&(_, [_, _, body])| id == body) {
                 continue;
             }
@@ -924,6 +948,23 @@ mod tests {
             );
             assert_eq!(view.walls.hides(5), hidden);
         }
+    }
+
+    #[test]
+    fn ceiling_probe_reaches_beyond_the_arm() {
+        let mut scene = CameraCollision::default();
+        let y = Preset::Follow.framing().height + 3.99;
+        let roof = [[-1., y, -1.], [0., y, 1.], [1., y, -1.]];
+        scene.insert(None, Obstacles::build_sectioned([(5 << 16, roof)]).0);
+        let zones = [([0., 0., 1., 0., 2., 2.], [5, 6, 7])];
+        let view = frame(
+            &mut AdaptiveOrbit::default(),
+            &scene,
+            WallMode::Auto,
+            &zones,
+            1.8,
+        );
+        assert!(view.walls.hides(5));
     }
 
     #[test]
