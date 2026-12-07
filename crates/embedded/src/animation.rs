@@ -3,7 +3,10 @@
 //! head (0), torso/arms (1) and legs (2). Games supply names and clip timing.
 #[path="animation_transitions.rs"]
 mod transitions;
-pub use transitions::{Transition,SeatBlend,hinged};
+pub use transitions::{Transition,SeatBlend,ChairSample,hinged};
+#[path="arm_reach.rs"]
+mod arm_reach;
+pub use arm_reach::HandReach;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 
@@ -174,6 +177,7 @@ pub struct Pose {
     pub seated: bool,
     /// Continuous leg flexion from standing to seated. seated=true forces full flexion.
     pub seat_weight: f32,
+    pub reach: Option<HandReach>,
 }
 
 pub struct Joint {
@@ -463,7 +467,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated, seat_weight,
+            head_yaw, seated, seat_weight, reach,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -568,6 +572,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 shift: [shift.x, shift.y, shift.z, 0.],
             };
         }
+        if part==1 {if let Some(goal)=reach {self.reach(goal,palette,end);}}
     }
 }
 

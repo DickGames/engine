@@ -108,3 +108,76 @@ mod tests {
         }
     }
 }
+
+impl Transition {
+    /// Smooth subinterval on the same reversible clock.
+    pub fn interval(self, start: f32, end: f32) -> f32 {
+        smooth((self.0 - start) / (end - start))
+    }
+    /// The chair moves first, then the actor enters from the free side,
+    /// backs onto the cushion and slides in with it. Use zero pull for a clear seat.
+    pub fn chair(
+        self,
+        start: Vec2,
+        seat: Vec2,
+        forward: Vec2,
+        side: Vec2,
+        pull: f32,
+    ) -> ChairSample {
+        let approach = self.interval(0., 0.32);
+        let enter = self.interval(0.32, 0.54);
+        let bend = self.interval(0.54, 0.79);
+        let tuck = self.interval(0.79, 1.);
+        let offset = pull * (self.interval(0., 0.31) - tuck);
+        let chair = seat - forward * offset;
+        let stand = seat + forward * (0.37 - pull);
+        let delta = start - seat;
+        let rear = (-delta.dot(forward)).max(0.);
+        let aisle = stand + side * 0.57;
+        // Round the back corner before crossing the chair's centre line.
+        let corner = seat + side * 0.57 - forward * rear;
+        let direct = delta.dot(forward) > 0.28 && delta.dot(side).abs() < 0.42;
+        let path = if direct {
+            start.lerp(stand, approach)
+        } else if rear > 0.42 {
+            start
+                .lerp(corner, self.interval(0., 0.16))
+                .lerp(aisle, self.interval(0.16, 0.32))
+        } else {
+            start.lerp(aisle, approach)
+        };
+        let body = path.lerp(stand, enter).lerp(chair, bend);
+        ChairSample {
+            chair,
+            body,
+            blend: SeatBlend {
+                align: self.interval(0., 0.54),
+                bend,
+            },
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ChairSample {
+    pub chair: Vec2,
+    pub body: Vec2,
+    pub blend: SeatBlend,
+}
+
+#[test]
+fn chair_clears_actor_before_lowering() {
+    let mut t = Transition::default();
+    for _ in 0..101 {
+        let s = t.chair(Vec2::X, Vec2::ZERO, Vec2::Y, Vec2::X, 0.6);
+        if s.blend.bend == 0. {
+            assert!(s.body.distance(s.chair) > 0.35);
+        }
+        if s.blend.bend == 1. {
+            assert!(s.body.distance(s.chair) < 1e-5);
+        }
+        t.advance(true, 0.01, 1.);
+    }
+    let s = t.chair(Vec2::Y, Vec2::ZERO, Vec2::Y, Vec2::X, 0.);
+    assert_eq!(s.body, Vec2::ZERO);
+    assert_eq!(s.chair, Vec2::ZERO);
+}
