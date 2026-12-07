@@ -341,7 +341,24 @@ impl CameraCollision {
         radius: f32,
         dt: f32,
     ) -> (f32, [u16; 4], bool) {
-        let mut ids = [0; 4];
+        self.section_arm_with::<4>(pivot, back, requested, limits, radius, dt, WallMode::Auto)
+    }
+
+    /// A wider subject probe protects shoulders and accessories at grazing angles.
+    /// Full keeps structural geometry solid. Low expands the result by building
+    /// through WallSelection, so unrelated houses keep their exterior.
+    #[allow(clippy::too_many_arguments)]
+    pub fn section_arm_with<const N: usize>(
+        &mut self,
+        pivot: Vec3,
+        back: Vec3,
+        requested: f32,
+        limits: ArmLimits,
+        radius: f32,
+        dt: f32,
+        mode: WallMode,
+    ) -> (f32, [u16; N], bool) {
+        let mut ids = [0; N];
         let mut roofs = Vec::new();
         for parts in self.sections.values() {
             for (&id, page) in parts {
@@ -361,7 +378,7 @@ impl CameraCollision {
         let mut hits = Vec::new();
         for parts in self.sections.values() {
             for (&id, page) in parts {
-                let t = page.clearance(pivot.to_array(), back.to_array(), length, 0.38);
+                let t = page.clearance(pivot.to_array(), back.to_array(), length, 0.54);
                 if t < length {
                     hits.push((t, id))
                 }
@@ -369,7 +386,7 @@ impl CameraCollision {
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         for id in roofs.into_iter().chain(hits.into_iter().map(|h| h.1)) {
-            if !ids.contains(&id) {
+            if mode != WallMode::Full && !ids.contains(&id) {
                 if let Some(slot) = ids.iter_mut().find(|v| **v == 0) {
                     *slot = id
                 } else {
@@ -443,4 +460,65 @@ fn section_arm_keeps_solid_walls_and_releases() {
         run(&mut c);
     }
     assert!((run(&mut c).0 - 5.5).abs() < 0.01);
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallMode {
+    #[default]
+    Auto,
+    Full,
+    Low,
+}
+
+impl WallMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "full" => Some(Self::Full),
+            "low" => Some(Self::Low),
+            _ => None,
+        }
+    }
+}
+
+/// Sections own removable geometry only. Closed plinths and walkable floors
+/// stay in the permanent mesh. A contiguous range denotes the active building.
+#[derive(Default, Copy, Clone)]
+pub struct WallSelection {
+    pub ids: [u16; 12],
+    pub building: [u16; 2],
+}
+impl WallSelection {
+    pub fn new(mode: WallMode, ids: [u16; 12], building: [u16; 2]) -> Self {
+        match mode {
+            WallMode::Full => Self::default(),
+            WallMode::Auto => Self {
+                ids,
+                building: [0; 2],
+            },
+            WallMode::Low => Self { ids, building },
+        }
+    }
+    pub fn hides(self, id: u16) -> bool {
+        id != 0 && (self.ids.contains(&id) || (id >= self.building[0] && id <= self.building[1]))
+    }
+    pub fn uniform(self) -> [[f32; 4]; 4] {
+        let mut rows = [[0.; 4]; 4];
+        for (i, id) in self.ids.into_iter().enumerate() {
+            rows[i / 4][i % 4] = id as f32;
+        }
+        rows[3] = [self.building[0] as f32, self.building[1] as f32, 0., 0.];
+        rows
+    }
+}
+#[test]
+fn wall_modes_keep_support_and_neighbours() {
+    let mut ids = [0; 12];
+    ids[9] = 12;
+    let auto = WallSelection::new(WallMode::Auto, ids, [10, 19]);
+    assert!(auto.hides(12) && !auto.hides(11) && !auto.hides(0));
+    assert_eq!(auto.uniform()[2][1], 12.);
+    let low = WallSelection::new(WallMode::Low, ids, [10, 19]);
+    assert!(low.hides(11) && !low.hides(20) && !low.hides(0));
+    assert!(!WallSelection::new(WallMode::Full, ids, [10, 19]).hides(12));
 }

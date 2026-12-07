@@ -23,3 +23,9 @@ fn arm_cut(p:vec3<f32>,eye:vec3<f32>,anchor:vec3<f32>,sill:f32,section:bool,fall
  let side=length(p-anchor-axis*t);
  return t>0.04 && t<1.06 && side<1.05+t*1.4;
 }
+
+// Matches camera::WallSelection::uniform. Zero is permanent geometry.
+fn wall_hidden(id:f32,a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,building:vec4<f32>)->bool{
+ let key=vec4<f32>(id);
+ return id>0. && (any(key==a)||any(key==b)||any(key==c)||(id>=building.x && id<=building.y));
+}
