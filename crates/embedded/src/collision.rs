@@ -110,6 +110,22 @@ impl TrianglePage {
             && self.shape.cast_local_ray(&ray, length, false).is_some()
     }
 
+    /// Check a resting camera volume, including sweeps that started in contact.
+    pub(crate) fn overlaps_sphere(&self, center: [f32; 3], radius: f32) -> bool {
+        if (0..3).any(|i| {
+            center[i] < self.bounds.mins[i] - radius || center[i] > self.bounds.maxs[i] + radius
+        }) {
+            return false;
+        }
+        rapier3d::parry::query::intersection_test(
+            &Isometry::translation(center[0], center[1], center[2]),
+            &Ball::new(radius),
+            &Isometry::identity(),
+            self.shape.as_ref(),
+        )
+        .unwrap_or(false)
+    }
+
     /// First contact for a moving sphere, or the original limit if clear.
     /// Expanding the page bounds keeps grazing contacts conservative.
     pub fn clearance(&self, start: [f32; 3], dir: [f32; 3], limit: f32, radius: f32) -> f32 {

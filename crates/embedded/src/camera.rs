@@ -3,6 +3,9 @@ use crate::collision::TrianglePage;
 use glam::Vec3;
 use std::collections::BTreeMap;
 
+mod adaptive;
+pub use adaptive::{AdaptiveOrbit, OrbitFrame, OrbitProfile, OrbitRequest};
+
 #[cfg_attr(feature = "baking", derive(serde::Serialize, serde::Deserialize))]
 pub struct Obstacles {
     sections: BTreeMap<u16, TrianglePage>,
@@ -528,12 +531,14 @@ fn wall_modes_keep_support_and_neighbours() {
 pub fn wall_building(point: Vec3, zones: &[([f32; 6], [u16; 2])], margin: f32) -> [u16; 2] {
     zones
         .iter()
-        .find_map(|&([x, z, c, s, w, d], ids)| {
-            let (a, b) = (point.x - x, point.z - z);
-            ((a * c + b * s).abs() <= w + margin && (b * c - a * s).abs() <= d + margin)
-                .then_some(ids)
-        })
+        .find_map(|&(bounds, ids)| in_footprint(point, bounds, margin).then_some(ids))
         .unwrap_or_default()
+}
+
+/// Tests an oriented footprint described by X/Z centre, right axis and half extents.
+pub fn in_footprint(point: Vec3, [x, z, c, s, w, d]: [f32; 6], margin: f32) -> bool {
+    let (a, b) = (point.x - x, point.z - z);
+    (a * c + b * s).abs() <= w + margin && (b * c - a * s).abs() <= d + margin
 }
 #[test]
 fn rotated_building_is_local() {
