@@ -35,6 +35,11 @@ pub struct OrbitRequest<'a> {
     /// Section for narrow foreground props. Its meshes can obscure the subject
     /// but keep the arm extended while the lens itself has room. Zero disables it.
     pub silhouette_section: u16,
+    /// The renderer clears this section at the lens, so it can cross the orbit.
+    pub pass_silhouette: bool,
+    /// Optional height above the feet for a horizontal wall probe through
+    /// window sills. Only applies inside the active building.
+    pub sill_probe: Option<f32>,
 }
 
 pub struct OrbitFrame {
@@ -489,6 +494,11 @@ impl Query<'_> {
             .filter_map(|parts| parts.get(&self.request.silhouette_section))
     }
 
+    fn solid_silhouettes(&self) -> impl Iterator<Item = &crate::collision::TrianglePage> + '_ {
+        self.silhouette_geometry()
+            .filter(|_| !self.request.pass_silhouette)
+    }
+
     fn travel_clear(&self, from: Vec3, to: Vec3, cut: WallSelection) -> bool {
         let delta = to - from;
         let distance = delta.length();
@@ -496,7 +506,7 @@ impl Query<'_> {
             || self
                 .geometry(cut)
                 .map(|(_, page)| page)
-                .chain(self.silhouette_geometry())
+                .chain(self.solid_silhouettes())
                 .all(|page| {
                     page.clearance(
                         from.to_array(),
@@ -563,7 +573,7 @@ impl Query<'_> {
             pose.distance
         };
         let clear = if sweep_arm {
-            self.silhouette_geometry().fold(clear, |limit, page| {
+            self.solid_silhouettes().fold(clear, |limit, page| {
                 let eye = self.pivot + preferred.backward * limit;
                 if page.overlaps_sphere(eye.to_array(), self.radius) {
                     // Probe only the end of the arm so another trunk on this
@@ -594,7 +604,7 @@ impl Query<'_> {
         let clear_lens = !self
             .geometry(cut)
             .map(|(_, page)| page)
-            .chain(self.silhouette_geometry())
+            .chain(self.solid_silhouettes())
             .any(|page| page.overlaps_sphere(orbit.eye.to_array(), self.radius));
         let mut visible_landmarks = 0;
         let mut weight = 0;
@@ -684,7 +694,21 @@ impl Query<'_> {
             } else {
                 hits.any(|hit| hit)
             };
-            if (overhead || blocks) && !ids[..next].contains(&id) {
+            // A clear ray through glass should not restore the whole wall.
+            // A horizontal sample below the opening still passes through doors.
+            let sill = !blocks
+                && !overhead
+                && inside
+                && active.is_some_and(|&(_, [first, _, body])| (first..body).contains(&id))
+                && r.sill_probe.is_some_and(|height| {
+                    let target = r.feet + Vec3::Y * height;
+                    ray_hits(
+                        page,
+                        Vec3::new(preferred.eye.x, target.y, preferred.eye.z),
+                        target,
+                    )
+                });
+            if (overhead || blocks || sill) && !ids[..next].contains(&id) {
                 ids[next] = id;
                 next += 1;
                 if next == ids.len() {
@@ -730,6 +754,17 @@ mod tests {
         buildings: &[BuildingZone],
         aspect: f32,
     ) -> OrbitFrame {
+        test_frame(state, scene, mode, buildings, aspect, false)
+    }
+
+    fn test_frame(
+        state: &mut AdaptiveOrbit,
+        scene: &CameraCollision,
+        mode: WallMode,
+        buildings: &[BuildingZone],
+        aspect: f32,
+        pass_silhouette: bool,
+    ) -> OrbitFrame {
         let mut framing = Preset::Follow.framing();
         framing.pitch = 0.;
         state.resolve(
@@ -746,6 +781,8 @@ mod tests {
                 walls: mode,
                 buildings,
                 silhouette_section: 31,
+                pass_silhouette,
+                sill_probe: Some(0.55),
             },
             OrbitProfile {
                 fixed_angles: false,
@@ -839,6 +876,26 @@ mod tests {
     }
 
     #[test]
+    fn sill_keeps_window_section_open_but_an_empty_doorway_stays_visible() {
+        let zones = [([0., 0., 1., 0., 2., 1.], [5, 6, 7])];
+        for (height, hidden) in [(0.86, true), (0.25, false)] {
+            let mut scene = CameraCollision::default();
+            scene.insert(
+                None,
+                Obstacles::build_sectioned(wall(1., height).map(|t| (5 << 16, t))).0,
+            );
+            let view = frame(
+                &mut AdaptiveOrbit::default(),
+                &scene,
+                WallMode::Auto,
+                &zones,
+                1.8,
+            );
+            assert_eq!(view.walls.hides(5), hidden);
+        }
+    }
+
+    #[test]
     fn narrow_foreground_keeps_the_lens_and_reports_a_silhouette() {
         let mut scene = CameraCollision::default();
         let panel = [
@@ -875,6 +932,19 @@ mod tests {
         let lens_contact = cold(&scene);
         assert!(lens_contact.lens_clear && lens_contact.distance > 3.4);
         assert!(lens_contact.distance < clear.distance);
+        let mut state = AdaptiveOrbit::default();
+        test_frame(
+            &mut state,
+            &CameraCollision::default(),
+            WallMode::Auto,
+            &[],
+            1.8,
+            true,
+        );
+        let through = test_frame(&mut state, &scene, WallMode::Auto, &[], 1.8, true);
+        assert_eq!(through.distance, clear.distance);
+        assert_eq!(through.yaw_offset, 0.);
+        assert!(through.lens_clear);
     }
 
     #[test]
@@ -900,6 +970,8 @@ mod tests {
                     walls: WallMode::Auto,
                     buildings: &[],
                     silhouette_section: 31,
+                    pass_silhouette: false,
+                    sill_probe: Some(0.55),
                 },
                 OrbitProfile {
                     fixed_angles: true,
