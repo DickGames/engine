@@ -237,10 +237,29 @@ struct Part {
     x: Vec3,
 }
 impl Parts {
+    /// Build a material-independent index. Closed bases take precedence at
+    /// the seam shared by the permanent top face and the removable wall.
+    /// Group order defines stable one-based IDs. Zero always means permanent.
+    pub fn architecture(bases: &[[f32; 7]], groups: &[Vec<[f32; 7]>]) -> Self {
+        assert!(groups.len() <= 32767);
+        let mut index = Self::default();
+        for (id, parts) in std::iter::once(bases)
+            .chain(groups.iter().map(Vec::as_slice))
+            .enumerate()
+        {
+            for &[x, y, z, w, h, d, yaw] in parts {
+                index.insert_box(id as u16, Vec3::new(x, y, z), Vec3::new(w, h, d), yaw);
+            }
+        }
+        index
+    }
     pub fn insert(&mut self, id: u16, center: Vec3, size: Vec3, yaw: f32) {
+        assert!(id > 0);
+        self.insert_box(id, center, size, yaw);
+    }
+    fn insert_box(&mut self, id: u16, center: Vec3, size: Vec3, yaw: f32) {
         assert!(
-            id > 0
-                && id <= 32767
+            id <= 32767
                 && center.is_finite()
                 && size.is_finite()
                 && size.min_element() > 0.
@@ -345,4 +364,20 @@ fn room_cut_tracks_obstruction() {
     let (cut, fade) = mask.room_cut(Vec3::Y, 1.);
     assert_eq!(fade, 0.7);
     assert_eq!(cut.0, [0., 1., 0., 1.]);
+}
+
+#[test]
+fn wall_cap_survives_section_switch() {
+    let p = Parts::architecture(
+        &[[0., 0.16, 0., 2., 0.32, 0.2, 0.]],
+        &[vec![[0., 1.32, 0., 2., 2., 0.2, 0.]]],
+    );
+    assert_eq!(
+        p.section([[0., 0.32, 0.], [1., 0.32, 0.], [0., 0.32, 0.1]]),
+        0
+    );
+    assert_eq!(
+        p.section([[0., 0.32, 0.1], [1., 0.32, 0.1], [0., 2., 0.1]]),
+        1
+    );
 }
