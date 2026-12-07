@@ -11,6 +11,9 @@ pub struct OrbitProfile {
     /// Preserve player angles. In cutaway modes the host must apply
     /// foreground_coverage to scenery using the returned foreground flag.
     pub fixed_angles: bool,
+    /// Horizontal speed at which automatic angular corrections run at half
+    /// speed. Zero keeps the same response at every speed.
+    pub steering_half_speed: f32,
     pub max_distance: f32,
     pub comfort_distance: f32,
     pub ceiling_probe: f32,
@@ -50,6 +53,7 @@ pub struct OrbitFrame {
 /// State for one tracked subject. Reset after a teleport or a camera-mode change.
 #[derive(Default)]
 pub struct AdaptiveOrbit {
+    speed: f32,
     range: Option<f32>,
     last: Option<Pose>,
     last_eye: Vec3,
@@ -145,11 +149,20 @@ impl AdaptiveOrbit {
         profile: OrbitProfile,
     ) -> OrbitFrame {
         let dt = request.dt.clamp(0., 0.1);
+        let pivot = request.feet + Vec3::Y * request.framing.height;
+        if self.last.is_some() && dt > 0. {
+            let travel = pivot - self.last_pivot;
+            self.speed = approach(self.speed, travel.x.hypot(travel.z) / dt, 9., dt);
+        }
+        let steering = if profile.steering_half_speed > 0. {
+            1. / (1. + (self.speed / profile.steering_half_speed).powi(2))
+        } else {
+            1.
+        };
         let range = self.range.get_or_insert(profile.max_distance);
         *range = approach(*range, profile.max_distance, 14., dt);
         let length = request.framing.distance.min(*range).max(0.001);
         let comfort = length.min(profile.comfort_distance);
-        let pivot = request.feet + Vec3::Y * request.framing.height;
         // Enclose all four corners of the perspective near plane plus clearance.
         let radius = (request.near
             * (1.
@@ -279,8 +292,8 @@ impl AdaptiveOrbit {
             (self.release_hold - dt).max(0.)
         };
         if let Some(last) = previous {
-            pose.yaw = step_towards(last.yaw, pose.yaw, 3.5 * dt);
-            pose.lift = step_towards(last.lift, pose.lift, 2.4 * dt);
+            pose.yaw = step_towards(last.yaw, pose.yaw, 3.5 * dt * steering);
+            pose.lift = step_towards(last.lift, pose.lift, 2.4 * dt * steering);
             let goal = if self.release_hold > 0. && !shortened {
                 last.distance.min(length)
             } else {
@@ -736,6 +749,7 @@ mod tests {
             },
             OrbitProfile {
                 fixed_angles: false,
+                steering_half_speed: 0.,
                 max_distance: 4.,
                 comfort_distance: 2.8,
                 ceiling_probe: 4.,
@@ -889,6 +903,7 @@ mod tests {
                 },
                 OrbitProfile {
                     fixed_angles: true,
+                    steering_half_speed: 4.,
                     max_distance: 5.,
                     comfort_distance: 2.8,
                     ceiling_probe: 0.,
