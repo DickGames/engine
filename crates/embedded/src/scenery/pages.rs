@@ -296,19 +296,25 @@ mod tests {
         pool.release(a.slot.unwrap());
         let c = upload(&mut pool, 3);
         assert_eq!(c.slot.as_ref().unwrap().range.start, 0);
-        let mut list = batches::List::default();
-        for (map, expected) in [(&b, [3, 4, 5]), (&c, [0, 1, 2])] {
-            let geometry = &map.groups[0].cells[0].draws[0].geometry;
-            list.mesh(&map.local, None, false, |out| {
-                let start = out.len();
-                map.append_indices(geometry, out, None);
-                assert_eq!(out[start..], expected);
-            });
+        let mut scratch = batches::Scratch::default();
+        let mut streams = batches::Streams::default();
+        for _ in 0..3 {
+            let mut list = batches::List::new(&mut scratch);
+            for (map, expected) in [(&b, [3, 4, 5]), (&c, [0, 1, 2])] {
+                let geometry = &map.groups[0].cells[0].draws[0].geometry;
+                list.mesh(&map.local, None, false, |out| {
+                    let start = out.len();
+                    map.append_indices(geometry, out, None);
+                    assert_eq!(out[start..], expected);
+                });
+            }
+            assert_eq!(
+                list.prepare(&device, &queue, &mut streams, &mut scratch, false),
+                1
+            );
+            assert_eq!(streams.work.static_triangles, 2);
         }
-        assert_eq!(
-            list.prepare(&device, &queue, &mut Default::default(), false),
-            1
-        );
+        assert!(scratch.bytes() > 0);
         queue.submit([]);
         pool.release(b.slot.unwrap());
         pool.release(c.slot.unwrap());

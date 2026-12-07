@@ -4,16 +4,16 @@ use super::*;
 use wgpu::{Buffer, BufferUsages as Usage};
 
 #[derive(Default)]
-struct Stream {
+struct Stream<T> {
     gpu: Option<Buffer>,
-    previous: Vec<u8>,
+    previous: Vec<T>,
 }
-impl Stream {
+impl<T: bytemuck::Pod> Stream<T> {
     fn upload(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        data: &[u8],
+        next: &mut Vec<T>,
         usage: Usage,
         compute: bool,
     ) -> &Buffer {
@@ -24,6 +24,7 @@ impl Stream {
             } else {
                 Usage::empty()
             };
+        let data = bytemuck::cast_slice::<T, u8>(next);
         let len = data.len().max(4) as u64;
         if self.gpu.as_ref().is_none_or(|b| {
             b.size() < len || b.usage() != usage || b.size() > len.saturating_mul(4).max(256 * 1024)
@@ -37,16 +38,21 @@ impl Stream {
             self.previous.clear();
         }
         let gpu = self.gpu.as_ref().unwrap();
-        if data != self.previous {
-            if let Some(range) = changed_range(&self.previous, data) {
-                queue.write_buffer(gpu, range.start as u64, &data[range.clone()]);
-                self.previous.resize(data.len(), 0);
-                self.previous[range.clone()].copy_from_slice(&data[range]);
-            }
-            self.previous.truncate(data.len());
-            if self.previous.capacity() > data.len().saturating_mul(4).max(262144) {
-                self.previous.shrink_to_fit();
-            }
+        if let Some(range) = changed_range(bytemuck::cast_slice(&self.previous), data) {
+            queue.write_buffer(gpu, range.start as u64, &data[range]);
+        }
+        // The newly assembled list already is an exact CPU mirror. Retain it
+        // for the next diff and recycle the old allocation across scene passes.
+        std::mem::swap(&mut self.previous, next);
+        next.clear();
+        if self.previous.capacity()
+            > self
+                .previous
+                .len()
+                .saturating_mul(4)
+                .max(262144 / std::mem::size_of::<T>())
+        {
+            self.previous.shrink_to_fit();
         }
         gpu
     }
@@ -75,8 +81,8 @@ pub(super) struct Streams {
     pub(super) work: crate::frame::StaticWork,
     pub(super) clusters: ClusterStats,
     commands: Vec<Command>,
-    indices: Stream,
-    instances: Stream,
+    indices: Stream<u32>,
+    instances: Stream<u8>,
 }
 impl Streams {
     pub(super) fn invalidate(&mut self) {
@@ -88,7 +94,7 @@ impl Streams {
         self.idle <= 120
     }
     pub(super) fn cpu_bytes(&self) -> u64 {
-        (self.indices.previous.capacity()
+        (4 * self.indices.previous.capacity()
             + self.instances.previous.capacity()
             + self.commands.capacity() * std::mem::size_of::<Command>()
             + self
@@ -98,9 +104,9 @@ impl Streams {
                 .sum::<usize>()) as u64
     }
     pub(super) fn gpu_bytes(&self) -> u64 {
-        [&self.indices, &self.instances]
+        [&self.indices.gpu, &self.instances.gpu]
             .into_iter()
-            .map(|s| s.gpu.as_ref().map_or(0, Buffer::size))
+            .map(|s| s.as_ref().map_or(0, Buffer::size))
             .sum()
     }
 }
@@ -127,6 +133,18 @@ enum Source<'a> {
     Shared(&'a Geometry, Range<u64>),
 }
 #[derive(Default)]
+pub(super) struct Scratch {
+    indices: Vec<u32>,
+    placements: Vec<u8>,
+}
+
+impl Scratch {
+    pub(super) fn bytes(&self) -> u64 {
+        (4 * self.indices.capacity() + self.placements.capacity()) as u64
+    }
+}
+
+#[derive(Default)]
 pub(super) struct List<'a> {
     indices: Vec<u32>,
     local: Vec<(Source<'a>, Vec<Span>)>,
@@ -134,6 +152,13 @@ pub(super) struct List<'a> {
     lookup: HashMap<*const Buffers, usize>,
 }
 impl<'a> List<'a> {
+    pub(super) fn new(scratch: &mut Scratch) -> Self {
+        Self {
+            indices: std::mem::take(&mut scratch.indices),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn mesh(
         &mut self,
         vertex: &'a Buffer,
@@ -192,11 +217,13 @@ impl<'a> List<'a> {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         streams: &mut Streams,
+        scratch: &mut Scratch,
         compute: bool,
     ) -> u32 {
         streams.commands.clear();
         streams.work = Default::default();
-        let mut placements = bytemuck::bytes_of(&pack_instance(UNIT)).to_vec();
+        let placements = &mut scratch.placements;
+        placements.extend_from_slice(bytemuck::bytes_of(&pack_instance(UNIT)));
         let unit = 0..placements.len() as u64;
         for model in self.models {
             let start = placements.len() as u64;
@@ -213,17 +240,14 @@ impl<'a> List<'a> {
                 spans,
             ));
         }
-        let indices = streams.indices.upload(
-            device,
-            queue,
-            bytemuck::cast_slice(&self.indices),
-            Usage::INDEX,
-            compute,
-        );
-        let instances =
+        let indices =
             streams
-                .instances
-                .upload(device, queue, &placements, Usage::VERTEX, compute);
+                .indices
+                .upload(device, queue, &mut self.indices, Usage::INDEX, compute);
+        scratch.indices = self.indices;
+        let instances = streams
+            .instances
+            .upload(device, queue, placements, Usage::VERTEX, compute);
         let calls = self.local.len() as u32;
         for (source, spans) in self.local {
             let (local, vertex, index, instance, counts) = match source {

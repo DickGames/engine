@@ -844,6 +844,7 @@ enum PageId {
 pub struct Scene {
     // Main, reflection, shadow, static, dynamic, Hi-Z each retain independent uploads.
     streams: [Vec<batches::Streams>; 6],
+    batch_scratch: batches::Scratch,
     pass_index: [usize; 6],
     selection: Option<(Mat4, Vec3, u32, f32, DetailPolicy)>,
     revision: u64,
@@ -942,6 +943,7 @@ impl Scene {
             scratch: Default::default(),
             shadow: Default::default(),
             streams: Default::default(),
+            batch_scratch: Default::default(),
             pass_index: [0; 6],
             selection: None,
             revision: 0,
@@ -1101,6 +1103,7 @@ impl Scene {
                 .keys()
                 .map(|key| (key.0.capacity() + 4 * key.1.capacity()) as u64)
                 .sum::<u64>()
+            + self.batch_scratch.bytes()
             + self
                 .streams
                 .iter()
@@ -1362,7 +1365,7 @@ impl Scene {
             self.cache_stats[2] = self.cache_stats[2].wrapping_add(1);
             slot.stats = [0; 14];
             slot.clusters = ClusterStats::default();
-            let mut list = batches::List::default();
+            let mut list = batches::List::new(&mut self.batch_scratch);
             let cut = clusters::Cut::new(view, self.height, self.quality);
             let planes = cut.planes;
             let (selected, proxies) = match mode {
@@ -1442,7 +1445,8 @@ impl Scene {
                     }
                 }
             }
-            slot.stats[7 + mode] = list.prepare(&self.device, queue, slot, hiz.is_some());
+            slot.stats[7 + mode] =
+                list.prepare(&self.device, queue, slot, &mut self.batch_scratch, hiz.is_some());
             slot.plan = Some(key);
         }
         if mode == 0 && dynamic.is_none() {
