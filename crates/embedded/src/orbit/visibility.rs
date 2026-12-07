@@ -253,6 +253,22 @@ impl Parts {
         }
         index
     }
+    /// Insert owner boxes before removable sections. This protects shared
+    /// seams and keeps furniture in its building even against a cut wall.
+    pub fn owned_architecture(owners: &[(u16, Vec<[f32; 7]>)], groups: &[Vec<[f32; 7]>]) -> Self {
+        assert!(groups.len() <= 32767);
+        let mut index = Self::default();
+        for (id, parts) in owners
+            .iter()
+            .map(|(id, v)| (*id, v))
+            .chain(groups.iter().enumerate().map(|(i, v)| ((i + 1) as u16, v)))
+        {
+            for &[x, y, z, w, h, d, yaw] in parts {
+                index.insert(id, Vec3::new(x, y, z), Vec3::new(w, h, d), yaw);
+            }
+        }
+        index
+    }
     pub fn insert(&mut self, id: u16, center: Vec3, size: Vec3, yaw: f32) {
         assert!(id > 0);
         self.insert_box(id, center, size, yaw);

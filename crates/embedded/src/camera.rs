@@ -541,3 +541,90 @@ fn rotated_building_is_local() {
     assert_eq!(wall_building(Vec3::Z * 4.2, &zones, 0.3), [1, 16]);
     assert_eq!(wall_building(Vec3::X * 4.2, &zones, 0.3), [0; 2]);
 }
+
+/// IDs first..last are cutaway sections. Optional intermediate IDs cover
+/// upper floors. The final body ID owns permanent indoor furniture and bases.
+pub type BuildingZone = ([f32; 6], [u16; 3]);
+
+impl CameraCollision {
+    /// Outside, switch the whole building only on a real silhouette hit.
+    /// The wide arm sweep is a candidate list, never sufficient on its own.
+    pub fn building_view(
+        &self,
+        mode: WallMode,
+        mut ids: [u16; 12],
+        zones: &[BuildingZone],
+        eye: Vec3,
+        avatar: Vec3,
+    ) -> WallSelection {
+        if mode == WallMode::Full {
+            return WallSelection::default();
+        }
+        let mut range = [0; 2];
+        let right = (eye - avatar).cross(Vec3::Y).normalize_or_zero();
+        for &(bounds, [first, last, body]) in zones {
+            let inside = wall_building(avatar, &[(bounds, [first, last])], 0.)[0] != 0;
+            let owns = |id: u16| id >= first && id <= body;
+            let candidate = ids.iter().copied().any(owns);
+            for id in &mut ids {
+                if *id == body || (!inside && owns(*id)) {
+                    *id = 0;
+                }
+            }
+            if inside {
+                if mode == WallMode::Low {
+                    range = [first, last];
+                }
+                continue;
+            }
+            if !candidate {
+                continue;
+            }
+            let hits = self.sections.values().any(|pages| {
+                pages.range(first..=body).any(|(_, page)| {
+                    [-0.55, 0.25, 0.85].into_iter().any(|height| {
+                        [-0.29, 0., 0.29].into_iter().any(|side| {
+                            let delta = avatar + Vec3::Y * height + right * side - eye;
+                            let length = delta.length();
+                            length > 0.05
+                                && page.blocks(
+                                    eye.to_array(),
+                                    (delta / length).to_array(),
+                                    length - 0.05,
+                                )
+                        })
+                    })
+                })
+            });
+            if hits {
+                range = [first, body];
+            }
+        }
+        WallSelection {
+            ids,
+            building: range,
+        }
+    }
+}
+
+#[test]
+fn exterior_switch_requires_an_actual_foreground_hit() {
+    let mut c = CameraCollision::default();
+    let mut page = Obstacles::build([]);
+    page.sections.insert(
+        1,
+        TrianglePage::build(vec![[[-2., -2., 1.], [2., -2., 1.], [0., 3., 1.]]]).unwrap(),
+    );
+    c.insert(None, page);
+    let zones = [([0., 2., 1., 0., 2., 1.], [1, 2, 4])];
+    let mut ids = [0; 12];
+    ids[0] = 1;
+    ids[1] = 4;
+    let view = |eye, actor| c.building_view(WallMode::Auto, ids, &zones, eye, actor);
+    let outside = view(Vec3::Z * 2., Vec3::ZERO);
+    assert!(outside.hides(1) && outside.hides(4) && !outside.hides(5));
+    assert!(!view(-Vec3::Z * 2., Vec3::ZERO).hides(1));
+    assert!(!view(Vec3::X * 3., Vec3::ZERO).hides(4));
+    let inside = view(Vec3::ZERO, Vec3::Z * 2.);
+    assert!(inside.hides(1) && !inside.hides(4));
+}
