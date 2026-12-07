@@ -1,4 +1,6 @@
-use super::{wall_building, BuildingZone, CameraCollision, WallMode, WallSelection};
+use super::{
+    building_selection, in_footprint, BuildingZone, CameraCollision, WallMode, WallSelection,
+};
 use crate::orbit::{Framing, Orbit};
 use glam::Vec3;
 
@@ -222,10 +224,7 @@ impl Query<'_> {
         let active = r
             .buildings
             .iter()
-            .find_map(|&(bounds, [first, last, body])| {
-                (wall_building(r.feet, &[(bounds, [first, last])], 0.)[0] != 0)
-                    .then_some(first..body)
-            });
+            .find_map(|&(bounds, ids)| in_footprint(r.feet, bounds, 0.).then_some(ids));
         let mut ids = [0; 12];
         let mut next = 0;
         for (&id, page) in self
@@ -234,8 +233,11 @@ impl Query<'_> {
             .values()
             .flat_map(|parts| parts.iter())
         {
+            if active.is_some_and(|[_, _, body]| id == body) {
+                continue;
+            }
             let overhead = ceiling_probe > 0.
-                && active.as_ref().is_some_and(|range| range.contains(&id))
+                && active.is_some_and(|[first, _, body]| (first..body).contains(&id))
                 && page.blocks(self.pivot.to_array(), Vec3::Y.to_array(), ceiling_probe);
             if (overhead
                 || r.landmarks
@@ -250,13 +252,8 @@ impl Query<'_> {
                 }
             }
         }
-        self.collision.building_view(
-            r.walls,
-            ids,
-            r.buildings,
-            preferred.eye,
-            r.feet + Vec3::Y * 0.82,
-        )
+        // Exterior candidates are already confirmed by the subject sight rays.
+        building_selection(r.walls, ids, r.buildings, r.feet, |_, _| true)
     }
 }
 
@@ -345,7 +342,10 @@ mod tests {
         let mut scene = CameraCollision::default();
         let mut state = AdaptiveOrbit::default();
         let empty = frame(&mut state, &scene, WallMode::Full, &[], 1.8);
-        scene.insert(Some(0), Obstacles::build(wall(1.25, 9.).map(|t| (false, t))));
+        scene.insert(
+            Some(0),
+            Obstacles::build(wall(1.25, 9.).map(|t| (false, t))),
+        );
         let blocked = frame(&mut state, &scene, WallMode::Full, &[], 1.8);
         assert!(blocked.distance < 2.8 && blocked.orbit.eye.z < 1.10);
         assert!(blocked.lens_clear && blocked.visible_landmarks == 4);

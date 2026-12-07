@@ -25,6 +25,35 @@ impl Obstacles {
             conditional,
         }
     }
+
+    /// Build both query indexes used by a scene with authored cutaways.
+    /// Tags store the cutaway section in the upper 16 bits and the
+    /// physical visibility group in the lower 16 bits.
+    pub fn build_sectioned(
+        triangles: impl IntoIterator<Item = (u32, [[f32; 3]; 3])>,
+    ) -> (Self, VisibilityPage) {
+        let mut parts = BTreeMap::<u16, Vec<_>>::new();
+        let mut fixed = vec![];
+        let mut physical = vec![];
+        for (tag, triangle) in triangles {
+            let id = (tag >> 16) as u16;
+            let group = tag & 65535;
+            if group != 0 {
+                physical.push((group, triangle));
+            }
+            if id == 0 {
+                fixed.push((group != 0, triangle));
+            } else {
+                parts.entry(id).or_default().push(triangle);
+            }
+        }
+        let mut obstacles = Self::build(fixed);
+        obstacles.sections = parts
+            .into_iter()
+            .filter_map(|(id, triangles)| Some((id, TrianglePage::build(triangles)?)))
+            .collect();
+        (obstacles, VisibilityPage::build(physical))
+    }
 }
 #[derive(Default)]
 pub struct CameraCollision {
@@ -276,31 +305,16 @@ impl QuerySource {
     }
     /// Upper 16 bits carry the visual section, lower bits the physical visibility group.
     pub fn build_sections(&self) -> Result<(Obstacles, VisibilityPage), String> {
-        let mut parts = BTreeMap::<u16, Vec<_>>::new();
-        let mut fixed = vec![];
-        let mut physical = vec![];
-        for &(tag, face) in &self.faces {
-            if face.iter().any(|&i| i as usize >= self.points.len()) {
-                return Err("Invalid section triangle".into());
-            }
-            let tri = face.map(|i| self.points[i as usize]);
-            let id = (tag >> 16) as u16;
-            let group = tag & 65535;
-            if group != 0 {
-                physical.push((group, tri))
-            }
-            if id == 0 {
-                fixed.push((group != 0, tri))
-            } else {
-                parts.entry(id).or_default().push(tri)
-            }
+        if self
+            .faces
+            .iter()
+            .any(|(_, face)| face.iter().any(|&i| i as usize >= self.points.len()))
+        {
+            return Err("Invalid section triangle".into());
         }
-        let mut obstacles = Obstacles::build(fixed);
-        obstacles.sections = parts
-            .into_iter()
-            .filter_map(|(id, t)| Some((id, TrianglePage::build(t)?)))
-            .collect();
-        Ok((obstacles, VisibilityPage::build(physical)))
+        Ok(Obstacles::build_sectioned(self.faces.iter().map(
+            |&(tag, face)| (tag, face.map(|i| self.points[i as usize])),
+        )))
     }
     pub fn build(&self) -> Result<(Obstacles, VisibilityPage), String> {
         if self
@@ -557,35 +571,14 @@ impl CameraCollision {
     pub fn building_view(
         &self,
         mode: WallMode,
-        mut ids: [u16; 12],
+        ids: [u16; 12],
         zones: &[BuildingZone],
         eye: Vec3,
         avatar: Vec3,
     ) -> WallSelection {
-        if mode == WallMode::Full {
-            return WallSelection::default();
-        }
-        let mut range = [0; 2];
         let right = (eye - avatar).cross(Vec3::Y).normalize_or_zero();
-        for &(bounds, [first, last, body]) in zones {
-            let inside = wall_building(avatar, &[(bounds, [first, last])], 0.)[0] != 0;
-            let owns = |id: u16| id >= first && id <= body;
-            let candidate = ids.iter().copied().any(owns);
-            for id in &mut ids {
-                if *id == body || (!inside && owns(*id)) {
-                    *id = 0;
-                }
-            }
-            if inside {
-                if mode == WallMode::Low {
-                    range = [first, last];
-                }
-                continue;
-            }
-            if !candidate {
-                continue;
-            }
-            let hits = self.sections.values().any(|pages| {
+        building_selection(mode, ids, zones, avatar, |first, body| {
+            self.sections.values().any(|pages| {
                 pages.range(first..=body).any(|(_, page)| {
                     [-0.55, 0.25, 0.85].into_iter().any(|height| {
                         [-0.29, 0., 0.29].into_iter().any(|side| {
@@ -600,15 +593,44 @@ impl CameraCollision {
                         })
                     })
                 })
-            });
-            if hits {
-                range = [first, body];
+            })
+        })
+    }
+}
+
+fn building_selection(
+    mode: WallMode,
+    mut ids: [u16; 12],
+    zones: &[BuildingZone],
+    subject: Vec3,
+    exterior_hit: impl Fn(u16, u16) -> bool,
+) -> WallSelection {
+    if mode == WallMode::Full {
+        return WallSelection::default();
+    }
+    let mut range = [0; 2];
+    for &(bounds, [first, last, body]) in zones {
+        let inside = in_footprint(subject, bounds, 0.);
+        let owns = |id: u16| id >= first && id <= body;
+        let candidate = ids.iter().copied().any(owns);
+        for id in &mut ids {
+            if *id == body || (!inside && owns(*id)) {
+                *id = 0;
             }
         }
-        WallSelection {
-            ids,
-            building: range,
+        if inside {
+            if mode == WallMode::Low {
+                range = [first, last];
+            }
+            continue;
         }
+        if candidate && exterior_hit(first, body) {
+            range = [first, body];
+        }
+    }
+    WallSelection {
+        ids,
+        building: range,
     }
 }
 
