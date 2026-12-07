@@ -26,9 +26,9 @@ pub struct OrbitRequest<'a> {
     pub landmarks: &'a [Vec3],
     pub walls: WallMode,
     pub buildings: &'a [BuildingZone],
-    /// Section the renderer fades within the camera-to-subject corridor.
-    /// Its meshes do not shorten the camera arm. Zero disables soft occlusion.
-    pub soft_section: u16,
+    /// Section for narrow foreground props. Its meshes can obscure the subject
+    /// but keep the arm extended while the lens itself has room. Zero disables it.
+    pub silhouette_section: u16,
 }
 
 pub struct OrbitFrame {
@@ -39,6 +39,7 @@ pub struct OrbitFrame {
     pub yaw_offset: f32,
     pub lens_clear: bool,
     pub visible_landmarks: usize,
+    pub silhouette: bool,
 }
 
 /// State for one tracked subject. Reset after a teleport or a camera-mode change.
@@ -411,23 +412,36 @@ impl Query<'_> {
             .chain(self.collision.sections.values().flat_map(move |sections| {
                 sections
                     .iter()
-                    .filter(move |&(&id, _)| id != self.request.soft_section && !cut.hides(id))
+                    .filter(move |&(&id, _)| {
+                        id != self.request.silhouette_section && !cut.hides(id)
+                    })
                     .map(|(&id, page)| (id, page))
             }))
+    }
+
+    fn silhouette_geometry(&self) -> impl Iterator<Item = &crate::collision::TrianglePage> + '_ {
+        self.collision
+            .sections
+            .values()
+            .filter_map(|parts| parts.get(&self.request.silhouette_section))
     }
 
     fn travel_clear(&self, from: Vec3, to: Vec3, cut: WallSelection) -> bool {
         let delta = to - from;
         let distance = delta.length();
         distance < 0.001
-            || self.geometry(cut).all(|(_, page)| {
-                page.clearance(
-                    from.to_array(),
-                    (delta / distance).to_array(),
-                    distance,
-                    self.radius,
-                ) >= distance - 0.001
-            })
+            || self
+                .geometry(cut)
+                .map(|(_, page)| page)
+                .chain(self.silhouette_geometry())
+                .all(|page| {
+                    page.clearance(
+                        from.to_array(),
+                        (delta / distance).to_array(),
+                        distance,
+                        self.radius,
+                    ) >= distance - 0.001
+                })
     }
 
     fn shot(
@@ -485,6 +499,27 @@ impl Query<'_> {
         } else {
             pose.distance
         };
+        let clear = if sweep_arm {
+            self.silhouette_geometry().fold(clear, |limit, page| {
+                let eye = self.pivot + preferred.backward * limit;
+                if page.overlaps_sphere(eye.to_array(), self.radius) {
+                    // Probe only the end of the arm so another trunk on this
+                    // streamed page cannot collapse the entire distance.
+                    let start = (limit - 0.7).max(0.);
+                    start
+                        + page.clearance(
+                            (self.pivot + preferred.backward * start).to_array(),
+                            preferred.backward.to_array(),
+                            limit - start,
+                            self.radius,
+                        )
+                } else {
+                    limit
+                }
+            })
+        } else {
+            clear
+        };
         let distance = if clear < pose.distance {
             (clear - 0.035).max(0.)
         } else {
@@ -495,7 +530,9 @@ impl Query<'_> {
         let (orbit, pitch) = self.orbit(Pose { distance, ..pose });
         let clear_lens = !self
             .geometry(cut)
-            .any(|(_, page)| page.overlaps_sphere(orbit.eye.to_array(), self.radius));
+            .map(|(_, page)| page)
+            .chain(self.silhouette_geometry())
+            .any(|page| page.overlaps_sphere(orbit.eye.to_array(), self.radius));
         let mut visible_landmarks = 0;
         let mut weight = 0;
         if clear_lens {
@@ -513,6 +550,13 @@ impl Query<'_> {
                 }
             }
         }
+        let silhouette = !r.landmarks.is_empty()
+            && visible_landmarks == r.landmarks.len()
+            && self.silhouette_geometry().any(|page| {
+                r.landmarks
+                    .iter()
+                    .any(|&point| ray_hits(page, orbit.eye, point))
+            });
         Shot {
             pose,
             score: (
@@ -531,6 +575,7 @@ impl Query<'_> {
                 yaw_offset: pose.yaw,
                 lens_clear: clear_lens,
                 visible_landmarks,
+                silhouette,
             },
         }
     }
@@ -554,7 +599,7 @@ impl Query<'_> {
             .values()
             .flat_map(|parts| parts.iter())
         {
-            if id == r.soft_section || active.is_some_and(|&(_, [_, _, body])| id == body) {
+            if id == r.silhouette_section || active.is_some_and(|&(_, [_, _, body])| id == body) {
                 continue;
             }
             let overhead = ceiling_probe > 0.
@@ -636,7 +681,7 @@ mod tests {
                 landmarks: &POINTS,
                 walls: mode,
                 buildings,
-                soft_section: 0,
+                silhouette_section: 31,
             },
             OrbitProfile {
                 max_distance: 4.,
@@ -725,6 +770,45 @@ mod tests {
         }
         assert!(state.resolve(empty, WallMode::Auto, dt).hides(12));
         assert!(!state.resolve(empty, WallMode::Full, dt).hides(12));
+    }
+
+    #[test]
+    fn narrow_foreground_keeps_the_lens_and_reports_a_silhouette() {
+        let mut scene = CameraCollision::default();
+        let panel = [
+            [[-0.19, 0., 1.], [0.19, 0., 1.], [0.19, 3., 1.]],
+            [[-0.19, 0., 1.], [0.19, 3., 1.], [-0.19, 3., 1.]],
+        ];
+        let cold = |scene: &CameraCollision| {
+            frame(
+                &mut AdaptiveOrbit::default(),
+                scene,
+                WallMode::Auto,
+                &[],
+                1.8,
+            )
+        };
+        let clear = cold(&scene);
+        scene.insert(
+            None,
+            Obstacles::build_sectioned(panel.map(|triangle| (31 << 16, triangle))).0,
+        );
+        let occluded = cold(&scene);
+        assert_eq!(occluded.distance, clear.distance);
+        assert!(occluded.silhouette && occluded.lens_clear && !occluded.walls.hides(31));
+        scene.insert(
+            None,
+            Obstacles::build_sectioned(panel.map(|triangle| {
+                (
+                    31 << 16,
+                    triangle.map(|[x, y, _]| [x, y, clear.orbit.eye.z]),
+                )
+            }))
+            .0,
+        );
+        let lens_contact = cold(&scene);
+        assert!(lens_contact.lens_clear && lens_contact.distance > 3.4);
+        assert!(lens_contact.distance < clear.distance);
     }
 
     #[test]

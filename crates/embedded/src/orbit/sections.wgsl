@@ -29,12 +29,3 @@ fn wall_hidden(id:f32,a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,building:vec4<f32>)->b
  let key=vec4<f32>(id);
  return id>0. && (any(key==a)||any(key==b)||any(key==c)||(id>=building.x && id<=building.y));
 }
-
-// Soften tall foreground props along the viewing corridor. Feather widely
-// in height so a close trunk keeps a faint outline above and below the subject.
-fn soft_occluder_coverage(point:vec3<f32>,eye:vec3<f32>,back:vec3<f32>,arm:f32)->f32{
- let delta=point-eye;
- let along=clamp(dot(delta.xz,back.xz)/max(dot(back.xz,back.xz),.02),-arm,0.);
- let lateral=(delta-back*along)*vec3<f32>(1.,.20,1.);
- return mix(.08,1.,smoothstep(.46,.90,length(lateral)))*smoothstep(.20,.42,length(delta));
-}
