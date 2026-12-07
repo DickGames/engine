@@ -29,3 +29,11 @@ fn wall_hidden(id:f32,a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,building:vec4<f32>)->b
  let key=vec4<f32>(id);
  return id>0. && (any(key==a)||any(key==b)||any(key==c)||(id>=building.x && id<=building.y));
 }
+
+// Fade authored soft occluders only along the viewing corridor. Hold a fully
+// clear core for the subject and lens, with a smooth edge in world space.
+fn soft_occluder_coverage(point:vec3<f32>,eye:vec3<f32>,back:vec3<f32>,arm:f32)->f32{
+ let delta=point-eye;
+ let nearest=eye+back*clamp(dot(delta,back),-arm,0.);
+ return smoothstep(.48,.86,length(point-nearest));
+}

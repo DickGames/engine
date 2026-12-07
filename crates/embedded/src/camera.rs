@@ -577,7 +577,7 @@ impl CameraCollision {
         avatar: Vec3,
     ) -> WallSelection {
         let right = (eye - avatar).cross(Vec3::Y).normalize_or_zero();
-        building_selection(mode, ids, zones, avatar, |first, body| {
+        building_selection(mode, ids, zones, avatar, 0., |first, body| {
             self.sections.values().any(|pages| {
                 pages.range(first..=body).any(|(_, page)| {
                     [-0.55, 0.25, 0.85].into_iter().any(|height| {
@@ -603,6 +603,7 @@ fn building_selection(
     mut ids: [u16; 12],
     zones: &[BuildingZone],
     subject: Vec3,
+    margin: f32,
     exterior_hit: impl Fn(u16, u16) -> bool,
 ) -> WallSelection {
     if mode == WallMode::Full {
@@ -610,7 +611,7 @@ fn building_selection(
     }
     let mut range = [0; 2];
     for &(bounds, [first, last, body]) in zones {
-        let inside = in_footprint(subject, bounds, 0.);
+        let inside = in_footprint(subject, bounds, margin);
         let owns = |id: u16| id >= first && id <= body;
         let candidate = ids.iter().copied().any(owns);
         for id in &mut ids {

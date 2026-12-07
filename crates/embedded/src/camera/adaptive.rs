@@ -3,6 +3,7 @@ use super::{
 };
 use crate::orbit::{Framing, Orbit};
 use glam::Vec3;
+use std::collections::BTreeMap;
 
 /// Settings for an outdoor or interior orbit. Distances are in scene units,
 /// angles are in radians. Set ceiling_probe to zero to leave overhead sections alone.
@@ -25,6 +26,9 @@ pub struct OrbitRequest<'a> {
     pub landmarks: &'a [Vec3],
     pub walls: WallMode,
     pub buildings: &'a [BuildingZone],
+    /// Section the renderer fades within the camera-to-subject corridor.
+    /// Its meshes do not shorten the camera arm. Zero disables soft occlusion.
+    pub soft_section: u16,
 }
 
 pub struct OrbitFrame {
@@ -32,6 +36,7 @@ pub struct OrbitFrame {
     pub walls: WallSelection,
     pub distance: f32,
     pub pitch: f32,
+    pub yaw_offset: f32,
     pub lens_clear: bool,
     pub visible_landmarks: usize,
 }
@@ -40,7 +45,81 @@ pub struct OrbitFrame {
 #[derive(Default)]
 pub struct AdaptiveOrbit {
     range: Option<f32>,
-    last: Option<(f32, f32)>,
+    last: Option<Pose>,
+    release_hold: f32,
+    walls: WallHistory,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Pose {
+    yaw: f32,
+    lift: f32,
+    distance: f32,
+}
+
+#[derive(Default)]
+struct WallHistory {
+    mode: Option<WallMode>,
+    ids: BTreeMap<u16, (bool, f32)>,
+    building: [u16; 2],
+    next_building: [u16; 2],
+    building_elapsed: f32,
+}
+
+impl WallHistory {
+    fn resolve(&mut self, desired: WallSelection, mode: WallMode, dt: f32) -> WallSelection {
+        if self.mode != Some(mode) {
+            *self = Self {
+                mode: Some(mode),
+                ids: desired
+                    .ids
+                    .into_iter()
+                    .filter(|&id| id != 0)
+                    .map(|id| (id, (true, 0.)))
+                    .collect(),
+                building: desired.building,
+                next_building: desired.building,
+                building_elapsed: 0.,
+            };
+            return desired;
+        }
+        for id in desired.ids.into_iter().filter(|&id| id != 0) {
+            self.ids.entry(id).or_default();
+        }
+        self.ids.retain(|id, (hidden, elapsed)| {
+            let want = desired.ids.contains(id);
+            if want == *hidden {
+                *elapsed = 0.;
+            } else {
+                *elapsed += dt;
+                if *elapsed >= if want { 0.105 } else { 0.19 } {
+                    *hidden = want;
+                    *elapsed = 0.;
+                }
+            }
+            want || *hidden
+        });
+        if self.next_building != desired.building {
+            self.next_building = desired.building;
+            self.building_elapsed = 0.;
+        } else if self.building != self.next_building {
+            self.building_elapsed += dt;
+            if self.building_elapsed >= 0.15 {
+                self.building = self.next_building;
+            }
+        }
+        let mut ids = [0; 12];
+        for (slot, (&id, _)) in ids
+            .iter_mut()
+            .zip(self.ids.iter().filter(|(_, entry)| entry.0))
+        {
+            *slot = id;
+        }
+        WallSelection {
+            ids,
+            building: self.building,
+        }
+    }
 }
 
 impl AdaptiveOrbit {
@@ -48,8 +127,8 @@ impl AdaptiveOrbit {
         *self = Self::default();
     }
 
-    /// Reposition a third-person camera at the requested yaw. Evaluate whole
-    /// authored cutaways, solid geometry and subject framing as one decision.
+    /// Resolve a rendered orbit from the input yaw. A bounded visual yaw correction
+    /// can orbit around solid obstacles without changing the input yaw.
     pub fn resolve(
         &mut self,
         collision: &CameraCollision,
@@ -78,10 +157,21 @@ impl AdaptiveOrbit {
             pivot,
             radius,
         };
-        let mut best = query.shot(0., length, profile.ceiling_probe);
+        let measure = |yaw, lift| {
+            query.shot(
+                Pose {
+                    yaw,
+                    lift,
+                    distance: length,
+                },
+                profile.ceiling_probe,
+                None,
+            )
+        };
+        let mut best = measure(0., 0.);
         if !query.comfortable(&best.frame) {
             for lift in [profile.pitch_lift * 0.5, profile.pitch_lift] {
-                let shot = query.shot(lift, length, profile.ceiling_probe);
+                let shot = measure(0., lift);
                 if shot.score > best.score {
                     best = shot;
                 }
@@ -90,30 +180,74 @@ impl AdaptiveOrbit {
                 }
             }
         }
-
-        if let Some((lift, distance)) = self.last {
-            let eased_lift = approach(lift, best.lift, 10., dt);
-            let eased_distance =
-                approach(distance, best.frame.distance, 12., dt).min(best.frame.distance);
-            if (eased_lift - best.lift).abs() > 0.001
-                || best.frame.distance - eased_distance > 0.005
-            {
-                let step = query.shot(eased_lift, eased_distance, profile.ceiling_probe);
-                if step.frame.lens_clear
-                    && step.score.0 >= best.score.0
-                    && step.frame.distance + 0.25 >= eased_distance
-                {
-                    best = step;
+        let preferred_side = self
+            .last
+            .filter(|pose| pose.yaw.abs() > 0.035)
+            .map(|pose| pose.yaw.signum());
+        let steering_distance = comfort.min(2.15);
+        let needs_side = best.frame.distance < steering_distance
+            || best.frame.visible_landmarks < query.request.landmarks.len().div_ceil(2);
+        if needs_side {
+            // Keep the previous side while the direct orbit is blocked. Switch
+            // only if that side still leaves an unusable view.
+            let side = preferred_side.unwrap_or(1.);
+            'search: for degrees in [28_f32, 54., 80., 108.] {
+                for sign in [side, -side] {
+                    if preferred_side.is_some()
+                        && sign != side
+                        && best.pose.yaw.abs() > 0.
+                        && best.frame.distance >= steering_distance
+                    {
+                        continue;
+                    }
+                    let shot = measure(
+                        sign * degrees.to_radians(),
+                        best.pose.lift.min(profile.pitch_lift * 0.5),
+                    );
+                    if shot.score > best.score {
+                        best = shot;
+                    }
+                    if query.comfortable(&best.frame) {
+                        break 'search;
+                    }
                 }
             }
         }
-        self.last = Some((best.lift, best.frame.distance));
-        best.frame
+
+        let dt = dt.min(1. / 30.);
+        let mut pose = best.pose;
+        if let Some(last) = self.last {
+            pose.yaw = step_towards(last.yaw, pose.yaw, 3.5 * dt);
+            pose.lift = step_towards(last.lift, pose.lift, 2.4 * dt);
+            // Keep a brief obstruction from turning into an in-out zoom pulse.
+            pose.distance = if self.release_hold > 0. {
+                last.distance.min(length)
+            } else {
+                step_towards(last.distance, length, 7. * dt)
+            };
+        }
+        let desired = query.sections(pose, profile.ceiling_probe);
+        let walls = self.walls.resolve(desired, query.request.walls, dt);
+        let frame = query.shot(pose, profile.ceiling_probe, Some(walls)).frame;
+        self.release_hold = if frame.distance + 0.02 < pose.distance {
+            0.13
+        } else {
+            (self.release_hold - dt).max(0.)
+        };
+        self.last = Some(Pose {
+            distance: frame.distance,
+            ..pose
+        });
+        frame
     }
 }
 
 fn approach(from: f32, to: f32, speed: f32, dt: f32) -> f32 {
     to + (from - to) * (-speed * dt).exp()
+}
+
+fn step_towards(from: f32, to: f32, step: f32) -> f32 {
+    from + (to - from).clamp(-step, step)
 }
 
 struct Query<'a> {
@@ -126,7 +260,7 @@ struct Query<'a> {
 }
 
 struct Shot {
-    lift: f32,
+    pose: Pose,
     // Prioritize the major landmarks, then consider usable distance.
     score: (usize, u32),
     frame: OrbitFrame,
@@ -138,13 +272,33 @@ impl Query<'_> {
             && frame.distance >= self.comfort - 0.005
     }
 
-    fn shot(&self, lift: f32, distance: f32, ceiling_probe: f32) -> Shot {
+    fn orbit(&self, pose: Pose) -> (Orbit, f32) {
         let r = &self.request;
         let mut framing = r.framing;
-        framing.pitch = (framing.pitch + lift).min(80_f32.to_radians());
-        framing.distance = self.length;
-        let preferred = framing.orbit(r.feet, r.yaw, r.aspect, r.near, r.far);
-        let cut = self.select_sections(&preferred, ceiling_probe);
+        framing.pitch += pose.lift.min((80_f32.to_radians() - framing.pitch).max(0.));
+        framing.distance = pose.distance;
+        (
+            framing.orbit(r.feet, r.yaw + pose.yaw, r.aspect, r.near, r.far),
+            framing.pitch,
+        )
+    }
+
+    fn sections(&self, pose: Pose, ceiling_probe: f32) -> WallSelection {
+        let (preferred, _) = self.orbit(Pose {
+            distance: self.length,
+            ..pose
+        });
+        self.select_sections(&preferred, ceiling_probe)
+    }
+
+    fn shot(&self, pose: Pose, ceiling_probe: f32, applied: Option<WallSelection>) -> Shot {
+        let r = &self.request;
+        let (preferred, _) = self.orbit(Pose {
+            distance: self.length,
+            ..pose
+        });
+        let desired = self.select_sections(&preferred, ceiling_probe);
+        let cut = applied.unwrap_or(desired);
         let geometry = || {
             self.collision
                 .meshes
@@ -155,31 +309,53 @@ impl Query<'_> {
                         .values()
                         .filter(|_| self.collision.indoor),
                 )
+                .map(|page| (0, page))
                 .chain(self.collision.sections.values().flat_map(|sections| {
                     sections
                         .iter()
-                        .filter(|&(&id, _)| !cut.hides(id))
-                        .map(|(_, page)| page)
+                        .filter(|&(&id, _)| id != r.soft_section && !cut.hides(id))
+                        .map(|(&id, page)| (id, page))
                 }))
         };
-        let clear = geometry().fold(distance, |limit, page| {
+        let sweep = |page: &crate::collision::TrianglePage, limit| {
             page.clearance(
                 self.pivot.to_array(),
                 preferred.backward.to_array(),
                 limit,
                 self.radius,
             )
+        };
+        let clear = geometry().fold(pose.distance, |limit, (id, page)| {
+            // Pending authored cutaways may sit between the lens and the
+            // subject during their debounce. Still enforce lens clearance.
+            if id != 0
+                && desired.hides(id)
+                && !page.overlaps_sphere(
+                    (self.pivot + preferred.backward * limit).to_array(),
+                    self.radius,
+                )
+            {
+                return limit;
+            }
+            sweep(page, limit)
         });
-        framing.distance = if clear < distance {
+        let contact = self.pivot + preferred.backward * clear;
+        let clear =
+            if geometry().any(|(_, page)| page.overlaps_sphere(contact.to_array(), self.radius)) {
+                geometry().fold(clear, |limit, (_, page)| sweep(page, limit))
+            } else {
+                clear
+            };
+        let distance = if clear < pose.distance {
             (clear - 0.035).max(0.)
         } else {
-            distance
+            pose.distance
         };
         // A cast can start in contact with a wall and travel out of it. Check
         // the actual resting position, including those initial-overlap cases.
-        let orbit = framing.orbit(r.feet, r.yaw, r.aspect, r.near, r.far);
+        let (orbit, pitch) = self.orbit(Pose { distance, ..pose });
         let clear_lens =
-            !geometry().any(|page| page.overlaps_sphere(orbit.eye.to_array(), self.radius));
+            !geometry().any(|(_, page)| page.overlaps_sphere(orbit.eye.to_array(), self.radius));
         let mut visible_landmarks = 0;
         let mut weight = 0;
         if clear_lens {
@@ -188,7 +364,7 @@ impl Query<'_> {
                 if (0. ..1.).contains(&p.z)
                     && p.x.abs() < 0.97
                     && p.y.abs() < 0.97
-                    && !geometry().any(|page| ray_hits(page, orbit.eye, point))
+                    && !geometry().any(|(_, page)| ray_hits(page, orbit.eye, point))
                 {
                     visible_landmarks += 1;
                     weight += r.landmarks.len() - index;
@@ -196,11 +372,11 @@ impl Query<'_> {
             }
         }
         Shot {
-            lift,
+            pose,
             score: (
                 weight,
                 if clear_lens {
-                    (100. * framing.distance.min(self.comfort)).round() as u32
+                    (100. * distance.min(self.comfort)).round() as u32
                 } else {
                     0
                 },
@@ -208,8 +384,9 @@ impl Query<'_> {
             frame: OrbitFrame {
                 orbit,
                 walls: cut,
-                distance: framing.distance,
-                pitch: framing.pitch,
+                distance,
+                pitch,
+                yaw_offset: pose.yaw,
                 lens_clear: clear_lens,
                 visible_landmarks,
             },
@@ -221,10 +398,12 @@ impl Query<'_> {
         if r.walls == WallMode::Full {
             return WallSelection::default();
         }
+        let margin = 0.36;
         let active = r
             .buildings
             .iter()
-            .find_map(|&(bounds, ids)| in_footprint(r.feet, bounds, 0.).then_some(ids));
+            .find(|&&(bounds, _)| in_footprint(r.feet, bounds, margin));
+        let inside = active.is_some_and(|&(bounds, _)| in_footprint(r.feet, bounds, -0.20));
         let mut ids = [0; 12];
         let mut next = 0;
         for (&id, page) in self
@@ -233,18 +412,28 @@ impl Query<'_> {
             .values()
             .flat_map(|parts| parts.iter())
         {
-            if active.is_some_and(|[_, _, body]| id == body) {
+            if id == r.soft_section || active.is_some_and(|&(_, [_, _, body])| id == body) {
                 continue;
             }
             let overhead = ceiling_probe > 0.
-                && active.is_some_and(|[first, _, body]| (first..body).contains(&id))
+                && inside
+                && active.is_some_and(|&(_, [first, _, body])| (first..body).contains(&id))
                 && page.blocks(self.pivot.to_array(), Vec3::Y.to_array(), ceiling_probe);
-            if (overhead
-                || r.landmarks
-                    .iter()
-                    .any(|&point| ray_hits(page, preferred.eye, point)))
-                && !ids[..next].contains(&id)
+            let mut hits = r
+                .landmarks
+                .iter()
+                .map(|&point| ray_hits(page, preferred.eye, point));
+            let blocks = if active.is_some_and(|&(_, [first, _, body])| (first..body).contains(&id))
+                && !inside
+                && r.landmarks.len() >= 2
             {
+                // At a doorway, a jamb grazing a shoulder is not grounds
+                // for taking down the entire facade.
+                hits.take(2).all(|hit| hit)
+            } else {
+                hits.any(|hit| hit)
+            };
+            if (overhead || blocks) && !ids[..next].contains(&id) {
                 ids[next] = id;
                 next += 1;
                 if next == ids.len() {
@@ -253,7 +442,7 @@ impl Query<'_> {
             }
         }
         // Exterior candidates are already confirmed by the subject sight rays.
-        building_selection(r.walls, ids, r.buildings, r.feet, |_, _| true)
+        building_selection(r.walls, ids, r.buildings, r.feet, margin, |_, _| true)
     }
 }
 
@@ -305,6 +494,7 @@ mod tests {
                 landmarks: &POINTS,
                 walls: mode,
                 buildings,
+                soft_section: 0,
             },
             OrbitProfile {
                 max_distance: 4.,
@@ -324,6 +514,11 @@ mod tests {
             Some(1),
             Obstacles::build(wall(1.6, 1.72).map(|t| (false, t))),
         );
+        let first_step = frame(&mut state, &scene, WallMode::Auto, &[], 0.5);
+        assert!(first_step.lens_clear && first_step.pitch <= 2.4 / 60. + 0.001);
+        for _ in 0..45 {
+            frame(&mut state, &scene, WallMode::Auto, &[], 0.5);
+        }
         let raised = frame(&mut state, &scene, WallMode::Auto, &[], 0.5);
         assert!(raised.pitch > 0.2 && raised.orbit.eye.x == 0.);
         assert!(raised.lens_clear && raised.distance > 2.8 && raised.visible_landmarks == 4);
@@ -350,8 +545,48 @@ mod tests {
         assert!(blocked.distance < 2.8 && blocked.orbit.eye.z < 1.10);
         assert!(blocked.lens_clear && blocked.visible_landmarks == 4);
         scene.evict(0);
+        let held = frame(&mut state, &scene, WallMode::Full, &[], 1.8);
+        assert_eq!(held.distance, blocked.distance);
+        for _ in 0..8 {
+            frame(&mut state, &scene, WallMode::Full, &[], 1.8);
+        }
         let releasing = frame(&mut state, &scene, WallMode::Full, &[], 1.8);
         assert!(blocked.distance < releasing.distance && releasing.distance < empty.distance);
+    }
+
+    #[test]
+    fn wall_history_rejects_a_single_frame_and_delays_restoring_sections() {
+        let mut state = WallHistory::default();
+        let empty = WallSelection::default();
+        let mut section = empty;
+        section.ids[0] = 12;
+        section.building = [20, 31];
+        let dt = 1. / 60.;
+        state.resolve(empty, WallMode::Auto, dt);
+        assert!(!state.resolve(section, WallMode::Auto, dt).hides(12));
+        assert!(!state.resolve(empty, WallMode::Auto, dt).hides(21));
+        for _ in 0..12 {
+            state.resolve(section, WallMode::Auto, dt);
+        }
+        assert!(state.resolve(empty, WallMode::Auto, dt).hides(12));
+        assert!(!state.resolve(empty, WallMode::Full, dt).hides(12));
+    }
+
+    #[test]
+    fn solid_wall_turns_the_lens_without_cutting_the_wall() {
+        let mut scene = CameraCollision::default();
+        let mut orbit = AdaptiveOrbit::default();
+        frame(&mut orbit, &scene, WallMode::Full, &[], 1.8);
+        scene.insert(None, Obstacles::build(wall(0.60, 9.).map(|t| (false, t))));
+        let mut previous = 0.;
+        for _ in 0..90 {
+            let view = frame(&mut orbit, &scene, WallMode::Full, &[], 1.8);
+            assert!((view.yaw_offset - previous).abs() <= 3.5 / 60. + 0.001);
+            assert!(view.lens_clear && view.orbit.eye.z < 0.48);
+            previous = view.yaw_offset;
+        }
+        let view = frame(&mut orbit, &scene, WallMode::Full, &[], 1.8);
+        assert!(view.distance >= 2.8 && view.visible_landmarks == 4);
     }
 
     #[test]
