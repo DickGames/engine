@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 /// Settings for an outdoor or interior orbit. Distances are in scene units,
 /// angles are in radians. Set ceiling_probe to zero to leave overhead sections alone.
 pub struct OrbitProfile {
+    /// Preserve player angles. In cutaway modes the host must apply
+    /// foreground_coverage to scenery using the returned foreground flag.
+    pub fixed_angles: bool,
     pub max_distance: f32,
     pub comfort_distance: f32,
     pub ceiling_probe: f32,
@@ -40,6 +43,8 @@ pub struct OrbitFrame {
     pub lens_clear: bool,
     pub visible_landmarks: usize,
     pub silhouette: bool,
+    /// Open a local sight corridor through unsectioned foreground scenery.
+    pub foreground: bool,
 }
 
 /// State for one tracked subject. Reset after a teleport or a camera-mode change.
@@ -161,6 +166,51 @@ impl AdaptiveOrbit {
             pivot,
             radius,
         };
+        if profile.fixed_angles {
+            // Never reconstruct yaw from a stationary world-space eye while
+            // the subject moves. Ease out any correction inherited at a door.
+            let last = self.last.unwrap_or(Pose {
+                distance: length,
+                ..Pose::default()
+            });
+            let mut pose = Pose {
+                yaw: step_towards(last.yaw, 0., 2. * dt),
+                lift: step_towards(last.lift, 0., 1.5 * dt),
+                distance: step_towards(last.distance, length, 5. * dt),
+            };
+            let desired = query.sections(pose, profile.ceiling_probe);
+            let walls = self.walls.resolve(desired, query.request.walls, dt);
+            let full = query.request.walls == WallMode::Full;
+            let mut frame = query
+                .shot(pose, profile.ceiling_probe, Some(walls), full)
+                .frame;
+            if !full {
+                let eye = frame.orbit.eye;
+                frame.foreground = query.geometry(walls).any(|(id, page)| {
+                    id == 0
+                        && (page.overlaps_sphere(eye.to_array(), radius)
+                            || query
+                                .request
+                                .landmarks
+                                .iter()
+                                .any(|&p| ray_hits(page, eye, p)))
+                });
+                frame.silhouette = query.silhouette_geometry().any(|page| {
+                    query
+                        .request
+                        .landmarks
+                        .iter()
+                        .any(|&p| ray_hits(page, eye, p))
+                });
+            }
+            pose.distance = frame.distance;
+            self.last = Some(pose);
+            self.last_eye = frame.orbit.eye;
+            self.last_pivot = pivot;
+            self.blocked_for = 0.;
+            self.release_hold = 0.;
+            return frame;
+        }
         let measure = |yaw, lift| {
             query.shot(
                 Pose {
@@ -576,6 +626,7 @@ impl Query<'_> {
                 lens_clear: clear_lens,
                 visible_landmarks,
                 silhouette,
+                foreground: false,
             },
         }
     }
@@ -684,6 +735,7 @@ mod tests {
                 silhouette_section: 31,
             },
             OrbitProfile {
+                fixed_angles: false,
                 max_distance: 4.,
                 comfort_distance: 2.8,
                 ceiling_probe: 4.,
@@ -809,6 +861,47 @@ mod tests {
         let lens_contact = cold(&scene);
         assert!(lens_contact.lens_clear && lens_contact.distance > 3.4);
         assert!(lens_contact.distance < clear.distance);
+    }
+
+    #[test]
+    fn fixed_angles_keep_the_requested_orbit_across_a_wall() {
+        let mut scene = CameraCollision::default();
+        scene.insert(None, Obstacles::build(wall(0.60, 9.).map(|t| (false, t))));
+        let mut state = AdaptiveOrbit::default();
+        for i in 0..90 {
+            let feet = Vec3::X * (i as f32 * 0.09);
+            let landmarks = POINTS.map(|p| p + feet);
+            let framing = Preset::Follow.framing();
+            let view = state.resolve(
+                &scene,
+                OrbitRequest {
+                    feet,
+                    yaw: 0.,
+                    framing,
+                    aspect: 1.8,
+                    near: 0.035,
+                    far: 100.,
+                    dt: 1. / 60.,
+                    landmarks: &landmarks,
+                    walls: WallMode::Auto,
+                    buildings: &[],
+                    silhouette_section: 31,
+                },
+                OrbitProfile {
+                    fixed_angles: true,
+                    max_distance: 5.,
+                    comfort_distance: 2.8,
+                    ceiling_probe: 0.,
+                    pitch_lift: 0.,
+                },
+            );
+            assert_eq!(view.yaw_offset, 0.);
+            assert_eq!(view.pitch, framing.pitch);
+            assert_eq!(view.distance, framing.distance);
+            if i == 0 || i == 89 {
+                assert_eq!(view.foreground, i == 0);
+            }
+        }
     }
 
     #[test]

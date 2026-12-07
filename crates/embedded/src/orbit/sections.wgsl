@@ -29,3 +29,17 @@ fn wall_hidden(id:f32,a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,building:vec4<f32>)->b
  let key=vec4<f32>(id);
  return id>0. && (any(key==a)||any(key==b)||any(key==c)||(id>=building.x && id<=building.y));
 }
+
+// Fixed-angle orbit. Clear the immediate lens even when passing through
+// a trunk. Only unsectioned blockers get a wider, feathered opening.
+fn foreground_coverage(p:vec3<f32>,eye:vec3<f32>,subject:vec3<f32>,open:bool)->f32{
+ let delta=p-eye;
+ let lens=smoothstep(.20,.46,length(delta));
+ if(!open || p.y<subject.y-.78){return lens;}
+ let axis=subject-eye;
+ let t=dot(delta,axis)/max(dot(axis,axis),.001);
+ if(t<0. || t>1.04){return lens;}
+ let edge=length(delta-axis*t);
+ let radius=mix(.62,1.04,min(t,1.));
+ return min(lens,smoothstep(radius,radius+.28,edge));
+}
