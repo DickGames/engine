@@ -1,6 +1,9 @@
 //! Rigid glTF node animation. Vertices are in bind space. Each palette
 //! entry includes all its animated ancestors. Biped parts are numbered
 //! head (0), torso/arms (1) and legs (2). Games supply names and clip timing.
+#[path="animation_transitions.rs"]
+mod transitions;
+pub use transitions::{Transition,SeatBlend,hinged};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 
@@ -169,6 +172,8 @@ pub struct Pose {
     pub head_yaw: f32,
     /// Bend the legs into a chair pose in the +Z facing convention.
     pub seated: bool,
+    /// Continuous leg flexion from standing to seated. seated=true forces full flexion.
+    pub seat_weight: f32,
 }
 
 pub struct Joint {
@@ -458,7 +463,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated,
+            head_yaw, seated, seat_weight,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -479,14 +484,17 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             };
             return;
         }
-        if part == 2 && seated && !self.legs.is_empty() {
+        let bend=if seated {1.} else {seat_weight.clamp(0.,1.)};
+        if part == 2 && bend>0. && !self.legs.is_empty() {
             for &[hip, knee, ankle] in &self.legs {
                 let [a,b,c] = [hip,knee,ankle].map(|i|self.joints[i].origin);
                 if a.distance_squared(b)<1e-12 || b.distance_squared(c)<1e-12 { continue; }
                 let thigh = Quat::from_rotation_arc((b-a).normalize_or_zero(), Vec3::Z);
                 let shin = Quat::from_rotation_arc((c-b).normalize_or_zero(), Vec3::NEG_Y);
-                let bent = a + Vec3::Z * a.distance(b);
-                let foot = bent - Vec3::Y * b.distance(c);
+                let thigh = Quat::IDENTITY.slerp(thigh,bend);
+                let shin = Quat::IDENTITY.slerp(shin,bend);
+                let bent = a + thigh*(b-a);
+                let foot = bent + shin*(c-b);
                 for (i,q,t) in [(hip,thigh,a-thigh*a),(knee,shin,bent-shin*b),
                                 (ankle,Quat::IDENTITY,foot-c)] {
                     palette[i]=Transform{rotation:q.to_array(),shift:t.extend(0.).to_array()};
@@ -605,6 +613,11 @@ mod tests {
             fade_seconds:0.1,head_parent:None,head:None,legs:vec![[0,1,2]],joints};
         assert_eq!(rig.hip_height(),Some(1.));
         let mut bones=[<Transform as bytemuck::Zeroable>::zeroed();3];
+        rig.sample_part(2,Pose{seat_weight:0.5,..Default::default()},&mut bones);
+        let knee=Quat::from_array(bones[0].rotation)*Vec3::Y*0.6+Vec3::from_slice(&bones[0].shift);
+        assert!(knee.z>0.2 && knee.z<0.35);
+        assert!((knee.distance(Vec3::Y)-0.4).abs()<1e-5);
+        assert!(knee.distance(Vec3::Y*0.6+Vec3::from_slice(&bones[1].shift))<1e-5);
         rig.sample_part(2,Pose{seated:true,..Default::default()},&mut bones);
         let point=|i:usize,p:Vec3|Quat::from_array(bones[i].rotation)*p+Vec3::from_slice(&bones[i].shift);
         for (i,target) in [(1,Vec3::new(0.,1.,0.4)),(2,Vec3::new(0.,0.5,0.4))] {
