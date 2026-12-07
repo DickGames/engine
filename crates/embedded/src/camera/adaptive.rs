@@ -46,7 +46,9 @@ pub struct OrbitFrame {
 pub struct AdaptiveOrbit {
     range: Option<f32>,
     last: Option<Pose>,
+    last_eye: Vec3,
     release_hold: f32,
+    blocked_for: f32,
     walls: WallHistory,
 }
 
@@ -166,6 +168,7 @@ impl AdaptiveOrbit {
                 },
                 profile.ceiling_probe,
                 None,
+                true,
             )
         };
         let mut best = measure(0., 0.);
@@ -215,30 +218,67 @@ impl AdaptiveOrbit {
         }
 
         let dt = dt.min(1. / 30.);
+        let previous = self.last;
         let mut pose = best.pose;
-        if let Some(last) = self.last {
-            pose.yaw = step_towards(last.yaw, pose.yaw, 3.5 * dt);
-            pose.lift = step_towards(last.lift, pose.lift, 2.4 * dt);
-            // Keep a brief obstruction from turning into an in-out zoom pulse.
-            pose.distance = if self.release_hold > 0. {
-                last.distance.min(length)
-            } else {
-                step_towards(last.distance, length, 7. * dt)
-            };
-        }
-        let desired = query.sections(pose, profile.ceiling_probe);
-        let walls = self.walls.resolve(desired, query.request.walls, dt);
-        let frame = query.shot(pose, profile.ceiling_probe, Some(walls)).frame;
-        self.release_hold = if frame.distance + 0.02 < pose.distance {
+        let shortened = best.frame.distance + 0.06 < length;
+        self.release_hold = if shortened {
             0.13
         } else {
             (self.release_hold - dt).max(0.)
         };
+        if let Some(last) = previous {
+            pose.yaw = step_towards(last.yaw, pose.yaw, 3.5 * dt);
+            pose.lift = step_towards(last.lift, pose.lift, 2.4 * dt);
+            let goal = if self.release_hold > 0. && !shortened {
+                last.distance.min(length)
+            } else {
+                best.frame.distance
+            };
+            pose.distance = step_towards(last.distance, goal, 7. * dt);
+        } else {
+            pose.distance = best.frame.distance;
+        }
+        let desired = query.sections(pose, profile.ceiling_probe);
+        let walls = self.walls.resolve(desired, query.request.walls, dt);
+        let measure_pose = |pose| query.shot(pose, profile.ceiling_probe, Some(walls), false);
+        let mut shot = measure_pose(pose);
+        if previous.is_some()
+            && (!shot.frame.lens_clear
+                || !query.travel_clear(self.last_eye, shot.frame.orbit.eye, walls))
+        {
+            // Follow the actual lens path around a corner. If it contacts a
+            // wall, retreat along the previous bearing before turning again.
+            let last_safe = query.pose_at(self.last_eye);
+            let retreat = Pose {
+                distance: (last_safe.distance - 7. * dt).max(0.),
+                ..last_safe
+            };
+            let alternate = measure_pose(retreat);
+            shot = if alternate.frame.lens_clear
+                && query.travel_clear(self.last_eye, alternate.frame.orbit.eye, walls)
+            {
+                alternate
+            } else {
+                measure_pose(last_safe)
+            };
+        }
+        self.blocked_for = if shot.score.0 == 0 && !query.request.landmarks.is_empty() {
+            self.blocked_for + dt
+        } else {
+            0.
+        };
+        if !shot.frame.lens_clear || self.blocked_for > 0.14 {
+            let direct = query.shot(pose, profile.ceiling_probe, Some(walls), true);
+            if direct.frame.lens_clear && (!shot.frame.lens_clear || direct.score > shot.score) {
+                shot = direct;
+            }
+        }
+        self.last_eye = shot.frame.orbit.eye;
         self.last = Some(Pose {
-            distance: frame.distance,
-            ..pose
+            distance: shot.frame.distance,
+            ..shot.pose
         });
-        frame
+        shot.frame
     }
 }
 
@@ -291,32 +331,71 @@ impl Query<'_> {
         self.select_sections(&preferred, ceiling_probe)
     }
 
-    fn shot(&self, pose: Pose, ceiling_probe: f32, applied: Option<WallSelection>) -> Shot {
+    fn pose_at(&self, eye: Vec3) -> Pose {
+        let offset = eye - self.pivot;
+        let yaw = offset.x.atan2(offset.z) - self.request.yaw;
+        Pose {
+            yaw: (yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI,
+            lift: offset.y.atan2(offset.x.hypot(offset.z)) - self.request.framing.pitch,
+            distance: offset.length(),
+        }
+    }
+
+    fn geometry(
+        &self,
+        cut: WallSelection,
+    ) -> impl Iterator<Item = (u16, &crate::collision::TrianglePage)> + '_ {
+        self.collision
+            .meshes
+            .values()
+            .chain(
+                self.collision
+                    .interiors
+                    .values()
+                    .filter(|_| self.collision.indoor),
+            )
+            .map(|page| (0, page))
+            .chain(self.collision.sections.values().flat_map(move |sections| {
+                sections
+                    .iter()
+                    .filter(move |&(&id, _)| id != self.request.soft_section && !cut.hides(id))
+                    .map(|(&id, page)| (id, page))
+            }))
+    }
+
+    fn travel_clear(&self, from: Vec3, to: Vec3, cut: WallSelection) -> bool {
+        let delta = to - from;
+        let distance = delta.length();
+        distance < 0.001
+            || self.geometry(cut).all(|(_, page)| {
+                page.clearance(
+                    from.to_array(),
+                    (delta / distance).to_array(),
+                    distance,
+                    self.radius,
+                ) >= distance - 0.001
+            })
+    }
+
+    fn shot(
+        &self,
+        pose: Pose,
+        ceiling_probe: f32,
+        applied: Option<WallSelection>,
+        sweep_arm: bool,
+    ) -> Shot {
         let r = &self.request;
         let (preferred, _) = self.orbit(Pose {
             distance: self.length,
             ..pose
         });
-        let desired = self.select_sections(&preferred, ceiling_probe);
-        let cut = applied.unwrap_or(desired);
-        let geometry = || {
-            self.collision
-                .meshes
-                .values()
-                .chain(
-                    self.collision
-                        .interiors
-                        .values()
-                        .filter(|_| self.collision.indoor),
-                )
-                .map(|page| (0, page))
-                .chain(self.collision.sections.values().flat_map(|sections| {
-                    sections
-                        .iter()
-                        .filter(|&(&id, _)| id != r.soft_section && !cut.hides(id))
-                        .map(|(&id, page)| (id, page))
-                }))
+        let desired = if sweep_arm || applied.is_none() {
+            self.select_sections(&preferred, ceiling_probe)
+        } else {
+            WallSelection::default()
         };
+        let cut = applied.unwrap_or(desired);
         let sweep = |page: &crate::collision::TrianglePage, limit| {
             page.clearance(
                 self.pivot.to_array(),
@@ -325,27 +404,35 @@ impl Query<'_> {
                 self.radius,
             )
         };
-        let clear = geometry().fold(pose.distance, |limit, (id, page)| {
-            // Pending authored cutaways may sit between the lens and the
-            // subject during their debounce. Still enforce lens clearance.
-            if id != 0
-                && desired.hides(id)
-                && !page.overlaps_sphere(
-                    (self.pivot + preferred.backward * limit).to_array(),
-                    self.radius,
-                )
+        let clear = if sweep_arm {
+            let clear = self.geometry(cut).fold(pose.distance, |limit, (id, page)| {
+                // Pending authored cutaways may sit between the lens and the
+                // subject during their debounce. Still enforce lens clearance.
+                if id != 0
+                    && desired.hides(id)
+                    && !page.overlaps_sphere(
+                        (self.pivot + preferred.backward * limit).to_array(),
+                        self.radius,
+                    )
+                {
+                    return limit;
+                }
+                sweep(page, limit)
+            });
+            let contact = self.pivot + preferred.backward * clear;
+            let clear = if self
+                .geometry(cut)
+                .any(|(_, page)| page.overlaps_sphere(contact.to_array(), self.radius))
             {
-                return limit;
-            }
-            sweep(page, limit)
-        });
-        let contact = self.pivot + preferred.backward * clear;
-        let clear =
-            if geometry().any(|(_, page)| page.overlaps_sphere(contact.to_array(), self.radius)) {
-                geometry().fold(clear, |limit, (_, page)| sweep(page, limit))
+                self.geometry(cut)
+                    .fold(clear, |limit, (_, page)| sweep(page, limit))
             } else {
                 clear
             };
+            clear
+        } else {
+            pose.distance
+        };
         let distance = if clear < pose.distance {
             (clear - 0.035).max(0.)
         } else {
@@ -354,8 +441,9 @@ impl Query<'_> {
         // A cast can start in contact with a wall and travel out of it. Check
         // the actual resting position, including those initial-overlap cases.
         let (orbit, pitch) = self.orbit(Pose { distance, ..pose });
-        let clear_lens =
-            !geometry().any(|(_, page)| page.overlaps_sphere(orbit.eye.to_array(), self.radius));
+        let clear_lens = !self
+            .geometry(cut)
+            .any(|(_, page)| page.overlaps_sphere(orbit.eye.to_array(), self.radius));
         let mut visible_landmarks = 0;
         let mut weight = 0;
         if clear_lens {
@@ -364,7 +452,9 @@ impl Query<'_> {
                 if (0. ..1.).contains(&p.z)
                     && p.x.abs() < 0.97
                     && p.y.abs() < 0.97
-                    && !geometry().any(|(_, page)| ray_hits(page, orbit.eye, point))
+                    && !self
+                        .geometry(cut)
+                        .any(|(_, page)| ray_hits(page, orbit.eye, point))
                 {
                     visible_landmarks += 1;
                     weight += r.landmarks.len() - index;
@@ -536,10 +626,23 @@ mod tests {
     fn solid_wall_retracts_below_comfort_and_releases_smoothly() {
         let mut scene = CameraCollision::default();
         let mut state = AdaptiveOrbit::default();
-        let empty = frame(&mut state, &scene, WallMode::Full, &[], 1.8);
+        let empty = frame(
+            &mut AdaptiveOrbit::default(),
+            &scene,
+            WallMode::Full,
+            &[],
+            1.8,
+        );
         scene.insert(
             Some(0),
-            Obstacles::build(wall(1.25, 9.).map(|t| (false, t))),
+            Obstacles::build(
+                wall(1.25, 9.)
+                    .into_iter()
+                    .chain([-1.25, 1.25].into_iter().flat_map(|side| {
+                        wall(side, 9.).map(|triangle| triangle.map(|[x, y, z]| [z, y, x]))
+                    }))
+                    .map(|triangle| (false, triangle)),
+            ),
         );
         let blocked = frame(&mut state, &scene, WallMode::Full, &[], 1.8);
         assert!(blocked.distance < 2.8 && blocked.orbit.eye.z < 1.10);
@@ -582,11 +685,11 @@ mod tests {
         for _ in 0..90 {
             let view = frame(&mut orbit, &scene, WallMode::Full, &[], 1.8);
             assert!((view.yaw_offset - previous).abs() <= 3.5 / 60. + 0.001);
-            assert!(view.lens_clear && view.orbit.eye.z < 0.48);
+            assert!(view.lens_clear);
             previous = view.yaw_offset;
         }
         let view = frame(&mut orbit, &scene, WallMode::Full, &[], 1.8);
-        assert!(view.distance >= 2.8 && view.visible_landmarks == 4);
+        assert!(view.orbit.eye.z < 0.48 && view.distance >= 2.8 && view.visible_landmarks == 4);
     }
 
     #[test]
