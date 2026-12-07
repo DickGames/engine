@@ -67,6 +67,8 @@ pub struct AdaptiveOrbit {
     release_hold: f32,
     blocked_for: f32,
     last_input_yaw: f32,
+    last_input_pitch: f32,
+    still_for: f32,
     correction_time: f32,
     walls: WallHistory,
 }
@@ -171,6 +173,31 @@ impl AdaptiveOrbit {
         request: OrbitRequest<'_>,
         profile: OrbitProfile,
     ) -> OrbitFrame {
+        self.resolve_with_policy(collision, request, profile, false)
+    }
+
+    /// Preserve manual angles in cutaway interiors. While orbiting, show a
+    /// depth-tested silhouette behind remaining solids. Once stationary, ease
+    /// inward only if a closer view actually improves visibility. Full walls
+    /// retain the supplied profile's physical collision response.
+    pub fn resolve_interior(
+        &mut self,
+        collision: &CameraCollision,
+        request: OrbitRequest<'_>,
+        mut profile: OrbitProfile,
+    ) -> OrbitFrame {
+        let stable = request.walls != WallMode::Full;
+        profile.fixed_angles |= stable;
+        self.resolve_with_policy(collision, request, profile, stable)
+    }
+
+    fn resolve_with_policy(
+        &mut self,
+        collision: &CameraCollision,
+        request: OrbitRequest<'_>,
+        profile: OrbitProfile,
+        stable: bool,
+    ) -> OrbitFrame {
         let dt = request.dt.clamp(0., 0.1);
         let pivot = request.feet + Vec3::Y * request.framing.height;
         if self.last.is_some() && dt > 0. {
@@ -237,6 +264,16 @@ impl AdaptiveOrbit {
             radius,
         };
         let turning = (query.request.yaw - self.last_input_yaw).sin().abs() > 0.0001;
+        let pitch = query.request.framing.pitch;
+        let moving = turning
+            || (pitch - self.last_input_pitch).abs() > 0.0001
+            || pivot.distance_squared(self.last_pivot) > 0.000001;
+        self.still_for = if stable && !moving {
+            self.still_for + dt
+        } else {
+            0.
+        };
+        self.last_input_pitch = pitch;
         self.last_input_yaw = query.request.yaw;
         if profile.fixed_angles {
             self.correction_time = 0.;
@@ -254,12 +291,41 @@ impl AdaptiveOrbit {
             let desired = query.sections(pose, profile.ceiling_probe);
             let walls = self.walls.resolve(desired, query.request.walls, dt);
             let full = query.request.walls == WallMode::Full;
-            let mut shot = query.shot(pose, profile.ceiling_probe, Some(walls), full);
-            if !full && shot.frame.visible_landmarks < 2 {
+            // Always evaluate the requested distance. Testing only the shortened
+            // arm would alternate between clear and blocked on successive frames.
+            let requested = if stable {
+                Pose {
+                    distance: length,
+                    ..pose
+                }
+            } else {
+                pose
+            };
+            let mut shot = query.shot(requested, profile.ceiling_probe, Some(walls), full);
+            if !full
+                && (shot.frame.visible_landmarks < 2 || (stable && !query.comfortable(&shot.frame)))
+            {
                 self.reveal_if_blocked(&query, &mut shot, profile.ceiling_probe);
             }
+            if stable {
+                let cut = shot.frame.walls;
+                let mut goal = length;
+                if self.still_for >= 0.16 && !query.comfortable(&shot.frame) {
+                    let closer = query.shot(requested, profile.ceiling_probe, Some(cut), true);
+                    if closer.frame.distance >= 1.1 && closer.score > shot.score {
+                        goal = closer.frame.distance;
+                    }
+                }
+                pose.distance = step_towards(last.distance, goal, 5. * dt);
+                if pose.distance != length {
+                    shot = query.shot(pose, profile.ceiling_probe, Some(cut), false);
+                }
+                // Keep furniture intact. Only the lens itself needs clearance.
+                shot.frame.silhouette |=
+                    shot.frame.visible_landmarks < query.request.landmarks.len();
+            }
             let mut frame = shot.frame;
-            if !full {
+            if !full && !stable {
                 let eye = frame.orbit.eye;
                 frame.foreground = query.geometry(walls).any(|(id, page)| {
                     id == 0
@@ -1060,6 +1126,58 @@ mod tests {
             if i == 0 || i == 89 {
                 assert_eq!(view.foreground, i == 0);
             }
+        }
+    }
+
+    #[test]
+    fn interior_keeps_manual_angles_and_only_retracts_after_settling() {
+        let mut scene = CameraCollision::default();
+        scene.insert(None, Obstacles::build(wall(2., 9.).map(|t| (false, t))));
+        let mut state = AdaptiveOrbit::default();
+        let mut framing = Preset::Follow.framing();
+        framing.pitch = 0.15;
+        let mut previous = framing.distance;
+        for i in 0..120 {
+            let yaw = (30 - i.min(30)) as f32 * 0.01;
+            let view = state.resolve_interior(
+                &scene,
+                OrbitRequest {
+                    feet: Vec3::ZERO,
+                    yaw,
+                    framing,
+                    aspect: 1.8,
+                    near: 0.035,
+                    far: 100.,
+                    dt: 1. / 60.,
+                    landmarks: &POINTS,
+                    walls: WallMode::Auto,
+                    buildings: &[],
+                    silhouette_section: 31,
+                    pass_silhouette: true,
+                    sill_probe: None,
+                },
+                OrbitProfile {
+                    fixed_angles: false,
+                    steering_half_speed: 0.,
+                    max_distance: 4.,
+                    comfort_distance: 2.8,
+                    ceiling_probe: 4.,
+                    pitch_lift: 0.7,
+                },
+            );
+            assert_eq!((view.yaw_offset, view.pitch), (0., framing.pitch));
+            assert!(!view.foreground);
+            assert!((view.distance - previous).abs() < 0.085);
+            if i < 38 {
+                assert_eq!(view.distance, framing.distance);
+                assert!(view.silhouette);
+            }
+            if i > 90 {
+                assert!(view.distance < 2. && view.distance == previous);
+                assert_eq!(view.visible_landmarks, POINTS.len());
+                assert!(!view.silhouette);
+            }
+            previous = view.distance;
         }
     }
 
