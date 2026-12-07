@@ -65,6 +65,8 @@ pub struct AdaptiveOrbit {
     last_pivot: Vec3,
     release_hold: f32,
     blocked_for: f32,
+    last_input_yaw: f32,
+    correction_time: f32,
     walls: WallHistory,
 }
 
@@ -184,7 +186,10 @@ impl AdaptiveOrbit {
             pivot,
             radius,
         };
+        let turning = (query.request.yaw - self.last_input_yaw).sin().abs() > 0.0001;
+        self.last_input_yaw = query.request.yaw;
         if profile.fixed_angles {
+            self.correction_time = 0.;
             // Never reconstruct yaw from a stationary world-space eye while
             // the subject moves. Ease out any correction inherited at a door.
             let last = self.last.unwrap_or(Pose {
@@ -242,7 +247,33 @@ impl AdaptiveOrbit {
             )
         };
         let mut best = measure(0., 0.);
-        if !query.comfortable(&best.frame) {
+        // During a manual orbit a corner can touch the arm for just a few
+        // frames. Wait for sustained obstruction before steering away from
+        // a neutral pose. The actual lens sweep below remains immediate.
+        self.correction_time = if query.comfortable(&best.frame) {
+            0.
+        } else {
+            self.correction_time + dt
+        };
+        let grazing = turning
+            && self.correction_time < 0.09
+            && self.last.is_some_and(|last| {
+                last.yaw.abs() < 0.001
+                    && last.lift.abs() < 0.001
+                    && last.distance >= comfort - 0.005
+            });
+        if grazing {
+            best = query.shot(
+                Pose {
+                    distance: length,
+                    ..Pose::default()
+                },
+                profile.ceiling_probe,
+                None,
+                false,
+            );
+        }
+        if !grazing && !query.comfortable(&best.frame) {
             for lift in [profile.pitch_lift * 0.5, profile.pitch_lift] {
                 let shot = measure(0., lift);
                 if shot.score > best.score {
@@ -260,7 +291,7 @@ impl AdaptiveOrbit {
         let steering_distance = comfort.min(2.15);
         let needs_side = best.frame.distance < steering_distance
             || best.frame.visible_landmarks < query.request.landmarks.len().div_ceil(2);
-        if needs_side {
+        if needs_side && !grazing {
             // Keep the previous side while the direct orbit is blocked. Switch
             // only if that side still leaves an unusable view.
             let side = preferred_side.unwrap_or(1.);
