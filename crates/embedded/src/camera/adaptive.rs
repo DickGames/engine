@@ -47,6 +47,7 @@ pub struct AdaptiveOrbit {
     range: Option<f32>,
     last: Option<Pose>,
     last_eye: Vec3,
+    last_pivot: Vec3,
     release_hold: f32,
     blocked_for: f32,
     walls: WallHistory,
@@ -262,6 +263,23 @@ impl AdaptiveOrbit {
                 measure_pose(last_safe)
             };
         }
+        if previous.is_some()
+            && query.pivot.distance_squared(self.last_pivot) < 0.001_f32.powi(2)
+            && shot.frame.visible_landmarks < 2
+        {
+            if let Some(revealed) = query.reveal_blocked_subject(&shot, profile.ceiling_probe) {
+                for id in revealed
+                    .frame
+                    .walls
+                    .ids
+                    .into_iter()
+                    .filter(|&id| id != 0 && !shot.frame.walls.hides(id))
+                {
+                    self.walls.ids.insert(id, (true, 0.));
+                }
+                shot = revealed;
+            }
+        }
         self.blocked_for = if shot.score.0 == 0 && !query.request.landmarks.is_empty() {
             self.blocked_for + dt
         } else {
@@ -274,6 +292,7 @@ impl AdaptiveOrbit {
             }
         }
         self.last_eye = shot.frame.orbit.eye;
+        self.last_pivot = query.pivot;
         self.last = Some(Pose {
             distance: shot.frame.distance,
             ..shot.pose
@@ -310,6 +329,39 @@ impl Query<'_> {
     fn comfortable(&self, frame: &OrbitFrame) -> bool {
         frame.visible_landmarks == self.request.landmarks.len()
             && frame.distance >= self.comfort - 0.005
+    }
+
+    fn reveal_blocked_subject(&self, shot: &Shot, ceiling_probe: f32) -> Option<Shot> {
+        if self.request.walls != WallMode::Auto {
+            return None;
+        }
+        let &(_, [first, _, body]) = self
+            .request
+            .buildings
+            .iter()
+            .find(|&&(bounds, _)| in_footprint(self.request.feet, bounds, -0.38))?;
+        let mut walls = shot.frame.walls;
+        let desired = self.select_sections(&shot.frame.orbit, ceiling_probe);
+        for id in desired
+            .ids
+            .into_iter()
+            .filter(|id| (first..body).contains(id))
+        {
+            if !walls.hides(id) {
+                if let Some(slot) = walls.ids.iter_mut().find(|slot| **slot == 0) {
+                    *slot = id;
+                }
+            }
+        }
+        if walls.ids == shot.frame.walls.ids {
+            return None;
+        }
+        let pose = Pose {
+            distance: shot.frame.distance,
+            ..shot.pose
+        };
+        let revealed = self.shot(pose, ceiling_probe, Some(walls), false);
+        (revealed.score.0 > shot.score.0).then_some(revealed)
     }
 
     fn orbit(&self, pose: Pose) -> (Orbit, f32) {
