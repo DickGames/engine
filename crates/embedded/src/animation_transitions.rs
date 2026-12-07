@@ -23,8 +23,8 @@ impl Transition {
     /// Align with the seat before fully lowering the hips. Reverse to stand.
     pub fn seat(self) -> SeatBlend {
         SeatBlend {
-            align: smooth(self.0 / 0.68),
-            bend: smooth((self.0 - 0.28) / 0.72),
+            align: smooth(self.0 / 0.48),
+            bend: smooth((self.0 - 0.48) / 0.52),
         }
     }
 }
@@ -41,6 +41,24 @@ impl SeatBlend {
     pub fn yaw(self, from: f32, to: f32) -> f32 {
         let d = to - from;
         from + self.align * d.sin().atan2(d.cos())
+    }
+    /// Sample steps by distance along the approach. The same phase runs
+    /// backwards on departure. Settle both feet before flexing the knees.
+    pub fn approach(self, travel: Vec2, yaw: f32, walking: super::Gait) -> super::Gait {
+        let distance = travel.length();
+        if self.align <= 0. {
+            return walking;
+        }
+        let fade = smooth(self.align / 0.16);
+        let steps = fade * smooth((1. - self.align) / 0.16) * smooth(distance / 0.55);
+        let mut gait = walking;
+        gait.weight = walking.weight * (1. - fade) + steps;
+        gait.run = walking.run * (1. - fade);
+        if steps > 0. {
+            gait.phase = self.align * distance * std::f32::consts::TAU / super::Gait::stride(0.);
+            gait.stride_yaw = travel.x.atan2(travel.y) - yaw;
+        }
+        gait
     }
     /// Vertical travel of a rotating thigh, also suitable for a camera pivot.
     pub fn drop_weight(self) -> f32 {
@@ -71,6 +89,15 @@ mod tests {
         t.advance(true, 2., 1.);
         assert!(!t.advance(true, 1., 1.));
         assert_eq!(t.seat().bend, 1.);
+    }
+    #[test]
+    fn step_settles_before_bending() {
+        let gait = super::super::Gait::default();
+        let sample = |t| Transition(t).seat().approach(Vec2::X, 0., gait);
+        assert_eq!(sample(0.).weight, 0.);
+        assert!(sample(0.24).weight > 0.9);
+        assert_eq!(sample(0.48).weight, 0.);
+        assert_eq!(sample(1.).weight, 0.);
     }
     #[test]
     fn hinge_keeps_jamb_fixed() {

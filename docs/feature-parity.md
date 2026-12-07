@@ -143,7 +143,7 @@
 
 - 2026-12-06 · R16. [CLI и MCP](../tools/skinned-outfit.test.mjs) собирают совместимые скелетные части с индивидуальной окраской. В [шести сравнениях](../qa/results/engine-2026-12-06/packed-street/README.md) WebGL2 и WebGPU итоговые кадры совпали.
 
-- 2026-12-07 · R16. Нативные тесты Rust на macOS проверяют [поворот вокруг петли и смену направления](../crates/embedded/src/animation_transitions.rs), [сгибание ног](../crates/embedded/src/animation.rs). При полном перечислении полей Pose добавьте seat_weight: 0. Мобильные устройства не проверены.
+- 2026-12-07 · R16. Нативные тесты Rust на macOS проверяют [шаг к стулу, поворот вокруг петли и смену направления](../crates/embedded/src/animation_transitions.rs), [сгибание ног](../crates/embedded/src/animation.rs). При полном перечислении полей Pose добавьте seat_weight: 0. Мобильные устройства не проверены.
 - 2026-12-06 · R17, P02. В Chrome на macOS проверена [остановка панели и коллайдера](../qa/results/engine-2026-12-06/sliding-door/README.md) в WebGL2 и WebGPU. [Тест ядра](../crates/core/tests/animation.rs) проверяет обратный ход, повторную запись и удержание. Мобильные устройства не проверены.
 
 - 2026-12-06 · P02. На macOS в Rust проверены [закрывание двери, смещённая ручка, маски и повтор движения](../crates/core/tests/sliding_door.rs). Отдельно в Chrome 158 сопоставлены [фазы скелетного жеста](../qa/results/engine-2026-12-06/skeleton/README.md) для 1, 30 и 100 персонажей в трёх движках. Мобильные устройства в этой серии не проверялись.
