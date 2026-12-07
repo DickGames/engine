@@ -522,3 +522,22 @@ fn wall_modes_keep_support_and_neighbours() {
     assert!(low.hides(11) && !low.hides(20) && !low.hides(0));
     assert!(!WallSelection::new(WallMode::Full, ids, [10, 19]).hides(12));
 }
+
+/// Oriented building footprint in XZ. The local forward axis is perpendicular
+/// to right. A small exterior margin keeps low walls stable at doorways.
+pub fn wall_building(point: Vec3, zones: &[([f32; 6], [u16; 2])], margin: f32) -> [u16; 2] {
+    zones
+        .iter()
+        .find_map(|&([x, z, c, s, w, d], ids)| {
+            let (a, b) = (point.x - x, point.z - z);
+            ((a * c + b * s).abs() <= w + margin && (b * c - a * s).abs() <= d + margin)
+                .then_some(ids)
+        })
+        .unwrap_or_default()
+}
+#[test]
+fn rotated_building_is_local() {
+    let zones = [([0., 0., 0., 1., 4., 1.], [1, 16])];
+    assert_eq!(wall_building(Vec3::Z * 4.2, &zones, 0.3), [1, 16]);
+    assert_eq!(wall_building(Vec3::X * 4.2, &zones, 0.3), [0; 2]);
+}
