@@ -1,4 +1,4 @@
-# Dick Games Engine
+# Mauri Engine
 
 A Rust game engine for native and browser games. Run a fixed-step simulation without a renderer, or use the viewer and rendering crates for interactive scenes.
 

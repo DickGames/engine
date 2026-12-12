@@ -10,3 +10,8 @@ qa/comparison/*unity/Temp/
 qa/comparison/*unity/UserSettings/
 **/__pycache__/
 **/target/
+.repowise/
+.vscode/
+
+# Repowise writes absolute paths for the local checkout.
+.mcp.json
