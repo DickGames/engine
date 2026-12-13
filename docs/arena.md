@@ -9,7 +9,7 @@ Enable the `arena-protobuf` Cargo feature for networked games. Offer `engine_cor
 3. Submit game commands with input and send the returned frame. Wait for the initial server acknowledgement before input. Keep the same Session across reconnects. Detach previous socket callbacks before opening a replacement.
 4. The host handles lobby admission, ticket refresh, disconnect policy and persistence across process restarts. Only unacknowledged commands in the current session can be replayed automatically.
 
-The [native table example](../crates/core/examples/arena_table.rs) reads context and socket frames from stdin. Its stdout is reserved for outgoing JSON over the local pipe. The socket bridge handles network encoding. Connect it using the [Arena browser acceptance harness](https://github.com/DickGames/arena/tree/main/examples/tabletop). A Rust seat plays against a real browser seat on the same tic-tac-toe release. The separate arena_replay example checks smooth position updates in a recorded beacon match.
+The [native table example](../crates/core/examples/arena_table.rs) reads context and socket frames from stdin. Its stdout is reserved for outgoing JSON over the local pipe. The socket bridge handles network encoding. Connect it using the [Arena browser acceptance harness](https://github.com/mauri-labs/arena/tree/main/examples/tabletop). A Rust seat plays against a real browser seat on the same tic-tac-toe release. The separate arena_replay example checks smooth position updates in a recorded beacon match.
 
 Run locally with stable Rust.
 

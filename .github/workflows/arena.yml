@@ -11,7 +11,7 @@ jobs:
           path: engine
       - uses: actions/checkout@v4
         with:
-          repository: DickGames/arena
+          repository: mauri-labs/arena
           ref: ea8e335367777e167b3d0f8835a91627be0862c6
           path: arena
       - run: cargo test --locked --manifest-path engine/Cargo.toml -p engine-core --no-default-features --features arena-protobuf --lib arena

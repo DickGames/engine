@@ -25,7 +25,7 @@ controller and the Rust settings for embedded renderers.
 
 ## Multiplayer
 
-[Arena](https://github.com/DickGames/arena) owns the rules ABI and generates a tutorial replay. Run its `scripts/check-engine.sh /path/to/engine` to verify that the engine consumes the same views after a checkpoint restore. The replay example uses schema v1 and projects map coordinates onto XZ. Individual games define their own view payloads.
+[Arena](https://github.com/mauri-labs/arena) owns the rules ABI and generates a tutorial replay. Run its `scripts/check-engine.sh /path/to/engine` to verify that the engine consumes the same views after a checkpoint restore. The replay example uses schema v1 and projects map coordinates onto XZ. Individual games define their own view payloads.
 
 MIT licensed. See [LICENSE](LICENSE).
 

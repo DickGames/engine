@@ -4,7 +4,7 @@
 
 Until the first Mauri portal beta, use pinned Git revisions for development. Keep existing releases. Do not publish new public packages or create release tags that trigger publication. Source changes, tests and ordinary commits may continue. Keep this project independently buildable and verify affected consumer contracts.
 
-Use the pinned DickGames/multiplayer-sdk wire crate for optional multiplayer transport. Keep the renderer independent of either deployed service.
+Use the pinned mauri-labs/multiplayer-sdk wire crate for optional multiplayer transport. Keep the renderer independent of either deployed service.
 
 ## Создание сцен и моделей
 
