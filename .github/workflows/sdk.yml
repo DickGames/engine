@@ -18,6 +18,8 @@ jobs:
       - run: cargo test --locked -p engine-core --no-default-features --features arena-protobuf --lib arena
   web:
     runs-on: ubuntu-latest
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
