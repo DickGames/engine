@@ -431,3 +431,7 @@ animation::parent_influence and BLEND_POSE_WGSL support soft seams between rigid
 6 декабря 2026. E05, E10. [Кафе из чистого проекта, обновление Relay и проверка архивов](../qa/results/engine-2026-12-06/authoring/README.md). Сценарный проход Chrome WebGL2, нативный кадр macOS Metal и четыре распакованные игры Chrome WebGPU. MCP вернул PNG 960×540 и путь для Stairwell на Metal. Независимая оценка остаётся открытой.
 
 6 декабря 2026. E05, E10. [Сравнение маршрутов](../qa/results/engine-2026-12-06/native-route/README.md) в Chrome 158 WebGL2 и нативном Metal на macOS. В кафе совпали такты прибытия в 12 точек. В Stairwell обе версии обнаружили одну стену, при обычной физике время остановки различается на три такта. С опцией `deterministic-physics` обе остановились на такте 278 и прошли свободную лестницу за 351 такт с совпадением времени во всех 42 точках. Проверены ответ MCP с контактами, смена и сброс камеры, сборка игры без физики.
+
+### 2026-12-14 · WEB-PICK-01
+
+Browser scene input helpers for ray picking, target selection, bounded point routing and throw previews. Run `node --test web/scene-pick.test.mjs` (Node, JS math only). The adaptive camera opening protects low scenery and uses a smaller radius. Native pointer integration untested.
