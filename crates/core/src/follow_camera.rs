@@ -24,7 +24,14 @@ impl FollowCamera {
             let direction = arm / length;
             let pivot = Vec3::from(camera.target);
             let distance = physics.camera_clearance(
-                world,
+                world.previous.keys().map(|key|world.entities[*key].id.as_str()),
+                |id| {
+                    let key = *world.names.get(id)?;
+                    let previous=world.previous.get(&key)?;
+                    let current=crate::Pose::of(&world.entities[key]);
+                    let pose=if alpha>=1. {current} else {previous.blend(current,alpha)};
+                    Some((pose.position,pose.rotation))
+                },
                 alpha,
                 &actor.id,
                 pivot.into(),

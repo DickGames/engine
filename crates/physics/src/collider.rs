@@ -33,7 +33,7 @@ pub enum ColliderGeometry {
 }
 
 impl ColliderPart {
-    pub(crate) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         let positive = |v: f32| v.is_finite() && v > 0.;
         let norm_squared = self.rotation.iter().map(|v| v * v).sum::<f32>();
         self.position.iter().all(|v| v.is_finite())
@@ -47,7 +47,7 @@ impl ColliderPart {
             }
     }
 
-    pub(crate) fn scale_by(&mut self, scale: f32) {
+    pub fn scale_by(&mut self, scale: f32) {
         for v in &mut self.position {
             *v *= scale;
         }

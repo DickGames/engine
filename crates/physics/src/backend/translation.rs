@@ -1,13 +1,13 @@
 use super::*;
 
 // A blocked move leaves both presentation and physics at the old pose.
-impl World {
+impl Physics {
     /// Move a solid kinematic body only if its entire straight path is clear.
     /// Returns false on obstruction. Uses the body's actual collider and layers,
     /// ignores sensors and allows separation from an existing contact. Other
     /// bodies are sampled at their current poses. No rotation, sliding or pushing.
-    pub fn try_move_kinematic(&mut self, id: &str, destination: V3) -> Result<bool, String> {
-        let physics = self.physics.as_mut().ok_or("physics unavailable")?;
+    pub fn can_move_kinematic(&mut self, id: &str, destination: V3) -> Result<bool, String> {
+        let physics = self;
         let handle = *physics.by_name.get(id).ok_or("missing physics body")?;
         physics.refresh_query();
         let body = &physics.bodies[handle];
@@ -47,9 +47,6 @@ impl World {
             {
                 return Ok(false);
             }
-        }
-        if !self.set_position(id, destination) {
-            return Err(format!("missing presentation entity: {id}"));
         }
         Ok(true)
     }

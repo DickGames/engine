@@ -5,8 +5,11 @@ impl World {
     pub fn static_draws(source: &str) -> Result<String, String> {
         let mut scene = crate::Scene::parse(source)?;
         for e in &mut scene.entities {
-            if e.body.as_ref().is_some_and(|b| b.kind != crate::BodyKind::Fixed)
-                || e.animator.is_some() || e.animation.is_some()
+            if e.body
+                .as_ref()
+                .is_some_and(|b| b.kind != crate::BodyKind::Fixed)
+                || e.animator.is_some()
+                || e.animation.is_some()
             {
                 return Err(format!("{} belongs in the live simulation", e.id));
             }
@@ -29,11 +32,7 @@ impl World {
             if key.is_empty() || key.contains('/') {
                 return Err("invalid support key".into());
             }
-            if self
-                .physics
-                .as_ref()
-                .is_some_and(|p| p.pages.contains_key(key))
-            {
+            if self.support_pages.contains_key(key) {
                 return Err(format!("support already installed: {key}"));
             }
             let mut solids = Vec::new();
@@ -54,17 +53,23 @@ impl World {
             if solids.is_empty() {
                 return Err(format!("no fixed solid bodies in {key}"));
             }
-            // All fallible validation precedes the first Rapier mutation.
+            // Roll back partial installation if backend validation rejects a body.
             let physics = self
                 .physics
                 .get_or_insert_with(|| crate::physics::Physics::new(self.gravity));
             let count = solids.len();
-            let mut ids = Vec::with_capacity(count);
+            let mut ids: Vec<String> = Vec::with_capacity(count);
             for entity in solids {
-                physics.add(&entity);
+                if let Err(error) = physics.add(entity.body_input()) {
+                    for id in ids {
+                        physics.remove(&id)
+                    }
+                    physics.prune_removed_colliders();
+                    return Err(error);
+                }
                 ids.push(entity.id);
             }
-            physics.pages.insert(key.to_owned(), ids);
+            self.support_pages.insert(key.to_owned(), ids);
             Ok(count)
         }
     }
@@ -81,7 +86,7 @@ impl World {
             let Some(physics) = &mut self.physics else {
                 return false;
             };
-            let Some(ids) = physics.pages.remove(key) else {
+            let Some(ids) = self.support_pages.remove(key) else {
                 return false;
             };
             if let Some(hits) = &mut self.debug_sweeps {

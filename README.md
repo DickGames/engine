@@ -2,6 +2,8 @@
 
 A Rust game engine for native and browser games. Run a fixed-step simulation without a renderer, or use the viewer and rendering crates for interactive scenes.
 
+[Subsystem packages and headless verification](docs/modules.md)
+
 ## Start
 
 Install stable Rust and run these commands from a checkout.

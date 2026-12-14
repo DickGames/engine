@@ -1,0 +1,18 @@
+[package]
+name = "engine-physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+glam = "0.27"
+engine-time = { path = "../time" }
+engine-foundation = { path = "../foundation" }
+rapier3d = { version = "0.22", optional = true, default-features = false, features = ["dim3","f32"] }
+
+[features]
+default = ["simulation"]
+simulation = ["dep:rapier3d"]
+baking = ["simulation", "rapier3d/serde-serialize"]
+deterministic = ["simulation", "rapier3d/enhanced-determinism"]

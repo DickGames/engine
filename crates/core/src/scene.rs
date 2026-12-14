@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-pub type V3 = [f32; 3];
+pub use engine_foundation::V3;
 pub type Components = Map<String, Value>;
 fn one() -> V3 {
     [1.; 3]
@@ -32,69 +32,7 @@ pub enum Shape {
     Sphere,
     Mesh,
 }
-#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum BodyKind {
-    Fixed,
-    Kinematic,
-    Dynamic,
-}
-/// Motion limits in world metres and degrees. Author on a kinematic character.
-#[derive(Clone, Copy, Serialize, Deserialize, Debug)]
-#[serde(default, deny_unknown_fields)]
-pub struct CharacterSettings {
-    pub step_height: f32,
-    pub step_width: f32,
-    pub max_slope_degrees: f32,
-    pub snap_distance: Option<f32>,
-    pub move_with_platform: bool,
-}
-impl Default for CharacterSettings {
-    fn default() -> Self {
-        Self { step_height: 0., step_width: 0.12, max_slope_degrees: 45., snap_distance: None, move_with_platform: false }
-    }
-}
-impl CharacterSettings {
-    fn valid(&self) -> bool {
-        self.step_height.is_finite() && self.step_height >= 0.
-            && self.step_width.is_finite() && self.step_width > 0.
-            && (0.0..90.0).contains(&self.max_slope_degrees)
-            && self.snap_distance.is_none_or(|v| v.is_finite() && v >= 0.)
-    }
-}
-
-fn all_collision_layers() -> u32 {
-    u32::MAX
-}
-fn all_layers_enabled(layers: &u32) -> bool {
-    *layers == u32::MAX
-}
-
-#[derive(Clone, Serialize, Deserialize, Debug)]
-pub struct Body {
-    /// Membership and accepted memberships, shared by all collider parts.
-    #[serde(default = "all_collision_layers", skip_serializing_if = "all_layers_enabled")]
-    pub collision_layers: u32,
-    #[serde(default = "all_collision_layers", skip_serializing_if = "all_layers_enabled")]
-    pub collision_mask: u32,
-    pub kind: BodyKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character: Option<CharacterSettings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub colliders: Option<Vec<crate::ColliderPart>>,
-    #[serde(default)]
-    pub sensor: bool,
-    #[serde(default)]
-    pub restitution: f32,
-    #[serde(default)]
-    pub friction: f32,
-    #[serde(default)]
-    pub velocity: V3,
-    #[serde(default)]
-    pub lock_rotation: bool,
-    #[serde(default)]
-    pub ccd: bool,
-}
+pub use engine_physics::{BodyKind,CharacterSettings,Body};
 /// Optional alternate mesh selected by camera distance in world units.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct ScreenLod {
@@ -306,7 +244,7 @@ pub struct Lighting {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow_bounds: Option<[[f32; 3]; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub environment: Option<engine_embedded::environment::Environment>,
+    pub environment: Option<engine_foundation::environment::Environment>,
     pub points: Vec<PointLight>,
 }
 impl Default for Lighting {

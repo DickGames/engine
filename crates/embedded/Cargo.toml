@@ -7,16 +7,26 @@ description = "Fixed-step timing, walk surfaces, static collision queries and GP
 
 [features]
 default = []
-baking = ["gpu", "physics", "dep:serde_bytes", "dep:sha2", "dep:bincode", "dep:serde", "glam/serde", "rapier3d/serde-serialize"]
-gpu = ["dep:wgpu", "dep:glam", "dep:bytemuck", "dep:half"]
-physics = ["dep:rapier3d", "dep:glam"]
-walk = ["dep:serde"]
-environment = ["dep:serde"]
-streaming = ["dep:glam"]
-animation = ["dep:glam", "dep:gltf", "dep:bytemuck"]
+baking = ["gpu", "physics", "dep:serde_bytes", "dep:sha2", "dep:bincode", "dep:serde", "glam/serde", "engine-camera/baking", "engine-physics/baking"]
+gpu = ["engine-animation?/gpu","dep:engine-camera","dep:wgpu", "dep:glam", "dep:bytemuck", "dep:half"]
+physics = ["dep:engine-physics", "dep:engine-camera","engine-camera/queries","engine-interaction?/queries", "dep:glam"]
+walk = ["dep:engine-character", "dep:serde"]
+environment = ["dep:engine-foundation"]
+streaming = ["dep:engine-streaming", "dep:glam"]
+animation = ["dep:engine-animation", "dep:engine-interaction", "dep:glam", "dep:bytemuck"]
 
 [dependencies]
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"], optional = true }
+engine-streaming = { path = "../streaming", optional = true }
+
+engine-animation = { path = "../animation", optional = true }
+
+engine-character = { path = "../character", optional = true }
+
+engine-time = { path = "../time" }
+engine-foundation = { path = "../foundation", optional = true }
+
+engine-camera = {path="../camera", optional=true}
+engine-interaction = {path="../interaction", optional=true,default-features=false}
 serde_bytes = { version = "0.11", optional = true }
 sha2 = { version = "0.10", optional = true }
 bincode = { version = "1.3", optional = true }
@@ -24,7 +34,8 @@ bytemuck = { version = "1.16", features = ["derive"], optional = true }
 half = { version = "2", optional = true }
 glam = { version = "0.27", optional = true }
 wgpu = { version = "=26.0.1", features = ["webgl"], optional = true }
-rapier3d = { version = "0.22", default-features = false, features = ["dim3","f32"], optional = true }
+engine-physics = { path = "../physics", optional = true }
+
 serde = { version = "1", features = ["derive"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -5,20 +5,24 @@ edition = "2021"
 license = "MIT"
 
 [features]
-arena-protobuf = ["dep:arena-wire"]
 default = ["physics"]
-physics = ["dep:rapier3d"]
-deterministic-physics = ["physics", "rapier3d/enhanced-determinism"]
+physics = ["engine-physics/simulation","dep:engine-character"]
+deterministic-physics = ["physics", "engine-physics/deterministic"]
 
 [dependencies]
-arena-wire = { git = "https://github.com/mauri-labs/multiplayer-sdk.git", rev = "526757714215f31af9b76c60c039f254717d6a37", optional = true }
+engine-navigation = { path = "../navigation" }
+engine-persistence = { path = "../persistence" }
+engine-character = { path = "../character", optional = true }
 rmp-serde = "1.3"
-engine-embedded = { path = "../embedded", features = ["environment"] }
+engine-time = { path = "../time" }
+engine-foundation = { path = "../foundation" }
+engine-physics = { path = "../physics", default-features = false }
+
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 glam = "0.27"
 slotmap = "1"
-rapier3d = { version = "0.22", optional = true, default-features = false, features = ["dim3", "f32"] }
+
 
 [[example]]
 name = "headless_bench"

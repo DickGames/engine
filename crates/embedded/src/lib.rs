@@ -2,55 +2,31 @@
 #[cfg(feature = "baking")]
 pub mod baking;
 #[cfg(feature = "physics")]
-pub mod camera;
+pub use engine_camera::camera;
 #[cfg(feature = "physics")]
-pub mod collision;
+pub use engine_physics::collision;
 #[cfg(feature = "gpu")]
 pub mod frame;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 #[cfg(feature = "walk")]
-pub mod walk;
+pub use engine_character::walk;
 
 #[cfg(feature = "animation")]
-pub mod animation;
+pub use engine_animation::animation;
 #[cfg(feature = "animation")]
-pub mod crowd;
+pub use engine_animation::crowd;
 
 #[cfg(feature = "environment")]
-pub mod environment;
+pub use engine_foundation::environment;
 pub mod quality;
 pub mod pose_quality;
 pub mod texture;
 
-pub const FIXED_SECONDS: f64 = 1. / 60.;
-
-#[derive(Default)]
-pub struct FixedClock {
-    remainder: f64,
-}
-
-impl FixedClock {
-    /// Accumulate one presentation frame. Eight simulation steps bound catch-up work.
-    pub fn advance(&mut self, seconds: f64) -> u32 {
-        if !seconds.is_finite() {
-            return 0;
-        }
-        self.remainder += seconds.clamp(0., 8. * FIXED_SECONDS);
-        let steps = ((self.remainder + 1.0e-12) / FIXED_SECONDS).floor() as u32;
-        self.remainder = (self.remainder - f64::from(steps) * FIXED_SECONDS).max(0.);
-        steps
-    }
-    pub fn alpha(&self) -> f32 {
-        (self.remainder / FIXED_SECONDS) as f32
-    }
-    pub fn reset(&mut self) {
-        self.remainder = 0.;
-    }
-}
+pub use engine_time::{FixedClock,FIXED_SECONDS};
 
 #[cfg(feature = "streaming")]
-pub mod streaming;
+pub use engine_streaming::streaming;
 
 #[cfg(feature = "gpu")]
 pub mod bands;
@@ -69,7 +45,7 @@ pub mod coverage;
 pub mod hiz;
 
 #[cfg(all(feature = "animation", feature = "physics"))]
-pub mod interaction;
+pub use engine_interaction::interaction;
 
 #[cfg(any(feature = "gpu", feature = "physics"))]
-pub mod orbit;
+pub use engine_camera::orbit;

@@ -59,7 +59,7 @@ pub struct TrianglePage {
 
 // Preserve exact endpoints, winding and face IDs in both the wire mesh and BVH.
 #[derive(Default)]
-pub(crate) struct Positions {
+pub struct Positions {
     pub values: Vec<[f32; 3]>,
     indices: std::collections::HashMap<[u32; 3], u32>,
 }
@@ -78,7 +78,7 @@ impl Positions {
 }
 
 impl TrianglePage {
-    pub(crate) fn intersects_bounds(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+    pub fn intersects_bounds(&self, low: [f32; 3], high: [f32; 3]) -> bool {
         (0..3).all(|i| self.bounds.mins[i] <= high[i] && self.bounds.maxs[i] >= low[i])
     }
 
@@ -115,7 +115,7 @@ impl TrianglePage {
     }
 
     /// Check a resting camera volume, including sweeps that started in contact.
-    pub(crate) fn overlaps_sphere(&self, center: [f32; 3], radius: f32) -> bool {
+    pub fn overlaps_sphere(&self, center: [f32; 3], radius: f32) -> bool {
         if (0..3).any(|i| {
             center[i] < self.bounds.mins[i] - radius || center[i] > self.bounds.maxs[i] + radius
         }) {

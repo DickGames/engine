@@ -2,7 +2,7 @@
 //! model transform and pose until the next frame, including temporary offsets.
 use crate::animation::Transform;
 use glam::{Mat4, Quat, Vec2, Vec3};
-use rapier3d::parry::{
+use parry3d::{
     query::{Ray, RayCast},
     shape::TriMesh,
     transformation::try_convex_hull,
@@ -206,13 +206,13 @@ impl PickMesh {
             groups
                 .entry(joint)
                 .or_insert_with(Vec::new)
-                .extend(tri.map(|v| rapier3d::na::Point3::from(v.to_array())));
+                .extend(tri.map(|v| parry3d::na::Point3::from(v.to_array())));
         }
         let mut pieces = Vec::new();
         let mut hull = Vec::new();
         for (joint, points) in groups {
             if joint == anchor {
-                let mut unique: Vec<rapier3d::na::Point3<f32>> = points.clone();
+                let mut unique: Vec<parry3d::na::Point3<f32>> = points.clone();
                 unique.sort_unstable_by(|a, b| {
                     a.coords
                         .as_slice()

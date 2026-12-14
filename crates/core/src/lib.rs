@@ -1,6 +1,5 @@
 //! Headless fixed-step scene runtime shared by the web and native runners.
 pub mod actions;
-pub mod arena;
 mod frame_delta;
 pub use frame_delta::FrameHistory;
 mod signals;
@@ -13,23 +12,20 @@ mod animation;
 pub use animation::{AnimationState, AnimationTransition, Animator};
 mod physics_debug;
 pub use physics_debug::{DebugCollider, DebugContact, DebugContactPoint, DebugSweep, PhysicsDebugSnapshot};
-mod collider;
-pub use collider::{ColliderGeometry, ColliderPart};
+pub use engine_physics::{ColliderGeometry, ColliderPart};
 mod navigation;
 pub use navigation::{NavAgent, NavLayer, NavLink, NavObstacle, NavProfile, NavStatus, NavSurface, Navigation};
 mod query;
 pub use query::Component;
 mod prefab;
-pub mod district_state;
+pub use engine_persistence::district_state;
 mod district_support;
 mod save;
 pub use prefab::{PrefabInstance, PrefabPose};
 mod scene;
-pub use save::{SaveDocument, SaveValue};
+pub use engine_persistence::{SaveDocument, SaveValue};
 #[cfg(not(target_arch = "wasm32"))]
-mod save_files;
-#[cfg(not(target_arch = "wasm32"))]
-pub use save_files::FileSlots;
+pub use engine_persistence::FileSlots;
 pub use scene::*;
 #[cfg(feature = "physics")]
 mod physics;
@@ -44,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use slotmap::SlotMap;
 use std::collections::HashMap;
 
-pub const DT: f32 = 1.0 / 60.;
+pub use engine_time::DT;
 slotmap::new_key_type! { struct SlotKey; }
 /// A handle is scoped to one scene instance and stays invalid after restart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -112,23 +108,7 @@ impl Input {
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Contact {
-    pub a: String,
-    pub b: String,
-    pub started: bool,
-}
-impl Contact {
-    pub fn other<'a>(&'a self, id: &str) -> Option<&'a str> {
-        if self.a == id {
-            Some(&self.b)
-        } else if self.b == id {
-            Some(&self.a)
-        } else {
-            None
-        }
-    }
-}
+pub use engine_physics::Contact;
 #[derive(Debug, Serialize)]
 pub struct GameEvent {
     pub kind: String,
@@ -136,54 +116,7 @@ pub struct GameEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<V3>,
 }
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct CharacterMotion {
-    pub translation: V3,
-    /// Swept world-space displacement contributed by a moving support.
-    pub support_translation: V3,
-    pub grounded: bool,
-    pub hits: usize,
-}
-
-impl CharacterMotion {
-    /// Displacement of the character relative to the surface carrying it.
-    pub fn relative_translation(&self) -> V3 {
-        (Vec3::from(self.translation) - Vec3::from(self.support_translation)).into()
-    }
-}
-
-/// A translational sweep hit. Distance, obstacle contact point and outward normal are in world space.
-#[cfg(feature = "physics")]
-#[derive(Clone, Copy, Debug)]
-pub struct ShapeHit<'a> {
-    pub entity: &'a str,
-    pub distance: f32,
-    pub point: V3,
-    pub normal: V3,
-}
-
-/// Collision groups, inclusion of triggers and optional ignored entity for scene queries.
-#[cfg(feature = "physics")]
-#[derive(Clone, Copy, Debug)]
-pub struct RayFilter<'a> {
-    pub layers: u32,
-    pub mask: u32,
-    pub include_sensors: bool,
-    pub exclude: Option<&'a str>,
-}
-
-#[cfg(feature = "physics")]
-impl Default for RayFilter<'_> {
-    fn default() -> Self {
-        Self {
-            layers: u32::MAX,
-            mask: u32::MAX,
-            include_sensors: false,
-            exclude: None,
-        }
-    }
-}
-
+pub use engine_physics::{CharacterMotion,ShapeHit,RayFilter};
 pub trait GameLogic: Default {
     const SAVE_VERSION: u32 = 1;
     fn save_state(&self, _world: &World) -> Result<SaveValue, String> {
@@ -211,6 +144,7 @@ use follow_camera::FollowCamera;
 pub struct World {
     resources: DataResources,
     navigation: Option<Navigation>,
+    nav_agents: HashMap<SlotKey,(NavProfile,f32)>,
     scene_id: u64,
     prefab_library: HashMap<String, std::sync::Arc<Vec<Entity>>>,
     entities: SlotMap<SlotKey, Entity>,
@@ -232,6 +166,8 @@ pub struct World {
     #[cfg(feature = "physics")]
     physics: Option<physics::Physics>,
     #[cfg(feature = "physics")]
+    support_pages: std::collections::HashMap<String, Vec<String>>,
+    #[cfg(feature = "physics")]
     gravity: V3,
 }
 impl World {
@@ -243,7 +179,8 @@ impl World {
     fn from_scene(scene: &Scene) -> Result<Self, String> {
         let mut world = Self {
             resources: scene.resources.clone(),
-            navigation: scene.navigation.as_ref().map(Navigation::from_surface),
+            navigation: scene.navigation.as_ref().map(Navigation::from_surface).transpose()?,
+            nav_agents: HashMap::new(),
             scene_id: NEXT_SCENE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             prefab_library: scene.prefab_library.clone(),
             previous: HashMap::new(),
@@ -266,6 +203,8 @@ impl World {
             debug_sweeps: None,
             #[cfg(feature = "physics")]
             physics: None,
+            #[cfg(feature = "physics")]
+            support_pages: Default::default(),
         };
         for e in &scene.entities {
             world.insert(e.clone())?;
@@ -281,7 +220,7 @@ impl World {
             #[cfg(feature = "physics")]
             self.physics
                 .get_or_insert_with(|| physics::Physics::new(self.gravity))
-                .add(&e);
+                .add(e.body_input())?;
             #[cfg(not(feature = "physics"))]
             return Err(format!("{}: scene needs the physics feature", e.id));
         }
@@ -382,9 +321,7 @@ impl World {
             self.previous.remove(&key);
             self.presentation_changes.remove(key);
             self.animations.remove(&key);
-            if let Some(nav) = &mut self.navigation {
-                nav.remove_agent(key);
-            }
+            self.nav_agents.remove(&key);
             #[cfg(feature = "physics")]
             if let Some(p) = &mut self.physics {
                 p.remove(&e.id);
@@ -787,7 +724,7 @@ pub struct Runtime<G: GameLogic> {
     scene: Scene,
     pub world: World,
     game: G,
-    clock: engine_embedded::FixedClock,
+    clock: engine_time::FixedClock,
     render_alpha: f32,
     contacts: Vec<Contact>,
     pending_action: bool,

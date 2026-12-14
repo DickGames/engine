@@ -6,7 +6,7 @@ use crate::{
 use rapier3d::{parry::shape::TypedShape, prelude::*};
 
 impl Physics {
-    pub(crate) fn debug_snapshot(&self, sweeps: &[DebugSweep]) -> PhysicsDebugSnapshot {
+    pub fn debug_snapshot(&self, sweeps: &[DebugSweep]) -> PhysicsDebugSnapshot {
         let mut snapshot = PhysicsDebugSnapshot {
             sweeps: sweeps.to_vec(),
             ..Default::default()

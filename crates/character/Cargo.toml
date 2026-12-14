@@ -1,0 +1,11 @@
+[package]
+name = "engine-character"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+engine-time = { path = "../time" }
+
+engine-physics = { path = "../physics", default-features = false }

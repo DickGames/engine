@@ -15,7 +15,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
       - run: cargo test --workspace --locked
-      - run: cargo test --locked -p engine-core --no-default-features --features arena-protobuf --lib arena
+      - run: cargo test --locked -p engine-core --no-default-features --lib
   web:
     runs-on: ubuntu-latest
     env:

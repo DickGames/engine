@@ -1,5 +1,5 @@
 //! Fixed-tick walking and jumping for a kinematic character.
-use crate::{BodyKind, CharacterMotion, EntityKey, World, DT, V3};
+use crate::{BodyKind, CharacterMotion, EntityKey, World, V3};
 
 /// Jump integration and input edge state. The receiving scene supplies the motor settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -93,38 +93,48 @@ impl CharacterMotor {
         horizontal_velocity: [f32; 2],
         jump_held: bool,
     ) -> Option<CharacterMotion> {
-        if !horizontal_velocity.into_iter().all(f32::is_finite)
-            || ![self.jump_speed, self.gravity, self.push_mass]
-                .into_iter()
-                .all(|v| v >= 0. && v.is_finite())
-        {
-            return None;
-        }
+        use engine_character::{Motor, MotorInput, PhysicsMotor};
         let (key, position, slope) = Self::character(world, id)?;
-        let continued = self.last == Some((key, position));
-        let mut speed = if continued { self.vertical_speed } else { 0. };
-        if jump_held
-            && !(self.held && self.last.is_some_and(|(entity, _)| entity == key))
-            && speed <= 0.
-            && world.physics.as_mut()?.character_on_floor(id, slope)?
-        {
-            speed = self.jump_speed;
-        }
-        let next_speed = speed - self.gravity * DT;
-        let dy = (speed * 0.5 + next_speed * 0.5) * DT;
-        let [vx, vz] = horizontal_velocity;
-        let (mut motion, ceiling) =
-            world.move_character_with_mass(id, [vx * DT, dy, vz * DT], self.push_mass)?;
-        if dy > 0. {
-            motion.grounded = false;
-        }
-        self.vertical_speed = if ceiling || (motion.grounded && next_speed < 0.) {
-            0.
-        } else {
-            next_speed
+        let mut motor = PhysicsMotor {
+            queries: Queries { world, id, slope },
+            vertical_speed: if self.last == Some((key, position)) {
+                self.vertical_speed
+            } else {
+                0.
+            },
+            jump_held: self.held && self.last.is_some_and(|(entity, _)| entity == key),
+            jump_speed: self.jump_speed,
+            gravity: self.gravity,
+            push_mass: self.push_mass,
         };
+        let result = motor.tick(MotorInput {
+            velocity: horizontal_velocity,
+            jump_held,
+        })?;
+        self.vertical_speed = result.vertical_speed;
         self.held = jump_held;
         self.last = Some((key, world.position(id)?));
-        Some(motion)
+        Some(CharacterMotion {
+            translation: result.translation,
+            support_translation: result.support_translation,
+            grounded: result.grounded,
+            hits: result.hits,
+        })
+    }
+}
+struct Queries<'a> {
+    world: &'a mut World,
+    id: &'a str,
+    slope: f32,
+}
+impl engine_character::Kinematics for Queries<'_> {
+    fn on_floor(&mut self) -> Option<bool> {
+        self.world
+            .physics
+            .as_mut()?
+            .character_on_floor(self.id, self.slope)
+    }
+    fn sweep(&mut self, delta: V3, mass: f32) -> Option<(CharacterMotion, bool)> {
+        self.world.move_character_with_mass(self.id, delta, mass)
     }
 }
