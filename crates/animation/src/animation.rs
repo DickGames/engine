@@ -9,7 +9,7 @@ mod arm_reach;
 pub use arm_reach::HandReach;
 #[path="grasp.rs"]
 mod grasp;
-pub use grasp::{Grasp, digit_hinge, bend_digit, DIGIT_WGSL};
+pub use grasp::{CarryPose, Grasp, digit_hinge, bend_digit, DIGIT_WGSL};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 

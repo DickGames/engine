@@ -127,3 +127,55 @@ fn hinge_preserves_radius_and_blends() {
     let grip = Grasp::facing(Vec3::X, Vec3::Z, 0., 0., 0.).unwrap();
     assert!((grip.orientation * Vec3::NEG_Y).distance(Vec3::Z) < 0.0001);
 }
+
+/// Rigid pose of a carried object. Keep hand contacts in object space, so the
+/// same grasp works with a different carry height, handedness or orientation.
+#[derive(Clone, Copy, Debug)]
+pub struct CarryPose {
+    pub center: Vec3,
+    pub rotation: Quat,
+}
+
+impl CarryPose {
+    /// Local pitch followed by yaw, in radians, with Y up and +Z forward.
+    pub fn new(center: [f32; 3], yaw: f32, pitch: f32) -> Self {
+        Self {
+            center: center.into(),
+            rotation: Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch),
+        }
+    }
+
+    pub fn relative_to(self, parent: Self) -> Self {
+        Self {
+            center: parent.center + parent.rotation * self.center,
+            rotation: parent.rotation * self.rotation,
+        }
+    }
+
+    /// Convert an object-local wrist goal into the pose's coordinate space.
+    pub fn hand(self, mut goal: super::HandReach) -> super::HandReach {
+        goal.target = self.center + self.rotation * goal.target;
+        if let Some(grip) = &mut goal.grasp {
+            grip.orientation = self.rotation * grip.orientation;
+        }
+        goal
+    }
+}
+
+#[test]
+fn carry_rotates_contact_and_palm_together() {
+    use std::f32::consts::FRAC_PI_2;
+    let pose = CarryPose::new([0.3, 0.6, 0.], -FRAC_PI_2, FRAC_PI_2).relative_to(CarryPose::new(
+        [0., 1., 0.],
+        FRAC_PI_2,
+        0.,
+    ));
+    let hand = pose.hand(super::HandReach {
+        target: -Vec3::Z * 0.1,
+        positive: true,
+        weight: 1.,
+        grasp: Grasp::facing(Vec3::Y, Vec3::Z, 0.2, 0.1, 0.),
+    });
+    assert!(hand.target.distance(Vec3::new(0., 1.7, -0.3)) < 1e-5);
+    assert!((hand.grasp.unwrap().orientation * Vec3::Z).distance(Vec3::Z) < 1e-5);
+}
