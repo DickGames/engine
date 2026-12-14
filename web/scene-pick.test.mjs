@@ -33,3 +33,14 @@ import {boxOutline} from './scene-pick.mjs'
 test('orthographic projected outline ignores hidden corners',()=>{
  assert.equal(boxOutline([0,0,0],[1,2,3],0,(x,y,z)=>[x,z]).length,4)
 })
+import {aimAt} from './scene-target.mjs'
+test('aim compensates for height and caps unreachable throws',()=>{
+ for(const [d,y] of [[1,-1],[4,-.5],[6,0],[3,.5]]){
+   const {pitch,power,reachable}=aimAt([0,0,0],[0,y,d],8)
+   assert.ok(reachable&&power<=1)
+   const t=d/(8*power*Math.cos(pitch))
+   assert.ok(Math.abs(8*power*Math.sin(pitch)*t-4.905*t*t-y)<1e-5)
+ }
+ assert.equal(aimAt([0,1,0],[20,0,0],4).reachable,false)
+ assert.equal(aimAt([0,1,0],[0,1,0],4),null)
+})

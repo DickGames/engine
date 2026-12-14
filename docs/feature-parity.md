@@ -435,3 +435,7 @@ animation::parent_influence and BLEND_POSE_WGSL support soft seams between rigid
 ### 2026-12-14 · WEB-PICK-01
 
 Browser scene input helpers for ray picking, target selection, bounded point routing and throw previews. Run `node --test web/scene-pick.test.mjs` (Node, JS math only). The adaptive camera opening protects low scenery and uses a smaller radius. Native pointer integration untested.
+
+### 2026-12-14 · CARRY-02
+
+Independent secondary arm targets (`Pose::second_reach`), bounded fixed-step grip drive, reusable GPU instance streams (`MovingMesh`) and launch solutions for a world-space target. Native library tests in engine-physics and engine-embedded, browser math via `node --test web/scene-pick.test.mjs`. Consumers constructing Pose exhaustively must supply the new optional field.

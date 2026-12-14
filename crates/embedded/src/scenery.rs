@@ -10,6 +10,8 @@ use std::sync::{Arc, Weak};
 use wgpu::util::DeviceExt;
 mod clusters;
 mod fixture;
+mod moving;
+pub use moving::MovingMesh;
 #[cfg(feature = "baking")]
 mod refinement;
 #[cfg(feature = "baking")]

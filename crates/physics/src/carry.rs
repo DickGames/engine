@@ -60,6 +60,55 @@ pub fn follow(
     finite3(next).then_some(next)
 }
 
+/// Bounded grip drive for a controller with frequent changes of direction.
+/// The body remains dynamic so the collision solver can stop it at walls.
+pub fn grip_velocity(
+    position: [f32; 3],
+    velocity: [f32; 3],
+    target: [f32; 3],
+    mass: f32,
+) -> Option<[f32; 3]> {
+    if !finite3(position)
+        || !finite3(velocity)
+        || !finite3(target)
+        || !mass.is_finite()
+        || mass <= 0.
+    {
+        return None;
+    }
+    // Implicit Euler keeps the critically damped drive stable at large stiffness.
+    let omega = 55. / mass.sqrt().clamp(1., 1.7);
+    let denominator = (1. + omega * DT).powi(2);
+    let mut v = std::array::from_fn(|i| {
+        let x = position[i] - target[i];
+        (velocity[i] - omega * omega * x * DT) / denominator
+    });
+    let speed = len(v);
+    if !speed.is_finite() {
+        return None;
+    }
+    if speed > MAX_SPEED {
+        v = scale(v, MAX_SPEED / speed)
+    }
+    Some(v)
+}
+
+#[test]
+fn grip_settles_after_reversal_without_overshoot() {
+    for m in [0.35, 4.] {
+        let mut x = [0., 0., 0.];
+        let mut v = x;
+        for g in [0.5, -0.5] {
+            for _ in 0..18 {
+                v = grip_velocity(x, v, [g, 0., 0.], m).unwrap();
+                x[0] += v[0] * DT;
+                assert!(x[0].abs() <= 0.501);
+            }
+            assert!((g - x[0]).abs() < 0.01);
+        }
+    }
+}
+
 /// Mass-scaled throw impulse along normalized `direction` (kg·m/s).
 pub fn throw_impulse(direction: [f32; 3], mass: f32) -> Option<[f32; 3]> {
     if !finite3(direction) || !mass.is_finite() || mass <= 0. {

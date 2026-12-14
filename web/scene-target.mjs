@@ -47,3 +47,26 @@ export function throwArc(origin, velocity, gravity, ground, step = .05) {
     if (t >= maxT) return path
   }
 }
+
+// Choose a smooth underhand arc through the target. Beyond the reachable
+// envelope, use the maximum range solution and report the shortfall.
+export function aimAt(origin, target, maxSpeed, gravity=9.81) {
+  if (![...origin,...target,maxSpeed,gravity].every(Number.isFinite)||!(maxSpeed>0&&gravity>0))return null
+  const [x,y,z]=target.map((v,i)=>v-origin[i])
+  const range=Math.hypot(x,z),yaw=Math.atan2(x,z)
+  if(range<.001)return null
+  const v2=maxSpeed*maxSpeed
+  const peak=Math.max(0,v2-2*gravity*y)
+  const maxRange=maxSpeed*Math.sqrt(peak)/gravity
+  const d=Math.max(.001,Math.min(maxRange,range))
+  // v² = g*d²*(1+tan²)/(2*(d*tan-y)). Select the low arc when
+  // the natural pitch is possible and lift it near maximum range.
+  const disc=Math.max(0,v2*v2-gravity*(gravity*d*d+2*v2*y))
+  const low=Math.atan2(v2-Math.sqrt(disc),gravity*d)
+  const high=Math.atan2(v2+Math.sqrt(disc),gravity*d)
+  const pitch=Math.min(1.2,high,Math.max(.40,low))
+  const t=Math.tan(pitch),den=2*(d*t-y)
+  const speed=den<=0?maxSpeed:Math.sqrt(gravity*d*d*(1+t*t)/den)
+  const power=Math.min(1,Math.max(.1,speed/maxSpeed))
+  return {yaw,pitch,power,reachable:range<=maxRange&&low<=pitch+1e-6&&speed>=.1*maxSpeed}
+}

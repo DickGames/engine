@@ -178,6 +178,8 @@ pub struct Pose {
     /// Continuous leg flexion from standing to seated. seated=true forces full flexion.
     pub seat_weight: f32,
     pub reach: Option<HandReach>,
+    /// Independent grip for the opposite arm.
+    pub second_reach: Option<HandReach>,
 }
 
 pub struct Joint {
@@ -467,7 +469,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated, seat_weight, reach,
+            head_yaw, seated, seat_weight, reach, second_reach,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -572,7 +574,12 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 shift: [shift.x, shift.y, shift.z, 0.],
             };
         }
-        if part==1 {if let Some(goal)=reach {self.reach(goal,palette,end);}}
+        if part==1 {
+            if let Some(goal)=reach {self.reach(goal,palette,end);}
+            if let Some(goal)=second_reach {
+                if !reach.is_some_and(|r| r.positive==goal.positive){self.reach(goal,palette,end);}
+            }
+        }
     }
 }
 
