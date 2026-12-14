@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 glam = "0.27"
 gltf = { version = "1.4", default-features = false, features = ["utils","names"] }
-bytemuck="1.16"
+bytemuck={version="1.16",features=["derive"]}
 
 wgpu = {version="=26.0.1",optional=true,features=["webgl"]}
 

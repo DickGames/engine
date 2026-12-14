@@ -49,3 +49,9 @@ pub use engine_interaction::interaction;
 
 #[cfg(any(feature = "gpu", feature = "physics"))]
 pub use engine_camera::orbit;
+
+#[cfg(feature="walk")]
+pub use engine_character::{water,traversal};
+
+#[cfg(feature="walk")]
+pub use engine_interaction::seating;

@@ -5,8 +5,8 @@ edition.workspace=true
 license.workspace=true
 [dependencies]
 glam="0.27"
-engine-animation={path="../animation"}
+engine-animation={path="../animation",optional=true}
 parry3d={version="0.17",optional=true}
 [features]
 default=["queries"]
-queries=["dep:parry3d"]
+queries=["dep:parry3d","dep:engine-animation"]

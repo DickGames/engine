@@ -50,3 +50,5 @@ cargo check --locked -p engine-physics --target aarch64-apple-ios-sim
 ```
 
 The last check requires the simulator target. It only compiles the library.
+
+Use `engine_physics::carry` to compute a mass-aware velocity or impulse. The caller checks reach, permissions and barriers before applying it. `engine_embedded` with feature `walk` exposes `water`, `traversal` and `seating` without graphics. Hosts provide the water level, bed, clearance and obstacle samples. A traversal plan describes desired samples. Sweep each segment against the current scene before moving a body.

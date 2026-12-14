@@ -279,3 +279,5 @@ fn moving_deck_checks_clearance_without_adding_walk_velocity() {
         [0.; 3]
     );
 }
+pub mod traversal;
+pub mod water;
