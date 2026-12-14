@@ -180,6 +180,8 @@ pub struct Pose {
     pub reach: Option<HandReach>,
     /// Independent grip for the opposite arm.
     pub second_reach: Option<HandReach>,
+    /// Normalized crouch for a low reach. Feet remain planted during the dip.
+    pub crouch: f32,
 }
 
 pub struct Joint {
@@ -393,6 +395,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         angle: f32,
         weight: f32,
         run: f32,
+        dip: Vec3,
         palette: &mut [Transform; MAX_JOINTS],
     ) {
         let stride = Gait::stride(run);
@@ -423,6 +426,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             {
                 continue;
             }
+            let a = a + dip;
             let axis = (target - a).normalize();
             let d = a.distance(target).min(upper.length() + lower.length());
             let along = (upper.length_squared() + d * d - lower.length_squared()) / (2. * d);
@@ -439,7 +443,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             let foot = Quat::from_axis_angle(Vec3::new(cos, 0., -sin),
                 weight * lift * 0.4 * run);
             for (i, q, shift) in [
-                (hip, upper_rot, a - upper_rot * a),
+                (hip, upper_rot, a - upper_rot * (a - dip)),
                 (knee, lower_rot, knee_point - lower_rot * b),
                 (ankle, foot, ankle_point - foot * c),
             ] {
@@ -469,7 +473,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated, seat_weight, reach, second_reach,
+            head_yaw, seated, seat_weight, reach, second_reach, crouch,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -490,6 +494,8 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             };
             return;
         }
+        let crouch = crouch.clamp(0., 1.);
+        let dip = Vec3::new(0., -0.39, -0.095) * crouch;
         let bend=if seated {1.} else {seat_weight.clamp(0.,1.)};
         if part == 2 && bend>0. && !self.legs.is_empty() {
             for &[hip, knee, ankle] in &self.legs {
@@ -508,8 +514,8 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             }
             return;
         }
-        if part == 2 && !self.legs.is_empty() && weight > 0.0001 {
-            self.place_feet(phase, stride_yaw, weight, run, palette);
+        if part == 2 && !self.legs.is_empty() && (weight > 0.0001 || crouch > 0.) {
+            self.place_feet(phase, stride_yaw, weight, run, dip, palette);
             return;
         }
         let active = action.and_then(|a| {
@@ -568,6 +574,11 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 let pr = Quat::from_array(parent.rotation);
                 shift = pr * shift + Vec3::from_slice(&parent.shift);
                 rot = pr * rot;
+            } else if part == 1 && crouch > 0. {
+                let pivot = Vec3::Y * self.hip_height().unwrap_or(0.8);
+                let tilt = Quat::from_rotation_x(0.9 * crouch);
+                shift = pivot + dip + tilt * (shift - pivot);
+                rot = tilt * rot;
             }
             palette[i] = Transform {
                 rotation: rot.to_array(),
@@ -625,6 +636,10 @@ mod tests {
             fade_seconds:0.1,head_parent:None,head:None,legs:vec![[0,1,2]],joints};
         assert_eq!(rig.hip_height(),Some(1.));
         let mut bones=[<Transform as bytemuck::Zeroable>::zeroed();3];
+        rig.sample_part(2,Pose{crouch:1.,..Default::default()},&mut bones);
+        let hip=Quat::from_array(bones[0].rotation)*Vec3::Y+Vec3::from_slice(&bones[0].shift);
+        assert!((hip.y-0.61).abs()<1e-5);
+        assert!(Vec3::from_slice(&bones[2].shift).length()<1e-5);
         rig.sample_part(2,Pose{seat_weight:0.5,..Default::default()},&mut bones);
         let knee=Quat::from_array(bones[0].rotation)*Vec3::Y*0.6+Vec3::from_slice(&bones[0].shift);
         assert!(knee.z>0.2 && knee.z<0.35);
