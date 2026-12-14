@@ -7,6 +7,7 @@ pub struct HandReach {
     pub target: Vec3,
     pub positive: bool,
     pub weight: f32,
+    pub grasp: Option<super::Grasp>,
 }
 
 fn elbow_point(a: Vec3, target: Vec3, upper: f32, lower: f32, side: f32) -> Vec3 {
@@ -80,6 +81,9 @@ impl<const N: usize> Rig<N> {
                 }
                 t.rotation = q.to_array();
                 t.shift = v.extend(0.).to_array();
+            }
+            if let Some(grip) = goal.grasp {
+                self.grasp(i, grip, weight, palette, end);
             }
         }
     }
