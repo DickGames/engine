@@ -579,7 +579,8 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 rot = pr * rot;
             } else if part == 1 && crouch > 0. {
                 let pivot = Vec3::Y * self.hip_height().unwrap_or(0.8);
-                let tilt = Quat::from_rotation_x(0.9 * crouch);
+                // A deep squat brings the shoulders over the knees for floor pickups.
+                let tilt = Quat::from_rotation_x((0.9 + 0.14 * crouch.powi(3)) * crouch);
                 shift = pivot + dip + tilt * (shift - pivot);
                 rot = tilt * rot;
             }
