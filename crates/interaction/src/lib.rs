@@ -4,3 +4,4 @@ use engine_animation::animation;
 pub mod interaction;
 pub mod seating;
 pub mod catalog;
+pub mod reaction;
