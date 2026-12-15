@@ -126,7 +126,7 @@ fn collision_groups(layers: u32, mask: u32) -> InteractionGroups {
     )
 }
 
-fn local_shape(part: &crate::ColliderPart) -> (Isometry<f32>, SharedShape) {
+pub(crate) fn local_shape(part: &crate::ColliderPart) -> (Isometry<f32>, SharedShape) {
     use crate::ColliderGeometry::*;
     let [x, y, z, w] = part.rotation;
     let rot = Rotation::from_quaternion(rapier3d::na::Quaternion::new(w, x, y, z));

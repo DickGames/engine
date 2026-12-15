@@ -177,3 +177,6 @@ mod page_tests {
         assert!(TrianglePage::build([[[0.; 3]; 3]]).is_none());
     }
 }
+
+mod sweep;
+pub use sweep::{slide_group, sweep_part, MotionHit};
