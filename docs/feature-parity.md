@@ -115,7 +115,7 @@
 
 ## Журнал проверок
 
-15 декабря 2026. R11. [Тест water_fx_validates](../crates/embedded/src/texture.rs) на macOS проверяет библиотеку WGSL для струй, пены, волн и преломления с помощью Naga.
+15 декабря 2026. R11. [Тест water_fx_validates](../crates/embedded/src/texture.rs) на macOS проверяет библиотеку WGSL для вытянутых вдоль скорости капель, струй, пены, волн и преломления с помощью Naga.
 
 15 декабря 2026. P03. [Тест на macOS в Rust](../crates/character/src/traversal/ledge.rs) проверяет подъём перед переносом веса, высоту, ширину опоры и просвет над головой.
 

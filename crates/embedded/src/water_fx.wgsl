@@ -5,18 +5,40 @@ fn flow_displacement(u:f32, seed:f32, time:f32, radial:vec3<f32>, width:f32)->ve
  let w=u*(1.-u)*4.;
  let ripple=sin(pulse)+.45*sin(pulse*1.72+seed);
  let sway=vec3<f32>(sin(pulse*.52),sin(pulse*.61+1.),cos(pulse*.49+seed));
- return width*w*(radial*(.22*ripple-.16*u)+sway*(.12+.34*u*u));
+ return width*w*(radial*(.19*ripple-.4*u)+sway*(.09+.55*u*u));
 }
 
 // Continuous longitudinal filaments with broken highlights downstream.
 fn flow_jet(u:f32,seed:f32,time:f32,n:vec3<f32>,eye:vec3<f32>,body:vec3<f32>)->vec3<f32>{
  let phase=seed+u*39.-time*19.;
  let side=dot(n,vec3<f32>(.71,.19,-.63));
- let thread=sin(16.*side+1.3*sin(phase*.44)+seed);
- let flash=smoothstep(.62,1.32,sin(phase)+.52*sin(phase*2.31+thread));
+ let thread=sin(11.*side+.65*sin(phase*.39)+seed);
  let rim=1.-clamp(abs(dot(eye,n)),0.,1.);
- let strand=smoothstep(.48,1.,thread)*(.26+.23*sin(phase*.67));
- return mix(body,vec3<f32>(.84,1.06,1.14),clamp(.09+.65*rim+strand+.54*flash,0.,1.));
+ let reflected=reflect(-eye,n);
+ let sky=smoothstep(-.26,.35,reflected.y+.24*thread);
+ let sheen=pow(max(0.,cos(side*8.+.65*sin(phase*.36))),10.);
+ let flash=smoothstep(.76,1.31,sin(phase)+.51*sin(phase*1.86+thread));
+ let core=mix(body*.72,vec3<f32>(.46,.84,.9),sky*.74+.12*thread);
+ return mix(core,vec3<f32>(.95,1.1,1.15),clamp(.78*rim+sheen*.67+flash*(.16+.48*u),0.,1.));
+}
+
+// Stretch a unit bead in its instantaneous direction of travel. Approximate
+// volume conservation avoids large white blobs at high speed.
+fn flow_bead(local:vec3<f32>,velocity:vec3<f32>,age:f32)->vec3<f32>{
+ let speed=length(velocity);
+ let axis=velocity/max(.001,speed);
+ let stretch=1.+min(1.55,speed*.48);
+ let along=dot(local,axis)*axis;
+ let envelope=smoothstep(0.,.09,age)*(1.-smoothstep(.88,1.,age));
+ return envelope*((local-along)*inverseSqrt(stretch)+along*stretch);
+}
+
+fn flow_drop_light(n:vec3<f32>,eye:vec3<f32>,body:vec3<f32>)->vec3<f32>{
+ let rim=1.-clamp(abs(dot(eye,n)),0.,1.);
+ let reflection=reflect(-eye,n);
+ let highlight=pow(max(0.,dot(reflection,normalize(vec3<f32>(-.4,.84,.33)))),12.);
+ let edge=.24+.45*rim+.31*smoothstep(-.1,.68,reflection.y);
+ return mix(body,vec3<f32>(.84,1.04,1.12),edge)+vec3<f32>(1.5*highlight);
 }
 
 // xy: travelling wave gradient, z: aeration, w: broken ring crests.
