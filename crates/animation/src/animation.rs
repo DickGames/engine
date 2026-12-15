@@ -120,15 +120,40 @@ pub struct Action {
     elapsed: f32,
     seconds: f32,
     held_weight: Option<f32>,
+    strike: Option<(bool, f32)>,
 }
 impl Action {
     pub fn start(slot: usize, seconds: f32) -> Option<Self> {
         (seconds.is_finite() && seconds > 0.).then_some(Self {
             slot,
             elapsed: 0.,
+            strike: None,
             held_weight: None,
             seconds,
         })
+    }
+    /// Swing the leg on the selected local X side. The normal two-link
+    /// solver keeps both segments rigid and the supporting foot in its gait.
+    pub fn kick(positive_x: bool, power: f32) -> Option<Self> {
+        if !(0.0..=1.).contains(&power) { return None }
+        let mut action = Self::start(usize::MAX, 0.35 + power * 0.14)?;
+        action.strike = Some((positive_x, power));
+        Some(action)
+    }
+    fn foot_offset(self, x: f32) -> Vec3 {
+        let Some((positive, power)) = self.strike else { return Vec3::ZERO };
+        if (x > 0.) != positive { return Vec3::ZERO }
+        let t = self.elapsed / self.seconds;
+        let back = Vec3::new(0., 0.06 + power * 0.07, -0.08 - power * 0.15);
+        let follow = Vec3::new(0., 0.11 + power * 0.13, 0.37 + power * 0.17);
+        let (a,b,u) = if t < 0.21 {
+            (Vec3::ZERO, back, t/0.21)
+        } else if t < 0.54 {
+            (back, follow, (t-0.21)/0.33)
+        } else {
+            (follow, Vec3::ZERO, (t-0.54)/0.46)
+        };
+        a.lerp(b, u*u*(3.-2.*u))
     }
     /// Seek a finite action on an external timeline. The end is exclusive,
     /// just as in advance. A held pose has no finite playback clock.
@@ -146,6 +171,7 @@ impl Action {
             slot,
             elapsed: phase.clamp(0., 1.),
             seconds: 1.,
+            strike: None,
             held_weight: Some(weight.clamp(0., 1.)),
         })
     }
@@ -402,6 +428,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         weight: f32,
         run: f32,
         dip: Vec3,
+        kick: Option<Action>,
         palette: &mut [Transform; MAX_JOINTS],
     ) {
         let stride = Gait::stride(run);
@@ -422,7 +449,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                     (std::f32::consts::PI * s).sin().powi(2),
                 )
             };
-            let target = c + weight
+            let target = c + kick.map_or(Vec3::ZERO, |action| action.foot_offset(a.x)) + weight
                 * (direction * (offset * stride) + Vec3::Y * (sink + lift * (0.075 + 0.16 * run)));
             let upper = b - a;
             let lower = c - b;
@@ -520,8 +547,9 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             }
             return;
         }
-        if part == 2 && !self.legs.is_empty() && (weight > 0.0001 || crouch > 0.) {
-            self.place_feet(phase, stride_yaw, weight, run, dip, palette);
+        let kick = action.filter(|a| a.strike.is_some());
+        if part == 2 && !self.legs.is_empty() && (weight > 0.0001 || crouch > 0. || kick.is_some()) {
+            self.place_feet(phase, stride_yaw, weight, run, dip, kick, palette);
             return;
         }
         let active = action.and_then(|a| {
@@ -817,4 +845,17 @@ fn secondary_weight_fades_at_attachment_boundary() {
     assert_eq!(parent_influence(-0.05, 0.1, 0.4), 0.2);
     assert_eq!(parent_influence(0.12, 0.1, 0.4), 0.);
     assert_eq!(parent_influence(0., 0., 1.), 0.);
+}
+
+#[test]
+fn kick_moves_only_the_selected_foot_and_returns_to_rest() {
+    let strong = Action::kick(false, 1.).unwrap();
+    assert_eq!(strong.foot_offset(-1.), Vec3::ZERO);
+    assert!(strong.seek(0.2).unwrap().foot_offset(-1.).z < 0.);
+    let follow = strong.seek(0.54).unwrap();
+    assert_eq!(follow.foot_offset(1.), Vec3::ZERO);
+    assert!(follow.foot_offset(-1.).z > Action::kick(false,0.).unwrap().seek(0.54).unwrap().foot_offset(-1.).z);
+    assert!(strong.seek(0.999).unwrap().foot_offset(-1.).length() < 0.001);
+    assert!(strong.advance(0.5).is_none());
+    assert!(Action::kick(true, f32::NAN).is_none());
 }
