@@ -36,8 +36,17 @@ struct Route {
     clearance: f32,
     since: u64,
 }
+/// For Width, test the requester's footprint against geometry and free items
+/// only. For actual routes, include bystanders as well. Other people alone
+/// must never turn an open plaza into a passage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbePath {
+    Width,
+    Advance,
+    Yield,
+}
 /// One directed encounter. Drop when either participant leaves the interest set.
-/// `false` in the query selects the requester, `true` the yielding walker.
+/// Host path queries include both endpoints and all intermediate supports.
 #[derive(Default)]
 pub struct PassageProbe {
     pressure: Option<(u64, Point, Point)>,
@@ -57,7 +66,7 @@ impl PassageProbe {
         delay: u64,
         a: Walker,
         b: Walker,
-        mut clear: impl FnMut(bool, Point, Point) -> bool,
+        mut clear: impl FnMut(ProbePath, Point, Point) -> bool,
     ) -> Option<[Guidance; 2]> {
         let speed = length(a.velocity);
         if !speed.is_finite()
@@ -109,7 +118,9 @@ impl PassageProbe {
             self.next = tick + 12;
             let origin = b.position;
             let exit = shifted(origin, forward, a.reach.max(0.25));
-            if !clear(false, a.position, origin) || !clear(false, origin, exit) {
+            if !clear(ProbePath::Advance, a.position, origin)
+                || !clear(ProbePath::Advance, origin, exit)
+            {
                 return None;
             }
             // The surface already includes the body's radius. Measure allowable
@@ -119,12 +130,12 @@ impl PassageProbe {
                 let axis = side.map(|v| v * sign);
                 let mut lo = 0.;
                 let mut hi = separation;
-                if clear(false, origin, shifted(origin, axis, hi)) {
+                if clear(ProbePath::Width, origin, shifted(origin, axis, hi)) {
                     return None;
                 }
                 for _ in 0..6 {
                     let mid = (lo + hi) * 0.5;
-                    if clear(false, origin, shifted(origin, axis, mid)) {
+                    if clear(ProbePath::Width, origin, shifted(origin, axis, mid)) {
                         lo = mid
                     } else {
                         hi = mid
@@ -145,9 +156,9 @@ impl PassageProbe {
                         axis,
                         lane - dot(delta(a.position, origin), axis),
                     );
-                    if clear(true, origin, refuge)
-                        && clear(false, a.position, entry)
-                        && clear(false, entry, shifted(exit, axis, lane))
+                    if clear(ProbePath::Yield, origin, refuge)
+                        && clear(ProbePath::Advance, a.position, entry)
+                        && clear(ProbePath::Advance, entry, shifted(exit, axis, lane))
                     {
                         if best.is_none_or(|(cost, _)| shift < cost) {
                             best = Some((
@@ -172,14 +183,14 @@ impl PassageProbe {
             if best.is_none() {
                 'search: for n in 1..=5 {
                     let turn = shifted(origin, forward, n as f32 * 0.22);
-                    if !clear(true, origin, turn)
-                        || !clear(false, origin, shifted(turn, forward, 0.25))
+                    if !clear(ProbePath::Yield, origin, turn)
+                        || !clear(ProbePath::Advance, origin, shifted(turn, forward, 0.25))
                     {
                         break;
                     }
                     for sign in [-1., 1.] {
                         let refuge = shifted(turn, side, sign * separation);
-                        if clear(true, turn, refuge) {
+                        if clear(ProbePath::Yield, turn, refuge) {
                             best = Some((
                                 separation,
                                 Route {
@@ -204,7 +215,8 @@ impl PassageProbe {
         let goal = if retreat { r.turn } else { r.refuge };
         let remaining = length(delta(goal, b.position));
         if remaining > 0.005
-            && (!clear(true, b.position, goal) || (retreat && !clear(true, r.turn, r.refuge)))
+            && (!clear(ProbePath::Yield, b.position, goal)
+                || (retreat && !clear(ProbePath::Yield, r.turn, r.refuge)))
         {
             *self = Self::default();
             return None;
@@ -233,7 +245,7 @@ impl PassageDiscovery {
         tick: u64,
         delay: u64,
         mut pairs: Vec<[(u32, Walker); 2]>,
-        mut clear: impl FnMut(u32, u32, Point, Point) -> bool,
+        mut clear: impl FnMut(u32, u32, ProbePath, Point, Point) -> bool,
     ) -> Vec<(u32, Guidance)> {
         pairs.sort_by_key(|[(i, _), (j, _)]| {
             let p = self.probes.get(&(*i, *j));
@@ -252,11 +264,11 @@ impl PassageDiscovery {
                 continue;
             }
             let mut p = self.probes.remove(&(i, j)).unwrap_or_default();
-            if let Some([first, second]) = p.update(tick, delay, a, b, |other, from, to| {
-                if other {
-                    clear(j, i, from, to)
+            if let Some([first, second]) = p.update(tick, delay, a, b, |path, from, to| {
+                if path == ProbePath::Yield {
+                    clear(j, i, path, from, to)
                 } else {
-                    clear(i, j, from, to)
+                    clear(i, j, path, from, to)
                 }
             }) {
                 busy.extend([i, j]);
@@ -296,7 +308,7 @@ mod tests {
             [(4, walker(-0.49, 1.)), (2, walker(0., 0.))],
             [(1, walker(0.49, -1.)), (2, walker(0., 0.))],
         ];
-        let clear = |_: u32, _: u32, _: Point, to: Point| to[1].abs() < 0.39;
+        let clear = |_: u32, _: u32, _: ProbePath, _: Point, to: Point| to[1].abs() < 0.39;
         assert!(p.plan(1, 36, pairs.clone(), clear).is_empty());
         let out = p.plan(37, 36, pairs.clone(), clear);
         assert_eq!(out.iter().map(|p| p.0).collect::<Vec<_>>(), [1, 2]);
@@ -317,11 +329,25 @@ mod tests {
         );
     }
     #[test]
+    fn a_crowd_is_not_a_corridor() {
+        assert!(
+            ready()
+                .update(
+                    36,
+                    36,
+                    walker(-0.49, 1.),
+                    walker(0., 0.),
+                    |kind, _, to| kind == ProbePath::Width || to[1].abs() < 0.36
+                )
+                .is_none()
+        );
+    }
+    #[test]
     fn short_step_and_stable_lane_after_continuous_pressure() {
         let mut p = ready();
         let a = walker(-0.49, 1.);
         let mut b = walker(0., 0.);
-        let query = |_: bool, _: Point, to: Point| to[1].abs() <= 0.36;
+        let query = |_: ProbePath, _: Point, to: Point| to[1].abs() <= 0.36;
         assert!(p.update(35, 36, a, b, query).is_none());
         let [Guidance::Wait { .. }, Guidance::Yield { goal }] =
             p.update(36, 36, a, b, query).unwrap()
@@ -341,7 +367,7 @@ mod tests {
         let mut p = ready();
         let a = walker(-0.49, 1.);
         let b = walker(0., 0.);
-        let aisle = |_: bool, _: Point, to: Point| to[1].abs() < 0.15;
+        let aisle = |_: ProbePath, _: Point, to: Point| to[1].abs() < 0.15;
         assert!(p.update(36, 36, a, b, aisle).is_none());
         let [_, Guidance::Yield { goal }] = p
             .update(48, 36, a, b, |_, _, to| to[0] > 0.6 || to[1].abs() < 0.15)
