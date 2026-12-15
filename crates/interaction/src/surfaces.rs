@@ -1,5 +1,7 @@
 //! Static support polygons with optional walking gradients. Index once per loaded space.
 //! Queries never depend on a render mesh, camera, or visual LOD.
+mod platform;
+pub use platform::Footing;
 use crate::seating::EdgeSeat;
 use glam::Vec2;
 use std::collections::HashMap;

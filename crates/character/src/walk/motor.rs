@@ -73,8 +73,15 @@ impl MotorState {
             requested[axis] = speed * dt;
             let mut target = self.position;
             target[axis] = (target[axis] + requested[axis]).clamp(bounds[axis], bounds[axis + 2]);
-            if let Some(y) = support(self.position, target, self.floor, self.flight.offset)
-                .filter(|v| v.is_finite())
+            // Both axes see the same world-space feet during flight. A new
+            // support under X must not add its height to the jump on Z.
+            let offset = if self.flight.offset > 0. {
+                (floor + self.flight.offset - self.floor).max(0.)
+            } else {
+                0.
+            };
+            if let Some(y) =
+                support(self.position, target, self.floor, offset).filter(|v| v.is_finite())
             {
                 self.position = target;
                 self.floor = y;
@@ -178,4 +185,24 @@ mod tests {
         assert_eq!(step(0.02, 0.5), Some(0.5));
         assert_eq!(step(0.06, 0.8), None);
     }
+}
+
+#[test]
+fn second_axis_cannot_spend_jump_height_twice() {
+    let mut m = MotorState::grounded([0.; 2], 0.);
+    m.flight.offset = 0.6;
+    let cfg = MotorSettings {
+        bounds: [-5., -5., 5., 5.],
+        dt: 1. / 60.,
+        air_control: 1.,
+        impulse: 5.,
+        gravity: 18.,
+        snap: 0.2,
+    };
+    m.advance(cfg, [2., 2.], |a, b, y, offset| {
+        let h = if a[0] != b[0] { 0.5 } else { 0.9 };
+        (y + offset >= h).then_some(h)
+    });
+    assert_eq!(m.position[1], 0.);
+    assert_eq!(m.floor, 0.5);
 }
