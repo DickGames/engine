@@ -4,6 +4,9 @@
 #[path="animation_transitions.rs"]
 mod transitions;
 pub use transitions::{Transition,SeatBlend,ChairSample,hinged};
+#[path="rest_contact.rs"]
+mod rest_contact;
+pub use rest_contact::RestFit;
 #[path="arm_reach.rs"]
 mod arm_reach;
 #[path="throw.rs"]
@@ -211,6 +214,7 @@ pub struct Pose {
     pub seat_weight: f32,
     /// Resting leg layout while seated: 0 chair, 1 dangling swing, 2–5 ground variants.
     pub rest_style: u8,
+    pub rest_fit: Option<RestFit>,
     pub reach: Option<HandReach>,
     /// Independent grip for the opposite arm.
     pub second_reach: Option<HandReach>,
@@ -274,6 +278,7 @@ pub struct Joint {
 }
 
 pub struct Rig<const MAX_JOINTS: usize> {
+    shape: rest_contact::Shape,
     actions: Vec<ActionClip>,
     overlay_seconds: f32,
     fade_seconds: f32,
@@ -362,6 +367,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             return Err("Invalid rig joint count".into());
         }
         let mut rig = Rig {
+            shape: Default::default(),
             actions: Vec::new(),
             overlay_seconds: clips.overlay_seconds,
             fade_seconds: clips.fade_seconds,
@@ -391,6 +397,9 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                     rig.legs.push([hip, knee, ankle]);
                 }
             }
+        }
+        for node in file.default_scene().ok_or("Missing figure scene")?.nodes() {
+            rig.measure(node,blob,Mat4::from_scale(Vec3::splat(scale)),None);
         }
         for &name in names {
             let clip = file
@@ -551,7 +560,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated, seat_weight, rest_style, reach, second_reach, crouch, torso,
+            head_yaw, seated, seat_weight, rest_style, rest_fit, reach, second_reach, crouch, torso,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -579,7 +588,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             for &[hip, knee, ankle] in &self.legs {
                 let [a,b,c] = [hip,knee,ankle].map(|i|self.joints[i].origin);
                 if a.distance_squared(b)<1e-12 || b.distance_squared(c)<1e-12 { continue; }
-                let (thigh_dir, shin_dir, foot_rot) = rest_leg_targets(rest_style, phase, a);
+                let (thigh_dir, shin_dir, foot_rot) = self.seat_legs(rest_style,phase,a,b,c,rest_fit);
                 let thigh = Quat::from_rotation_arc((b-a).normalize_or_zero(), thigh_dir);
                 let shin = Quat::from_rotation_arc((c-b).normalize_or_zero(), shin_dir);
                 let thigh = Quat::IDENTITY.slerp(thigh,bend);
@@ -669,8 +678,12 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             };
         }
         if part==1 {
+            if let Some(fit)=rest_fit.filter(|_|bend>0.) {
+                self.plant_hands(fit,rest_style,bend,palette,end,|side|
+                    [reach,second_reach].into_iter().flatten().any(|r|r.positive==side));
+            }
             if let Some(goal)=reach {self.reach(goal,palette,end);}
-            else if second_reach.is_none() && bend > 0. && matches!(rest_style, 1..=5) {
+            else if rest_fit.is_none() && second_reach.is_none() && bend > 0. && matches!(rest_style, 1..=5) {
                 let w = bend * 0.82;
                 let y=self.hip_height().unwrap_or(0.76)-0.045;
                 let z=if rest_style==1 {0.045} else {-0.14};
@@ -720,7 +733,7 @@ mod tests {
         let joint=Joint{parent:None,origin:Vec3::Y,bind:Quat::IDENTITY,local:Quat::IDENTITY,
             track:Track{times:vec![0.,1.],rotations:vec![Quat::IDENTITY;2]},
             part:1,knee:false,elbow:false,overlay:None};
-        let rig=Rig::<2>{actions:vec![],nodes:HashMap::new(),duration:1.,overlay_seconds:1.,
+        let rig=Rig::<2>{shape:Default::default(),actions:vec![],nodes:HashMap::new(),duration:1.,overlay_seconds:1.,
             fade_seconds:0.1,head_parent:Some(0),head:Some(Vec3::Y*1.6),legs:vec![],joints:vec![joint]};
         let mut bones=[<Transform as bytemuck::Zeroable>::zeroed();2];
         let pose=Pose{seated:true,torso:[0.25,0.],..Default::default()};
@@ -736,7 +749,7 @@ mod tests {
             track:Track{times:vec![0.,1.],rotations:vec![Quat::IDENTITY;2]},
             part:2,knee:i==1,elbow:false,overlay:None
         }).collect();
-        let rig=Rig::<3>{actions:vec![],nodes:HashMap::new(),duration:1.,overlay_seconds:1.,
+        let rig=Rig::<3>{shape:Default::default(),actions:vec![],nodes:HashMap::new(),duration:1.,overlay_seconds:1.,
             fade_seconds:0.1,head_parent:None,head:None,legs:vec![[0,1,2]],joints};
         assert_eq!(rig.hip_height(),Some(1.));
         let mut bones=[<Transform as bytemuck::Zeroable>::zeroed();3];
@@ -773,6 +786,7 @@ mod tests {
         };
         let joints: Vec<_> = chain(0.12, 0).chain(chain(-0.12, 3)).collect();
         let rig = Rig::<6> {
+            shape: Default::default(),
             actions: vec![],
             nodes: HashMap::new(),
             duration: 1.,
@@ -833,6 +847,7 @@ mod tests {
             overlay: None,
         };
         let rig = Rig::<6> {
+            shape: Default::default(),
             actions: vec![],
             nodes: HashMap::new(),
             duration: 1.,
@@ -865,6 +880,7 @@ mod tests {
     fn stationary_palette_reuses_upload_until_a_mesh_is_replaced() {
         use crate::crowd::Crowd;
         let rig = Rig::<1> {
+            shape: Default::default(),
             actions: Vec::new(),
             nodes: HashMap::new(),
             duration: 0.,
@@ -897,6 +913,7 @@ mod tests {
         };
         let origin = Vec3::Y;
         let rig = Rig::<2> {
+            shape: Default::default(),
             actions: vec![ActionClip {
                 duration: 1.,
                 tracks: vec![Some(Track {

@@ -54,4 +54,4 @@ pub use engine_camera::orbit;
 pub use engine_character::{water,traversal};
 
 #[cfg(feature="walk")]
-pub use engine_interaction::{catalog,reaction,seating,vehicle};
+pub use engine_interaction::{catalog,reaction,seating,surfaces,vehicle};
