@@ -124,3 +124,95 @@ fn framing_and_foreground_are_independent() {
 
 mod visibility;
 pub use visibility::*;
+
+/// Vertical follow for a stepped ground signal. Add the returned correction
+/// to the framing height before resolving occlusion. The actor's actual feet,
+/// viewing angles, zoom and any independent jump offset stay unchanged.
+#[derive(Default)]
+pub struct GroundFollow {
+    last: Option<(Vec3, f64)>,
+    height: f32,
+    speed: f32,
+}
+
+impl GroundFollow {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Units are metres and seconds. A step response settles to within 5%
+    /// in approximately `settle` seconds, with no accumulated lag on warps.
+    pub fn correction(&mut self, ground: Vec3, now: f64, settle: f32) -> f32 {
+        if !ground.is_finite() || !now.is_finite() || !settle.is_finite() || settle <= 0. {
+            self.reset();
+            return 0.;
+        }
+        let last = self.last.replace((ground, now));
+        let (previous, time) = last.unwrap_or((ground, now));
+        let dt = (now - time) as f32;
+        if last.is_none()
+            || !(0.0..=0.25).contains(&dt)
+            || previous.distance_squared(ground) > 4.
+            || (ground.y - previous.y).abs() > 0.55
+        {
+            self.height = ground.y;
+            self.speed = 0.;
+            return 0.;
+        }
+        // Exact critically damped response over this render interval.
+        let omega = 4.744 / settle.max(0.001);
+        let decay = (-omega * dt).exp();
+        let error = self.height - ground.y;
+        let impulse = (self.speed + omega * error) * dt;
+        let mut offset = ((error + impulse) * decay).clamp(-0.26, 0.26);
+        self.speed = (self.speed - omega * impulse) * decay;
+        if error * offset <= 0. || (offset.abs() < 0.0002 && self.speed.abs() < 0.005) {
+            offset = 0.;
+            self.speed = 0.;
+        }
+        self.height = ground.y + offset;
+        offset
+    }
+}
+
+#[test]
+fn ground_follow_handles_both_directions_at_different_frame_rates() {
+    for hz in [30, 60, 120] {
+        for step in [0.18, -0.18] {
+            let mut camera = GroundFollow::default();
+            assert_eq!(camera.correction(Vec3::ZERO, 0., 0.2), 0.);
+            let mut y = 0.;
+            for frame in 1..=hz {
+                let target = Vec3::new(frame as f32 / hz as f32, step, 0.);
+                let offset = camera.correction(target, frame as f64 / hz as f64, 0.2);
+                let next = step + offset;
+                assert!((next - y) * step >= -1e-6 && (next - y).abs() < 2. / hz as f32);
+                assert!(next.abs() <= step.abs() + 1e-6);
+                if frame == hz / 5 {
+                    assert!((offset.abs() - 0.009).abs() < 0.0001);
+                }
+                y = next;
+            }
+            assert_eq!(y, step);
+        }
+    }
+}
+
+#[test]
+fn ground_follow_restarts_on_warp_pause_or_reset() {
+    let mut camera = GroundFollow::default();
+    for (p, now) in [
+        (Vec3::ZERO, 0.),
+        (Vec3::Y, 0.05),
+        (Vec3::new(3., 1.1, 0.), 0.1),
+        (Vec3::new(3., 1.2, 0.), 0.6),
+    ] {
+        assert_eq!(camera.correction(p, now, 0.2), 0.);
+    }
+    let next = Vec3::new(3., 1.35, 0.);
+    let offset = camera.correction(next, 0.62, 0.2);
+    assert!(offset < 0.);
+    assert!((camera.correction(next, 0.62, 0.2) - offset).abs() < 1e-6);
+    camera.reset();
+    assert_eq!(camera.correction(next, 0.65, 0.2), 0.);
+}
