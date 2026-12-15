@@ -1,5 +1,8 @@
 //! Generic traversal planner: classify obstacle probes, then validate a fixed-tick path.
 
+mod ledge;
+pub use ledge::Ledge;
+
 /// Hard cap on planned segments (samples = ticks + 1).
 pub const MAX_TICKS: usize = 240;
 
