@@ -5,3 +5,6 @@ pub mod interaction;
 pub mod seating;
 pub mod catalog;
 pub mod reaction;
+
+mod crew;
+pub mod vehicle;
