@@ -1,5 +1,7 @@
 //! Generic traversal planner: classify obstacle probes, then validate a fixed-tick path.
 
+mod crossing;
+pub use crossing::Crossing;
 mod ledge;
 pub use ledge::Ledge;
 

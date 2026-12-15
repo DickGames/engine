@@ -1,0 +1,259 @@
+//! Marker-free traversal of solid edges. Only the host may select a route.
+use super::{Ledge, TraversalPlanner};
+use crate::walk::{MotorState, MotorStep};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Crossing {
+    pub start: [f32; 3],
+    pub landing: [f32; 3],
+    pub direction: [f32; 2],
+    pub top: f32,
+    pub reach: f32,
+    tick: u8,
+}
+
+impl TraversalPlanner {
+    /// Probe an inward-facing edge. Solid contact and locomotion support are
+    /// independent: navigable space may be inset from both sides of a barrier.
+    pub fn crossing(
+        &self,
+        start: [f32; 3],
+        (direction, reach, top): ([f32; 2], f32, f32),
+        mut solid: impl FnMut([f32; 2]) -> Option<f32>,
+        mut floor: impl FnMut([f32; 2]) -> Option<f32>,
+        mut open: impl FnMut([f32; 2], f32, f32) -> bool,
+    ) -> Option<Crossing> {
+        let l = self.limits;
+        let [x, y, z] = start;
+        let [dx, dz] = direction;
+        let rise = top - y;
+        if !super::finite_ordered_limits(l)
+            || !super::finite3(start)
+            || !top.is_finite()
+            || !(0.999..=1.001).contains(&dx.hypot(dz))
+            || !(0.02..=l.max_reach).contains(&reach)
+            || rise <= l.max_step
+            || rise > l.max_mantle
+        {
+            return None;
+        }
+        let at = |d: f32, w: f32| [x + d * dx + w * dz, z + d * dz - w * dx];
+        let lane = [-0.19, 0., 0.19];
+        // Require an unbroken handhold under both palms. No point contacts.
+        for w in lane {
+            for d in [0.03, 0.09] {
+                if !(-0.055..=0.055).contains(&(solid(at(reach + d, w))? - top)) {
+                    return None;
+                }
+            }
+        }
+        // Find the back face or a deep enough tread for two feet.
+        let mut depth = 0.09;
+        while depth < 0.51
+            && lane
+                .iter()
+                .all(|&w| solid(at(reach + depth, w)).is_some_and(|h| (h - top).abs() <= 0.065))
+        {
+            depth += 0.03;
+        }
+        let mantle = depth >= 0.50;
+        if !mantle && (rise > l.max_vault || depth > l.max_depth) {
+            return None;
+        }
+        let base = reach + if mantle { 0.26 } else { depth + 0.32 };
+        let mut destination = None;
+        for i in 0..=8 {
+            let d = base + i as f32 * 0.04;
+            let Some(h) = floor(at(d, 0.)) else { continue };
+            if !h.is_finite()
+                || (h - if mantle { top } else { y }).abs() > if mantle { 0.065 } else { 0.25 }
+            {
+                continue;
+            }
+            if [-0.18, 0., 0.18].into_iter().all(|u| {
+                lane.iter().all(|&w| {
+                    let p = at(d + u, w);
+                    floor(p).is_some_and(|v| (v - h).abs() < 0.065)
+                        && open(p, h + 0.09, h + l.min_headroom)
+                })
+            }) {
+                destination = Some((d, h));
+                break;
+            }
+        }
+        let (d, h) = destination?;
+        // Test the entire corridor, including the approach below the lip,
+        // the overhead sweep and the descent. Never bridge a second wall.
+        let steps = (d / 0.045).ceil() as usize;
+        if steps > 64 {
+            return None;
+        }
+        for i in 0..=steps {
+            let u = d * i as f32 / steps as f32;
+            let bottom = if u < reach - 0.035 {
+                y + l.max_step
+            } else if !mantle && u > reach + depth + 0.025 {
+                h + l.max_step
+            } else {
+                top + 0.075
+            };
+            if !lane
+                .into_iter()
+                .all(|w| open(at(u, w), bottom, top + l.min_headroom))
+            {
+                return None;
+            }
+        }
+        let [a, b] = at(d, 0.);
+        Some(Crossing {
+            start,
+            landing: [a, h, b],
+            direction,
+            top,
+            reach,
+            tick: 0,
+        })
+    }
+}
+
+impl Crossing {
+    pub fn from_ledge(start: [f32; 3], ledge: Ledge) -> Self {
+        Self {
+            start,
+            landing: ledge.landing,
+            direction: ledge.direction,
+            top: ledge.top,
+            reach: ledge.distance,
+            tick: 0,
+        }
+    }
+    pub fn vault(&self) -> bool {
+        self.landing[1] < self.top - 0.10
+    }
+    pub fn ticks(&self) -> u8 {
+        if self.vault() {
+            48
+        } else {
+            62
+        }
+    }
+    pub fn phase(&self) -> f32 {
+        self.tick as f32 / self.ticks() as f32
+    }
+    pub fn yaw(&self) -> f32 {
+        self.direction[0].atan2(self.direction[1])
+    }
+    pub fn grip(&self) -> [f32; 3] {
+        [
+            self.start[0] + self.direction[0] * (self.reach + 0.07),
+            self.top,
+            self.start[2] + self.direction[1] * (self.reach + 0.07),
+        ]
+    }
+    pub fn sample(&self, t: f32) -> [f32; 3] {
+        let ease = |a: f32, b: f32| {
+            let u = ((t - a) / (b - a)).clamp(0., 1.);
+            u * u * (3. - 2. * u)
+        };
+        let [x, y, z] = self.start;
+        let [a, h, b] = self.landing;
+        let vault = self.vault();
+        let slide = ease(if vault { 0.26 } else { 0.41 }, 0.91);
+        let peak = self.top - if vault { 0.16 } else { 0.0 };
+        let height = y
+            + (peak - y) * ease(0.14, if vault { 0.47 } else { 0.76 })
+            + (h - peak) * ease(0.66, 0.94);
+        [x + (a - x) * slide, height, z + (b - z) * slide]
+    }
+    pub fn advance(mut self, m: &mut MotorState) -> MotorStep {
+        let before = m.position;
+        self.tick += 1;
+        let [x, y, z] = self.sample(self.phase());
+        if self.tick >= self.ticks() {
+            *m = MotorState::grounded([self.landing[0], self.landing[2]], self.landing[1]);
+        } else {
+            *m = MotorState::grounded([x, z], self.start[1].min(self.landing[1]));
+            m.flight.offset = y - m.floor;
+            m.crossing = Some(self);
+        }
+        MotorStep {
+            travel: [m.position[0] - before[0], m.position[1] - before[1]],
+            requested: [0.; 2],
+            launched: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::traversal::TraversalLimits;
+    fn route(width: f32, height: f32, room: f32, landing: bool) -> Option<Crossing> {
+        let planner = TraversalPlanner::new(TraversalLimits {
+            max_step: 0.22,
+            max_vault: 1.,
+            max_mantle: 1.25,
+            max_depth: 0.49,
+            min_headroom: 1.8,
+            max_reach: 0.6,
+        });
+        let d = |[x, z]: [f32; 2]| 0.6 * x + 0.8 * z - 0.4;
+        let solid = |p| {
+            Some(if (0.0..width).contains(&d(p)) {
+                height
+            } else {
+                0.
+            })
+        };
+        planner.crossing(
+            [0.; 3],
+            ([0.6, 0.8], 0.4, height),
+            solid,
+            |p| {
+                if landing && (d(p) > width || width > 0.5) {
+                    solid(p)
+                } else {
+                    None
+                }
+            },
+            |p, low, high| solid(p).unwrap() <= low && (d(p) < 0.1 || high <= room),
+        )
+    }
+    #[test]
+    fn selected_arc_replays_from_a_checkpoint() {
+        for (width, height, vault) in [(0.24, 0.88, true), (1.4, 1.14, false)] {
+            let path = route(width, height, 4., true).unwrap();
+            assert_eq!(path.vault(), vault);
+            let mut m = MotorState::grounded([0., 0.], 0.);
+            path.advance(&mut m);
+            for _ in 1..20 {
+                m.crossing.unwrap().advance(&mut m);
+            }
+            let mut replay = m;
+            for _ in 20..path.ticks() {
+                m.crossing.unwrap().advance(&mut m);
+                replay.crossing.unwrap().advance(&mut replay);
+                assert_eq!(m, replay);
+            }
+            assert!(m.crossing.is_none());
+            assert_eq!(m.flight.offset, 0.);
+            assert_eq!(m.floor, if vault { 0. } else { height });
+            assert_eq!(m.position, [path.landing[0], path.landing[2]]);
+        }
+    }
+    #[test]
+    fn rejects_trim_steps_unsafe_landings_and_overhangs() {
+        for (width, h, room, landing) in [
+            (0.06, 0.8, 4., true),
+            (0.26, 0.18, 4., true),
+            (0.24, 1.2, 4., true),
+            (0.3, 0.8, 4., false),
+            (0.24, 0.8, 2.4, true),
+            (1.4, 1.4, 4., true),
+            (0.68, 0.8, 4., false),
+        ] {
+            assert!(route(width, h, room, landing).is_none())
+        }
+    }
+}

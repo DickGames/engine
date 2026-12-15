@@ -10,6 +10,7 @@ pub struct WalkFit {
     /// Upper bound on pelvis motion imposed by the supporting leg(s).
     reach_limit: Option<f32>,
     ground_rise: Option<f32>,
+    pub(super) braced: bool,
     pub(super) tilt: [Quat; 2],
     /// Fraction of the ordinary arm swing to suppress (0..1).
     pub tuck: f32,

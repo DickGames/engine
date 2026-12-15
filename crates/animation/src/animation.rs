@@ -9,6 +9,8 @@ mod rest_contact;
 pub use rest_contact::RestFit;
 #[path="walk_contact.rs"]
 mod walk_contact;
+#[path="crossing.rs"]
+mod crossing;
 pub use walk_contact::WalkFit;
 #[path="arm_reach.rs"]
 mod arm_reach;
@@ -505,7 +507,12 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             let along = (upper.length_squared() + d * d - lower.length_squared()) / (2. * d);
             let height = (upper.length_squared() - along * along).max(0.).sqrt();
             // Knees bend toward the front even when walking sideways.
-            let bend = (Vec3::Z - axis * axis.z).normalize_or_zero();
+            // Open the knees beside the torso during a braced transfer so
+            // they clear the front face before the boot crosses the lip.
+            let pole=if pose.walk_fit.braced {
+                Vec3::new(if side==0 {-0.91}else{0.91},0.,0.72)
+            }else{Vec3::Z};
+            let bend = (pole - axis * axis.dot(pole)).normalize_or_zero();
             let knee_point = a + axis * along + bend * height;
             let upper_rot =
                 Quat::from_rotation_arc(upper.normalize(), (knee_point - a).normalize());
@@ -667,7 +674,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 self.plant_hands(fit,rest_style,bend,palette,end,|side|
                     [reach,second_reach].into_iter().flatten().any(|r|r.positive==side));
             }
-            if let Some(goal)=reach {self.reach(goal,palette,end);}
+            if let Some(goal)=reach {self.reach_with_support(goal,palette,end,walk_fit.braced);}
             else if rest_fit.is_none() && second_reach.is_none() && bend > 0. && matches!(rest_style, 1..=5) {
                 let w = bend * 0.82;
                 let y=self.hip_height().unwrap_or(0.76)-0.045;
@@ -676,7 +683,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 self.reach(HandReach{target:Vec3::new(-0.26,y,z),positive:false,weight:w,grasp:None},palette,end);
             }
             if let Some(goal)=second_reach {
-                if !reach.is_some_and(|r| r.positive==goal.positive){self.reach(goal,palette,end);}
+                if !reach.is_some_and(|r| r.positive==goal.positive){self.reach_with_support(goal,palette,end,walk_fit.braced);}
             }
         }
     }

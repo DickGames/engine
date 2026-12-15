@@ -521,6 +521,55 @@ impl Supports {
         }
     }
 
+    /// Project feet onto nearby polygon edges, including holes and non-walkable tops.
+    /// Emits inward XZ normal, reach and contact height, nearest first. Duplicate
+    /// cells are collapsed before the caller performs expensive stance tests.
+    pub fn nearby_lips(
+        &self,
+        [x, y, z]: [f32; 3],
+        reach: f32,
+        step: f32,
+        rise: f32,
+    ) -> Vec<([f32; 2], f32, f32)> {
+        let mut lips = Vec::new();
+        let p = Vec2::new(x, z);
+        self.visit_faces(
+            [x - reach, y + step, z - reach],
+            [x + reach, y + rise, z + reach],
+            |face| {
+                if face.top > y + rise || face.grade.length_squared() > 0.04 {
+                    return;
+                }
+                for ring in &face.rings {
+                    for edge in ring.windows(2) {
+                        let tangent = edge[1] - edge[0];
+                        let t = (p - edge[0]).dot(tangent) / tangent.length_squared();
+                        if !(0.0..=1.).contains(&t) {
+                            continue;
+                        }
+                        let q = edge[0] + t * tangent;
+                        let d = q.distance(p);
+                        if !(0.025..=reach).contains(&d) {
+                            continue;
+                        }
+                        let n = (q - p) / d;
+                        let h = face.walk_top(q);
+                        if h > y + step
+                            && h <= y + rise
+                            && face.contains(q + n * 0.012)
+                            && !face.contains(q - n * 0.012)
+                        {
+                            lips.push((n.to_array(), d, h));
+                        }
+                    }
+                }
+            },
+        );
+        lips.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.2.total_cmp(&a.2)));
+        lips.dedup();
+        lips
+    }
+
     /// Visit each solid detail once over a swept local box. No allocations.
     pub fn visit_blocks(&self, min: [f32; 3], max: [f32; 3], mut emit: impl FnMut(Block)) {
         self.visit_faces(min, max, |f| {
@@ -1066,4 +1115,27 @@ fn uneven_contours_preserve_support_in_both_directions() {
             }
         }
     }
+}
+
+#[test]
+fn nearby_lip_uses_rotated_solid_even_without_a_standing_surface() {
+    let mut map = Supports::default();
+    let yaw = 0.61_f32;
+    let (s, c) = yaw.sin_cos();
+    map.insert_block(
+        Block {
+            center: [0., 0.4, 0.],
+            size: [0.2, 0.8, 4.],
+            yaw,
+        },
+        Material::Rigid,
+        false,
+        false,
+    );
+    let lips = map.nearby_lips([0.5 * c, 0., -0.5 * s], 0.55, 0.22, 1.25);
+    assert_eq!(lips.len(), 1);
+    let ([x, z], d, h) = lips[0];
+    assert!((d - 0.4).abs() < 0.001 && (h - 0.8).abs() < 0.001);
+    assert!((x + c).hypot(z - s) < 0.001);
+    assert!(map.nearby_lips([c, 0., -s], 0.55, 0.22, 1.25).is_empty());
 }

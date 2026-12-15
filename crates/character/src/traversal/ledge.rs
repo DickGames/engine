@@ -6,7 +6,7 @@ use crate::walk::{MotorState, MotorStep};
 pub struct Ledge {
     pub direction: [f32; 2],
     pub top: f32,
-    distance: f32,
+    pub(super) distance: f32,
     /// Center of the free standing patch, for dynamic occupancy checks.
     pub landing: [f32; 3],
 }

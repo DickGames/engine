@@ -8,6 +8,9 @@ pub struct MotorState {
     pub floor: f32,
     pub velocity: [f32; 2],
     pub flight: Flight,
+    /// Included in authoritative checkpoints so replay resumes the same arc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crossing: Option<crate::traversal::Crossing>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -36,6 +39,7 @@ impl MotorState {
             floor,
             velocity: [0.; 2],
             flight: Flight::default(),
+            crossing: None,
         }
     }
     /// Resolve X before Z, carrying the first accepted support into the second
