@@ -394,3 +394,6 @@ fn edge_rejects_rear_and_blocked_approaches() {
     );
     assert!(side[0].approach[0] > 0.65);
 }
+
+pub mod free;
+pub mod supports;

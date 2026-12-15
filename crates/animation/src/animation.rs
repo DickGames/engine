@@ -209,6 +209,8 @@ pub struct Pose {
     pub seated: bool,
     /// Continuous leg flexion from standing to seated. seated=true forces full flexion.
     pub seat_weight: f32,
+    /// Resting leg layout while seated: 0 chair, 1 dangling swing, 2–5 ground variants.
+    pub rest_style: u8,
     pub reach: Option<HandReach>,
     /// Independent grip for the opposite arm.
     pub second_reach: Option<HandReach>,
@@ -217,6 +219,46 @@ pub struct Pose {
     /// Torso rotation around the hips in radians (forward, lateral).
     /// Applied before hand IK. Does not move planted legs.
     pub torso: [f32;2],
+}
+
+/// Thigh/shin aim directions and ankle rotation for a seated rest layout.
+fn rest_leg_targets(style: u8, phase: f32, hip: Vec3) -> (Vec3, Vec3, Quat) {
+    let side = if hip.x >= 0. { 1. } else { -1. };
+    let extended = (
+        Vec3::new(side * 0.23, 0.03, 0.9).normalize_or(Vec3::Z),
+        Vec3::new(side * 0.19, -0.015, 0.92).normalize_or(Vec3::Z),
+        Quat::from_rotation_y(side * 0.18),
+    );
+    let knees_up = (
+        Vec3::new(side * 0.18, 0.72, 0.7).normalize_or(Vec3::Z),
+        Vec3::new(side * 0.08, -0.79, -0.49).normalize_or(Vec3::NEG_Y),
+        Quat::IDENTITY,
+    );
+    match style {
+        1 => {
+            let swing = (phase + if side < 0. { std::f32::consts::PI } else { 0. }).sin() * 0.28;
+            (
+                Vec3::Z,
+                Vec3::new(side * swing * 0.25, -1., swing * 0.55).normalize_or(Vec3::NEG_Y),
+                Quat::from_rotation_x(swing * 0.45),
+            )
+        }
+        2 => extended,
+        3 => knees_up,
+        4 => {
+            if side > 0. {
+                extended
+            } else {
+                knees_up
+            }
+        }
+        5 => (
+            Vec3::new(side * 0.69, 0.18, 0.53).normalize_or(Vec3::Z),
+            Vec3::new(-side * 0.96, -0.12, 0.12).normalize_or(Vec3::Z),
+            Quat::from_rotation_y(-side * 0.35),
+        ),
+        _ => (Vec3::Z, Vec3::NEG_Y, Quat::IDENTITY),
+    }
 }
 
 pub struct Joint {
@@ -509,7 +551,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated, seat_weight, reach, second_reach, crouch, torso,
+            head_yaw, seated, seat_weight, rest_style, reach, second_reach, crouch, torso,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -537,14 +579,16 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             for &[hip, knee, ankle] in &self.legs {
                 let [a,b,c] = [hip,knee,ankle].map(|i|self.joints[i].origin);
                 if a.distance_squared(b)<1e-12 || b.distance_squared(c)<1e-12 { continue; }
-                let thigh = Quat::from_rotation_arc((b-a).normalize_or_zero(), Vec3::Z);
-                let shin = Quat::from_rotation_arc((c-b).normalize_or_zero(), Vec3::NEG_Y);
+                let (thigh_dir, shin_dir, foot_rot) = rest_leg_targets(rest_style, phase, a);
+                let thigh = Quat::from_rotation_arc((b-a).normalize_or_zero(), thigh_dir);
+                let shin = Quat::from_rotation_arc((c-b).normalize_or_zero(), shin_dir);
                 let thigh = Quat::IDENTITY.slerp(thigh,bend);
                 let shin = Quat::IDENTITY.slerp(shin,bend);
+                let foot_q = Quat::IDENTITY.slerp(foot_rot, bend);
                 let bent = a + thigh*(b-a);
                 let foot = bent + shin*(c-b);
                 for (i,q,t) in [(hip,thigh,a-thigh*a),(knee,shin,bent-shin*b),
-                                (ankle,Quat::IDENTITY,foot-c)] {
+                                (ankle,foot_q,foot-foot_q*c)] {
                     palette[i]=Transform{rotation:q.to_array(),shift:t.extend(0.).to_array()};
                 }
             }
@@ -626,6 +670,13 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         }
         if part==1 {
             if let Some(goal)=reach {self.reach(goal,palette,end);}
+            else if second_reach.is_none() && bend > 0. && matches!(rest_style, 1..=5) {
+                let w = bend * 0.82;
+                let y=self.hip_height().unwrap_or(0.76)-0.045;
+                let z=if rest_style==1 {0.045} else {-0.14};
+                self.reach(HandReach{target:Vec3::new(0.26,y,z),positive:true,weight:w,grasp:None},palette,end);
+                self.reach(HandReach{target:Vec3::new(-0.26,y,z),positive:false,weight:w,grasp:None},palette,end);
+            }
             if let Some(goal)=second_reach {
                 if !reach.is_some_and(|r| r.positive==goal.positive){self.reach(goal,palette,end);}
             }
@@ -704,6 +755,111 @@ mod tests {
             for j in [i-1,i] {assert!(point(j,rig.joints[i].origin).distance(target)<1e-5);}
         }
         assert_eq!(bones[2].rotation,Quat::IDENTITY.to_array());
+    }
+    #[test]
+    fn rest_styles_preserve_lengths_and_dangling_swings() {
+        let chain = |x: f32, base: usize| {
+            [1., 0.6, 0.1].into_iter().enumerate().map(move |(i, y)| Joint {
+                parent: i.checked_sub(1).map(|p| base + p),
+                origin: Vec3::new(x, y, 0.),
+                bind: Quat::IDENTITY,
+                local: Quat::IDENTITY,
+                track: Track { times: vec![0., 1.], rotations: vec![Quat::IDENTITY; 2] },
+                part: 2,
+                knee: i == 1,
+                elbow: false,
+                overlay: None,
+            })
+        };
+        let joints: Vec<_> = chain(0.12, 0).chain(chain(-0.12, 3)).collect();
+        let rig = Rig::<6> {
+            actions: vec![],
+            nodes: HashMap::new(),
+            duration: 1.,
+            overlay_seconds: 1.,
+            fade_seconds: 0.1,
+            head_parent: None,
+            head: None,
+            legs: vec![[0, 1, 2], [3, 4, 5]],
+            joints,
+        };
+        let point = |bones: &[Transform; 6], i: usize, p: Vec3| {
+            Quat::from_array(bones[i].rotation) * p + Vec3::from_slice(&bones[i].shift)
+        };
+        let mut bones = [<Transform as bytemuck::Zeroable>::zeroed(); 6];
+        for style in 1..=5 {
+            rig.sample_part(2, Pose { seated: true, rest_style: style, ..Default::default() }, &mut bones);
+            for &[h, k, a] in &rig.legs {
+                let (hip, knee, ankle) = (
+                    point(&bones, h, rig.joints[h].origin),
+                    point(&bones, k, rig.joints[k].origin),
+                    point(&bones, a, rig.joints[a].origin),
+                );
+                assert!((hip.distance(knee) - 0.4).abs() < 1e-5);
+                assert!((knee.distance(ankle) - 0.5).abs() < 1e-5);
+                assert!(point(&bones, h, rig.joints[k].origin).distance(knee) < 1e-5);
+                assert!(point(&bones, k, rig.joints[a].origin).distance(ankle) < 1e-5);
+            }
+        }
+        let mut ankle_z = |phase: f32, leg: usize| {
+            rig.sample_part(
+                2,
+                Pose { seated: true, rest_style: 1, phase, ..Default::default() },
+                &mut bones,
+            );
+            point(&bones, rig.legs[leg][2], rig.joints[rig.legs[leg][2]].origin).z
+        };
+        let half = std::f32::consts::FRAC_PI_2;
+        assert!((ankle_z(0., 0) - ankle_z(half, 0)).abs() > 0.04);
+        assert!((ankle_z(half, 0) - ankle_z(half, 1)).abs() > 0.04);
+        rig.sample_part(2, Pose { seated: true, rest_style: 2, ..Default::default() }, &mut bones);
+        let right = point(&bones, 2, rig.joints[2].origin);
+        let left = point(&bones, 5, rig.joints[5].origin);
+        assert!(right.x > 0.15 && left.x < -0.15);
+        rig.sample_part(2, Pose { seated: true, rest_style: 4, ..Default::default() }, &mut bones);
+        assert!(point(&bones, 1, rig.joints[1].origin).y < point(&bones, 4, rig.joints[4].origin).y);
+    }
+    #[test]
+    fn ground_rest_leans_on_support_arms() {
+        let joint = |parent, origin, elbow| Joint {
+            parent,
+            origin,
+            bind: Quat::IDENTITY,
+            local: Quat::IDENTITY,
+            track: Track { times: vec![0., 1.], rotations: vec![Quat::IDENTITY; 2] },
+            part: 1,
+            knee: false,
+            elbow,
+            overlay: None,
+        };
+        let rig = Rig::<6> {
+            actions: vec![],
+            nodes: HashMap::new(),
+            duration: 1.,
+            overlay_seconds: 1.,
+            fade_seconds: 0.1,
+            head_parent: None,
+            head: None,
+            legs: vec![],
+            joints: vec![
+                joint(None, Vec3::new(0.2, 1.2, 0.), false),
+                joint(Some(0), Vec3::new(0.2, 0.95, 0.), true),
+                joint(Some(1), Vec3::new(0.2, 0.7, 0.), false),
+                joint(None, Vec3::new(-0.2, 1.2, 0.), false),
+                joint(Some(3), Vec3::new(-0.2, 0.95, 0.), true),
+                joint(Some(4), Vec3::new(-0.2, 0.7, 0.), false),
+            ],
+        };
+        let mut ground = [<Transform as bytemuck::Zeroable>::zeroed(); 6];
+        let mut chair = ground;
+        rig.sample_part(1, Pose { seated: true, rest_style: 2, ..Default::default() }, &mut ground);
+        rig.sample_part(1, Pose { seated: true, ..Default::default() }, &mut chair);
+        let tip = |bones: &[Transform; 6], i: usize| {
+            Quat::from_array(bones[i].rotation) * rig.joints[i].origin + Vec3::from_slice(&bones[i].shift)
+        };
+        assert!(tip(&ground, 2).z < tip(&chair, 2).z - 0.04);
+        assert!(tip(&ground, 5).z < tip(&chair, 5).z - 0.04);
+        assert!((tip(&ground, 0).distance(tip(&ground, 1)) - 0.25).abs() < 1e-4);
     }
     #[test]
     fn stationary_palette_reuses_upload_until_a_mesh_is_replaced() {
