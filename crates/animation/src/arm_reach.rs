@@ -60,6 +60,11 @@ impl<const N: usize> Rig<N> {
             let a = point(palette[s], shoulder);
             let b = point(palette[i], e.origin);
             let c = point(palette[i], wrist);
+            let mut goal = goal;
+            if braced {
+                let span = shoulder.x.abs().clamp(0.15, 0.19);
+                goal.target.x += shoulder.x.signum() * (span - 0.19);
+            }
             let mid = elbow_point(
                 a,
                 goal.target,

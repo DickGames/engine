@@ -10,6 +10,9 @@ pub struct Crossing {
     pub direction: [f32; 2],
     pub top: f32,
     pub reach: f32,
+    /// Top thickness along the approach (metres), independent of inset landing.
+    pub depth: f32,
+    pub from_water: bool,
     tick: u8,
 }
 
@@ -112,8 +115,90 @@ impl TraversalPlanner {
             direction,
             top,
             reach,
+            depth,
+            from_water: false,
             tick: 0,
         })
+    }
+    /// Pull out of a fluid over a raised rim onto a lower walkable deck.
+    /// The host supplies the inner edge normal and actual rim thickness.
+    /// Probe both palms, the overhead corridor and the entire foot patch.
+    /// The floor callback receives true for a navigable centre and false
+    /// for physical boot samples. Never apply locomotion padding twice.
+    pub fn water_exit(
+        &self,
+        start: [f32; 3],
+        (direction, reach, top): ([f32; 2], f32, f32),
+        depth: f32,
+        mut tread: impl FnMut([f32; 2]) -> Option<f32>,
+        mut floor: impl FnMut([f32; 2], bool) -> Option<f32>,
+        mut clear: impl FnMut([f32; 2], f32, f32) -> bool,
+    ) -> Option<Crossing> {
+        let l = self.limits;
+        let [x, y, z] = start;
+        let [dx, dz] = direction;
+        if !super::finite_ordered_limits(l)
+            || !super::finite3(start)
+            || !(0.999..=1.001).contains(&dx.hypot(dz))
+            || !(0.12..=l.max_reach).contains(&reach)
+            || !(0.12..=l.max_depth).contains(&depth)
+            || !(l.max_step..=l.max_mantle).contains(&(top - y))
+        {
+            return None;
+        }
+        let at = |d: f32, w: f32| [x + d * dx + w * dz, z + d * dz - w * dx];
+        let lanes = [-0.19, 0., 0.19];
+        for w in lanes {
+            for d in [0.035, depth * 0.5, depth - 0.035] {
+                if !(-0.035..=0.035).contains(&(tread(at(reach + d, w))? - top)) {
+                    return None;
+                }
+            }
+        }
+        for i in 0..=7 {
+            let d = reach + depth + 0.22 + i as f32 * 0.045;
+            let Some(h) = floor(at(d, 0.), true) else {
+                continue;
+            };
+            if !(-0.26..=0.05).contains(&(h - top)) {
+                continue;
+            }
+            if ![-0.18, 0., 0.18].into_iter().all(|u| {
+                lanes.iter().all(|&w| {
+                    let p = at(d + u, w);
+                    floor(p, false).is_some_and(|v| (v - h).abs() < 0.07)
+                        && clear(p, h + 0.09, h + l.min_headroom)
+                })
+            }) {
+                continue;
+            }
+            let n = (d / 0.045).ceil() as usize;
+            if n > 64
+                || !(0..=n).all(|j| {
+                    lanes.iter().all(|&w| {
+                        clear(
+                            at(d * j as f32 / n as f32, w),
+                            top + 0.025,
+                            top + l.min_headroom,
+                        )
+                    })
+                })
+            {
+                return None;
+            }
+            let [a, b] = at(d, 0.);
+            return Some(Crossing {
+                start,
+                landing: [a, h, b],
+                direction,
+                top,
+                reach,
+                depth,
+                from_water: true,
+                tick: 0,
+            });
+        }
+        None
     }
 }
 
@@ -125,18 +210,42 @@ impl Crossing {
             direction: ledge.direction,
             top: ledge.top,
             reach: ledge.distance,
+            depth: 0.36,
+            from_water: false,
             tick: 0,
         }
     }
     pub fn vault(&self) -> bool {
-        self.landing[1] < self.top - 0.10
+        !self.from_water && self.landing[1] < self.top - 0.10
     }
+    /// Durations at 60 Hz. A swimmer cannot push off with the feet.
     pub fn ticks(&self) -> u8 {
-        if self.vault() {
-            48
+        let rise = self.top - self.start[1];
+        let base = if self.vault() {
+            31.
+        } else if self.from_water {
+            57.
         } else {
-            62
-        }
+            43.
+        };
+        (base + 17. * rise + 19. * self.depth)
+            .round()
+            .clamp(36., 105.) as u8
+    }
+    /// Shared cue for local and remote procedural animation.
+    pub fn cue(&self) -> [f32; 9] {
+        let [x, y, z] = self.grip();
+        [
+            self.phase(),
+            x,
+            y,
+            z,
+            self.vault() as u8 as f32,
+            self.top - self.start[1],
+            self.depth,
+            self.ticks() as f32,
+            self.from_water as u8 as f32,
+        ]
     }
     pub fn phase(&self) -> f32 {
         self.tick as f32 / self.ticks() as f32
@@ -146,9 +255,9 @@ impl Crossing {
     }
     pub fn grip(&self) -> [f32; 3] {
         [
-            self.start[0] + self.direction[0] * (self.reach + 0.07),
+            self.start[0] + self.direction[0] * (self.reach + (self.depth * 0.34).min(0.095)),
             self.top,
-            self.start[2] + self.direction[1] * (self.reach + 0.07),
+            self.start[2] + self.direction[1] * (self.reach + (self.depth * 0.34).min(0.095)),
         ]
     }
     pub fn sample(&self, t: f32) -> [f32; 3] {
@@ -159,12 +268,33 @@ impl Crossing {
         let [x, y, z] = self.start;
         let [a, h, b] = self.landing;
         let vault = self.vault();
-        let slide = ease(if vault { 0.26 } else { 0.41 }, 0.91);
-        let peak = self.top - if vault { 0.16 } else { 0.0 };
-        let height = y
-            + (peak - y) * ease(0.14, if vault { 0.47 } else { 0.76 })
-            + (h - peak) * ease(0.66, 0.94);
-        [x + (a - x) * slide, height, z + (b - z) * slide]
+        let rise = self.top - y;
+        let thick = (self.depth / 0.5).clamp(0., 1.);
+        let high = (rise / 1.4).clamp(0., 1.);
+        // Get the shoulders over the hands before the hips cross the edge.
+        // Hold clearance until the trailing ankle clears the far face.
+        let pull = if self.from_water {
+            0.55
+        } else if vault {
+            0.36 + 0.07 * high
+        } else {
+            0.46 + 0.07 * high
+        };
+        let shift = if vault {
+            0.64 + 0.07 * thick
+        } else {
+            0.73 + 0.04 * thick
+        };
+        let distance = (a - x).hypot(b - z);
+        let brace = (self.reach - 0.29).max(0.).min(distance);
+        let travel = brace * ease(0., 0.22) + (distance - brace) * ease(pull - 0.105, 0.935);
+        let peak = self.top - if vault { 0.12 - 0.055 * thick } else { -0.035 };
+        let height = y + (peak - y) * ease(0.14, pull + 0.12) + (h - peak) * ease(shift, 0.935);
+        [
+            x + self.direction[0] * travel,
+            height,
+            z + self.direction[1] * travel,
+        ]
     }
     pub fn advance(mut self, m: &mut MotorState) -> MotorStep {
         let before = m.position;
@@ -256,4 +386,34 @@ mod tests {
             assert!(route(width, h, room, landing).is_none())
         }
     }
+}
+
+#[test]
+fn rim_exit_requires_both_palms_a_clear_path_and_a_dry_landing() {
+    let p = TraversalPlanner::new(super::TraversalLimits {
+        max_step: 0.22,
+        max_vault: 0.9,
+        max_mantle: 1.55,
+        max_depth: 0.65,
+        min_headroom: 1.8,
+        max_reach: 0.5,
+    });
+    let route = |y, depth, side, room, deck| {
+        p.water_exit(
+            [0., y, 0.],
+            ([1., 0.], 0.34, 1.4),
+            depth,
+            |q| (q[1] <= side).then_some(1.4),
+            |q, _| (q[0] > deck).then_some(1.2),
+            |_, _, h| h <= room,
+        )
+    };
+    let r = route(0., 0.24, 0.2, 4., 0.82).unwrap();
+    assert!(r.from_water && !r.vault() && r.landing[0] > 1.);
+    assert!(r.ticks() > route(0.45, 0.24, 0.2, 4., 0.82).unwrap().ticks());
+    assert!(r.ticks() < route(0., 0.4, 0.2, 4., 0.82).unwrap().ticks());
+    assert!(route(0., 0.24, 0.1, 4., 0.82).is_none());
+    assert!(route(0., 0.24, 0.2, 3., 0.82).is_none());
+    assert!(route(0., 0.24, 0.2, 4., 2.).is_none());
+    assert!((r.sample(1.)[0] - r.landing[0]).abs() < 0.001);
 }

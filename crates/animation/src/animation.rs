@@ -491,7 +491,10 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             let [a, b, c] = [hip, knee, ankle].map(|i| self.joints[i].origin);
             let (mut target, foot, _) = pose.foot_target(a.x, c);
             let side = usize::from(a.x > 0.);
-            target += pose.walk_fit.offsets[side];
+            let scale=if pose.walk_fit.braced {
+                ((a.distance(b)+b.distance(c))/0.67).clamp(0.80,1.18)
+            }else{1.};
+            target += pose.walk_fit.offsets[side]*scale;
             let foot = pose.walk_fit.tilt[side] * foot;
             let upper = b - a;
             let lower = c - b;
