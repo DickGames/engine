@@ -214,6 +214,9 @@ pub struct Pose {
     pub second_reach: Option<HandReach>,
     /// Normalized crouch for a low reach. Feet remain planted during the dip.
     pub crouch: f32,
+    /// Torso rotation around the hips in radians (forward, lateral).
+    /// Applied before hand IK. Does not move planted legs.
+    pub torso: [f32;2],
 }
 
 pub struct Joint {
@@ -506,7 +509,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated, seat_weight, reach, second_reach, crouch,
+            head_yaw, seated, seat_weight, reach, second_reach, crouch, torso,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -608,10 +611,11 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 let pr = Quat::from_array(parent.rotation);
                 shift = pr * shift + Vec3::from_slice(&parent.shift);
                 rot = pr * rot;
-            } else if part == 1 && crouch > 0. {
+            } else if part == 1 && (crouch > 0. || torso != [0.;2]) {
                 let pivot = Vec3::Y * self.hip_height().unwrap_or(0.8);
                 // A deep squat brings the shoulders over the knees for floor pickups.
-                let tilt = Quat::from_rotation_x((0.9 + 0.14 * crouch.powi(3)) * crouch);
+                let tilt = Quat::from_rotation_z(torso[1].clamp(-0.6,0.6))
+                    * Quat::from_rotation_x((0.9 + 0.14 * crouch.powi(3)) * crouch + torso[0].clamp(-0.8,0.8));
                 shift = pivot + dip + tilt * (shift - pivot);
                 rot = tilt * rot;
             }
@@ -659,6 +663,20 @@ mod tests {
         assert!(gait.phase > std::f32::consts::PI);
         gait.advance(Vec2::Y * 2., 0., 0.016);
         assert!(gait == Gait::default());
+    }
+    #[test]
+    fn torso_hinges_at_hip_and_carries_head() {
+        let joint=Joint{parent:None,origin:Vec3::Y,bind:Quat::IDENTITY,local:Quat::IDENTITY,
+            track:Track{times:vec![0.,1.],rotations:vec![Quat::IDENTITY;2]},
+            part:1,knee:false,elbow:false,overlay:None};
+        let rig=Rig::<2>{actions:vec![],nodes:HashMap::new(),duration:1.,overlay_seconds:1.,
+            fade_seconds:0.1,head_parent:Some(0),head:Some(Vec3::Y*1.6),legs:vec![],joints:vec![joint]};
+        let mut bones=[<Transform as bytemuck::Zeroable>::zeroed();2];
+        let pose=Pose{seated:true,torso:[0.25,0.],..Default::default()};
+        for i in [1,0]{rig.sample_part(i,pose,&mut bones);}
+        let point=|i:usize,y:f32|Quat::from_array(bones[i].rotation)*Vec3::Y*y+Vec3::from_slice(&bones[i].shift);
+        assert!(point(0,0.8).distance(Vec3::Y*0.8)<1e-5);
+        assert!(point(1,1.6).z>0.18);
     }
     #[test]
     fn seated_preserves_leg_lengths_and_flat_foot() {

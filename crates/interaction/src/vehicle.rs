@@ -1,6 +1,7 @@
 //! Ground-plane vehicle movement. Hosts supply fixed ticks, clearances and
 //! authority. Local +Z is forward and positive yaw turns toward +X.
 pub use crate::crew::Crew;
+pub mod rowing;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub x: f32,
@@ -90,7 +91,7 @@ impl Motor {
         dt: f32,
         thrust: f32,
         steer: f32,
-        mut clear: impl FnMut(Pose, Pose) -> bool,
+        clear: impl FnMut(Pose, Pose) -> bool,
     ) -> bool {
         if !(0. < dt && dt <= 0.1 && thrust.is_finite() && steer.is_finite()) {
             return false;
@@ -115,6 +116,13 @@ impl Motor {
             steer.clamp(-1., 1.) * profile.turn_rate,
             profile.angular_acceleration * dt,
         );
+        self.advance(dt, clear)
+    }
+    /// Move with externally integrated velocities, preserving both sweeps.
+    pub fn advance(&mut self, dt: f32, mut clear: impl FnMut(Pose, Pose) -> bool) -> bool {
+        if !(0. < dt && dt <= 0.1 && self.speed.is_finite() && self.angular.is_finite()) {
+            return false;
+        }
         let mut ok = true;
         if self.angular != 0. {
             let angle = self.pose.yaw + self.angular * dt;
