@@ -121,3 +121,31 @@ export function pointRoute(from, to, passable, { step = .32, radius = .2, limit 
 
   return smooth(cells, passable).slice(1)
 }
+
+// The seat is not a walkable destination. Navigate to its clear approach
+// point, then let the pose transition cover only the final alignment.
+export function approachRoute(from, approach, passable, radius = .18) {
+  if (!passable(...approach)) return null
+  const path = pointRoute(from, approach, passable, {step:.16, radius:.12, limit:1800})
+  if (!path) return null
+  const end = path.at(-1) ?? from
+  if (!clear(end, approach, passable, .05)) return null
+  if (Math.hypot(end[0]-approach[0], end[1]-approach[1]) > radius) path.push(approach)
+  return path
+}
+
+// A short first step follows the input bearing. If furniture blocks the
+// sweep, turn towards the nearest clear flank. Never cross a blocked cell.
+export function departureStep([x,z], [dx,dz], passable, distance = .52) {
+  const len = Math.hypot(dx,dz)
+  if (!Number.isFinite(len) || len < .04 || !Number.isFinite(distance) || distance <= 0) return null
+  const yaw = Math.atan2(dx,dz)
+  for (let i=0; i<=6; i++) {
+    for (const side of i ? [1,-1] : [1]) {
+      const a = yaw + i * side * Math.PI / 12
+      const end = [x + distance * Math.sin(a), z + distance * Math.cos(a)]
+      if (clear([x,z], end, passable, .05)) return end
+    }
+  }
+  return null
+}

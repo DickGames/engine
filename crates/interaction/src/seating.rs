@@ -281,3 +281,116 @@ mod tests {
         assert!(pose.facing[2].abs() < 1e-5);
     }
 }
+
+/// A stable seat on a horizontal support. The access point is on the ground
+/// in front of the free edge, never inside the support or behind its back.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeSeat {
+    pub center: [f32; 3],
+    pub yaw: f32,
+    pub approach: [f32; 3],
+}
+
+impl EdgeSeat {
+    /// Check the actual motor position before reserving the seat. Vertical
+    /// separation is tested independently to reject other floors and jumps.
+    pub fn ready(&self, feet: [f32; 3], tolerance: f32) -> bool {
+        let [x, y, z] = self.approach;
+        let (s, c) = self.yaw.sin_cos();
+        tolerance.is_finite()
+            && tolerance > 0.
+            && (feet[1] - y).abs() < 0.12
+            && (feet[0] - x).hypot(feet[2] - z) <= tolerance
+            && (feet[0] - self.center[0]) * s + (feet[2] - self.center[2]) * c > 0.
+    }
+}
+
+/// Divide a free edge into deterministic, independently reservable places.
+/// The host supplies the top rectangle, outward yaw and a collision query
+/// for standing feet. Slide sideways within a place to clear nearby furniture.
+pub fn edge_seats(
+    top: [f32; 3],
+    size: [f32; 2],
+    yaw: f32,
+    floor: f32,
+    dims: CharacterDims,
+    spacing: f32,
+    mut clear: impl FnMut([f32; 3]) -> bool,
+) -> Vec<EdgeSeat> {
+    let [width, depth] = size;
+    if !finite3(top)
+        || !yaw.is_finite()
+        || !floor.is_finite()
+        || !width.is_finite()
+        || !depth.is_finite()
+        || !spacing.is_finite()
+        || !finite_dims(&dims)
+        || dims.hip_width <= 0.
+        || dims.seat_depth <= 0.
+        || dims.foot_span <= 0.
+        || spacing < dims.hip_width
+        || width < dims.hip_width
+        || depth < dims.seat_depth
+        || top[1] <= floor
+        || top[1] - floor >= dims.reach
+    {
+        return vec![];
+    }
+    let count = (width / spacing).floor().clamp(1., 256.) as usize;
+    let (s, c) = yaw.sin_cos();
+    let point = |lateral: f32, forward: f32, y| {
+        [
+            top[0] + lateral * c + forward * s,
+            y,
+            top[2] - lateral * s + forward * c,
+        ]
+    };
+    let mut out = vec![];
+    for i in 0..count {
+        let offset = width * ((i as f32 + 0.5) / count as f32 - 0.5);
+        let center = point(offset, (depth - dims.seat_depth) * 0.5, top[1]);
+        let free = (width / count as f32 - dims.hip_width) * 0.5;
+        for fraction in [0., -0.5, 0.5, -1., 1.] {
+            let a = offset + fraction * free;
+            let approach = point(a, depth * 0.5 + dims.foot_span, floor);
+            if dist2(center, approach) <= dims.reach * dims.reach && clear(approach) {
+                out.push(EdgeSeat {
+                    center,
+                    yaw,
+                    approach,
+                });
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn edge_rejects_rear_and_blocked_approaches() {
+    let body = CharacterDims {
+        hip_width: 0.5,
+        seat_depth: 0.4,
+        foot_span: 0.4,
+        reach: 1.5,
+    };
+    let seats = edge_seats([0., 0.5, 0.], [2., 0.6], 0., 0., body, 1., |p| {
+        p[0].abs() > 0.65
+    });
+    assert_eq!(seats.len(), 2);
+    let a = seats[0];
+    assert!(a.ready(a.approach, 0.2));
+    assert!(!a.ready([-0.75, 0., -0.7], 2.));
+    assert!(!a.ready([-0.75, 1., 0.7], 0.2));
+    assert!(edge_seats([0., 0.5, 0.], [2., 0.6], 0., 0., body, 1., |_| false).is_empty());
+    let side = edge_seats(
+        [0., 0.5, 0.],
+        [0.8, 0.6],
+        std::f32::consts::FRAC_PI_2,
+        0.,
+        body,
+        1.,
+        |_| true,
+    );
+    assert!(side[0].approach[0] > 0.65);
+}
