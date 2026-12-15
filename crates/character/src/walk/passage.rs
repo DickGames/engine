@@ -1,5 +1,7 @@
 //! Narrow passage arbitration in local metres. The host supplies only mutually
 //! visible occupants, checks the proposed paths and owns the simulation clock.
+mod detection;
+pub use detection::{PassageDiscovery, PassageProbe, Walker};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
