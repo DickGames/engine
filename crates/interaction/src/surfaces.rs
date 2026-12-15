@@ -495,6 +495,14 @@ impl Supports {
 
     /// Visit each solid detail once over a swept local box. No allocations.
     pub fn visit_blocks(&self, min: [f32; 3], max: [f32; 3], mut emit: impl FnMut(Block)) {
+        self.visit_faces(min, max, |f| {
+            if let Some(body) = f.obstacle {
+                emit(body)
+            }
+        });
+    }
+
+    fn visit_faces(&self, min: [f32; 3], max: [f32; 3], mut emit: impl FnMut(&Face)) {
         if !(0..3).all(|i| min[i].is_finite() && max[i].is_finite() && min[i] <= max[i]) {
             return;
         }
@@ -503,14 +511,8 @@ impl Supports {
         let (x, z) = key(lo);
         let (u, v) = key(hi);
         let mut visit = |f: &Face| {
-            if let Some(body) = f.obstacle {
-                if f.top > min[1]
-                    && f.bottom < max[1]
-                    && f.hi.cmpge(lo).all()
-                    && f.lo.cmple(hi).all()
-                {
-                    emit(body)
-                }
+            if f.top > min[1] && f.bottom < max[1] && f.hi.cmpge(lo).all() && f.lo.cmple(hi).all() {
+                emit(f)
             }
         };
         if u.saturating_sub(x) > 40 || v.saturating_sub(z) > 40 {
@@ -522,7 +524,7 @@ impl Supports {
                 if let Some(cell) = self.cells.get(&(i, j)) {
                     for &id in cell {
                         let f = &self.faces[id];
-                        if f.obstacle.is_some() && key(f.lo.max(lo)) == (i, j) {
+                        if key(f.lo.max(lo)) == (i, j) {
                             visit(f)
                         }
                     }
@@ -553,4 +555,104 @@ fn a_ledge_can_block_a_body_but_not_a_shorter_one() {
         });
         assert_eq!(count, n)
     }
+}
+
+impl Block {
+    /// Horizontal distance to the closest point on the oriented rectangle.
+    pub fn clearance(self, p: [f32; 2]) -> f32 {
+        let (s, c) = self.yaw.sin_cos();
+        let d = Vec2::new(p[0] - self.center[0], p[1] - self.center[2]);
+        let local = Vec2::new(c * d.x - s * d.y, s * d.x + c * d.y);
+        (local.abs() - 0.5 * Vec2::new(self.size[0], self.size[2]))
+            .max(Vec2::ZERO)
+            .length()
+    }
+}
+
+impl Supports {
+    /// Additional lift under a rotated footprint above the navigation floor.
+    /// Use the full sole, including its corners. Smooth before contact, never
+    /// through the step. Ignore walls and ceilings above the allowed step.
+    pub fn step_lift(
+        &self,
+        sole: [f32; 3],
+        yaw: f32,
+        half: Vec2,
+        floor: f32,
+        step: f32,
+        margin: f32,
+    ) -> f32 {
+        let [x, y, z] = sole;
+        let pad = margin.max(0.001);
+        let (s, c) = yaw.sin_cos();
+        let extent = Vec2::new(
+            c.abs() * half.x + s.abs() * half.y,
+            s.abs() * half.x + c.abs() * half.y,
+        ) + Vec2::splat(pad);
+        let center = Vec2::new(x, z);
+        let project = |p: Vec2| {
+            let v = p - center;
+            Vec2::new(c * v.x - s * v.y, s * v.x + c * v.y)
+        };
+        let mut lift = 0f32;
+        self.visit_faces(
+            [x - extent.x, floor, z - extent.y],
+            [x + extent.x, floor + step, z + extent.y],
+            |f| {
+                let top = (f.top - f.material.sink()).max(f.bottom);
+                if f.top > floor + step || top <= y + lift {
+                    return;
+                }
+                let mut gap = if f.contains(center) { 0. } else { pad };
+                if gap > 0. {
+                    // A segment intersects the sole iff its projections overlap
+                    // on the two shoe axes and on the segment normal.
+                    for ring in &f.rings {
+                        for edge in ring.windows(2) {
+                            let a = project(edge[0]);
+                            let b = project(edge[1]);
+                            let d =
+                                ((a + b).abs() * 0.5 - (b - a).abs() * 0.5 - half).max_element();
+                            if d >= gap {
+                                continue;
+                            }
+                            let n = (b - a).perp().normalize_or_zero();
+                            let separation = n.dot(a).abs() - n.abs().dot(half);
+                            gap = gap.min(d.max(separation).max(0.));
+                            if gap == 0. {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let t = 1. - gap / pad;
+                lift = lift.max((top - y) * t * t * (3. - 2. * t));
+            },
+        );
+        lift
+    }
+}
+
+#[test]
+fn step_uses_the_whole_boot_and_respects_holes_and_height() {
+    let mut m = Supports::default();
+    m.insert_span([-1., 0.], [1., 0.], 0.1, 0., 0., 0.11);
+    m.insert_span([-1., 0.], [1., 0.], 0.8, 0., 0.3, 1.);
+    let lift = |z, y, r| m.step_lift([0., y, z], r, Vec2::new(0.08, 0.16), 0., 0.16, 0.08);
+    assert!((lift(0.20, 0.02, 0.) - 0.09).abs() < 1e-5);
+    assert!(lift(0.20, 0.02, std::f32::consts::FRAC_PI_2) < 0.01);
+    assert_eq!(lift(0., 0.12, 0.), 0.);
+    assert_eq!(lift(0.31, 0., 0.), 0.);
+    let ring = |r: f32| vec![[-r, -r], [r, -r], [r, r], [-r, r]];
+    m.insert(vec![ring(2.), ring(1.)], 0., 0.15, true);
+    assert_eq!(
+        m.step_lift([0., 0., 0.55], 0.4, Vec2::splat(0.10), 0., 0.17, 0.04),
+        0.
+    );
+    let wall = Block {
+        center: [1., 1., 1.],
+        size: [0.2, 0.3, 0.8],
+        yaw: std::f32::consts::FRAC_PI_2,
+    };
+    assert!((wall.clearance([1.8, 1.]) - 0.4).abs() < 1e-5);
 }

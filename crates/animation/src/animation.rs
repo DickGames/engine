@@ -7,6 +7,9 @@ pub use transitions::{Transition,SeatBlend,ChairSample,hinged};
 #[path="rest_contact.rs"]
 mod rest_contact;
 pub use rest_contact::RestFit;
+#[path="walk_contact.rs"]
+mod walk_contact;
+pub use walk_contact::WalkFit;
 #[path="arm_reach.rs"]
 mod arm_reach;
 #[path="throw.rs"]
@@ -215,6 +218,7 @@ pub struct Pose {
     /// Resting leg layout while seated: 0 chair, 1 dangling swing, 2–5 ground variants.
     pub rest_style: u8,
     pub rest_fit: Option<RestFit>,
+    pub walk_fit: WalkFit,
     pub reach: Option<HandReach>,
     /// Independent grip for the opposite arm.
     pub second_reach: Option<HandReach>,
@@ -477,34 +481,14 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
     /// traverses the same contact and recovery paths in reverse.
     fn place_feet(
         &self,
-        phase: f32,
-        angle: f32,
-        weight: f32,
-        run: f32,
+        pose: Pose,
         dip: Vec3,
-        kick: Option<Action>,
         palette: &mut [Transform; MAX_JOINTS],
     ) {
-        let stride = Gait::stride(run);
-        let sink = Gait::running_sink(phase, run);
-        let (sin, cos) = angle.sin_cos();
-        let direction = Vec3::new(sin, 0., cos);
         for &[hip, knee, ankle] in &self.legs {
             let [a, b, c] = [hip, knee, ankle].map(|i| self.joints[i].origin);
-            let cycle =
-                (phase / std::f32::consts::TAU + if a.x < 0. { 0.5 } else { 0. }).rem_euclid(1.);
-            let stance = 0.5 - 0.17 * run;
-            let (offset, lift) = if cycle < stance {
-                (stance * 0.5 - cycle, 0.)
-            } else {
-                let s = (cycle - stance) / (1. - stance);
-                (
-                    stance * (s * s * (3. - 2. * s) - 0.5),
-                    (std::f32::consts::PI * s).sin().powi(2),
-                )
-            };
-            let target = c + kick.map_or(Vec3::ZERO, |action| action.foot_offset(a.x)) + weight
-                * (direction * (offset * stride) + Vec3::Y * (sink + lift * (0.075 + 0.16 * run)));
+            let (mut target, foot) = pose.foot_target(a.x, c);
+            target.y += pose.walk_fit.lift[usize::from(a.x > 0.)];
             let upper = b - a;
             let lower = c - b;
             if upper.length_squared() < 1e-12
@@ -526,9 +510,6 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             let ankle_point = a + axis * d;
             let lower_rot =
                 Quat::from_rotation_arc(lower.normalize(), (ankle_point - knee_point).normalize());
-            // Roll the toe during recovery, returning flat before contact.
-            let foot = Quat::from_axis_angle(Vec3::new(cos, 0., -sin),
-                weight * lift * 0.4 * run);
             for (i, q, shift) in [
                 (hip, upper_rot, a - upper_rot * (a - dip)),
                 (knee, lower_rot, knee_point - lower_rot * b),
@@ -560,7 +541,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             run,
             overlay,
             action,
-            head_yaw, seated, seat_weight, rest_style, rest_fit, reach, second_reach, crouch, torso,
+            head_yaw, seated, seat_weight, rest_style, rest_fit, walk_fit, reach, second_reach, crouch, torso,
         } = pose;
         if part == 0 {
             let Some(pivot) = self.head else { return };
@@ -604,8 +585,8 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             return;
         }
         let kick = action.filter(|a| a.strike.is_some());
-        if part == 2 && !self.legs.is_empty() && (weight > 0.0001 || crouch > 0. || kick.is_some()) {
-            self.place_feet(phase, stride_yaw, weight, run, dip, kick, palette);
+        if part == 2 && !self.legs.is_empty() && (weight > 0.0001 || crouch > 0. || kick.is_some() || walk_fit.lift != [0.; 2]) {
+            self.place_feet(pose, dip, palette);
             return;
         }
         let active = action.and_then(|a| {
@@ -617,6 +598,8 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
                 )
             })
         });
+        // Ease the arm swing near solid trim without shortening the step.
+        let weight = if part == 1 { weight * (1. - walk_fit.tuck.clamp(0., 1.)) } else { weight };
         let time = phase / std::f32::consts::TAU * self.duration;
         for (i, joint) in self.joints.iter().take(end).enumerate() {
             if joint.part != part {

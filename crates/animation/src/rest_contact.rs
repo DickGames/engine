@@ -9,6 +9,7 @@ pub(super) struct Shape {
     calf: f32,
     heel: f32,
     sole: f32,
+    pub(super) boots: [Option<(Vec3, Vec3)>; 2],
     palm: [f32; 2],
 }
 
@@ -68,6 +69,10 @@ impl<const N: usize> Rig<N> {
                         if let Some((chain, k)) = leg {
                             let d = p - j.origin;
                             if k == 2 {
+                                let side = usize::from(self.joints[chain[0]].origin.x > 0.);
+                                let (lo, hi) = self.shape.boots[side].get_or_insert((d, d));
+                                *lo = lo.min(d);
+                                *hi = hi.max(d);
                                 self.shape.sole = self.shape.sole.max(-d.y);
                                 self.shape.heel = self.shape.heel.max(-d.z);
                             } else {
