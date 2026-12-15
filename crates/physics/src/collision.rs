@@ -179,4 +179,4 @@ mod page_tests {
 }
 
 mod sweep;
-pub use sweep::{slide_group, sweep_part, MotionHit};
+pub use sweep::{parts_touch, slide_group, sweep_part, MotionHit};

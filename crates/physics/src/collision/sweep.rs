@@ -13,6 +13,24 @@ pub struct MotionHit {
     pub normal: V3,
 }
 
+/// True for touching or overlapping world shapes. Invalid shapes fail closed.
+pub fn parts_touch(a: &ColliderPart, b: &ColliderPart) -> bool {
+    if !a.is_valid() || !b.is_valid() {
+        return true;
+    }
+    let (pa, sa) = local_shape(a);
+    let (pb, sb) = local_shape(b);
+    rapier3d::parry::query::intersection_test(&pa, sa.as_ref(), &pb, sb.as_ref()).unwrap_or(true)
+}
+
+fn bounds_radius(part: &ColliderPart) -> f32 {
+    match part.geometry {
+        crate::ColliderGeometry::Box { size } => glam::Vec3::from(size).length() * 0.5,
+        crate::ColliderGeometry::Sphere { radius } => radius,
+        crate::ColliderGeometry::Capsule { height, .. } => height * 0.5,
+    }
+}
+
 /// Parts are expressed in world space at the start. The pivot travels by
 /// delta while the part rotates by the signed axis-angle vector (radians).
 /// Take the earliest hit over all members. Initial separation is allowed.
@@ -36,6 +54,21 @@ pub fn sweep_part(
             .all(f32::is_finite)
     {
         return stop;
+    }
+    // Reject distant pairs before allocating Parry shapes. Include the entire
+    // offset orbit even if the endpoints happen to be close together.
+    let center = glam::Vec3::from(part.position);
+    let origin = if angular == [0.; 3] {
+        center
+    } else {
+        pivot.into()
+    };
+    let reach = origin.distance(center)
+        + bounds_radius(part)
+        + bounds_radius(obstacle)
+        + glam::Vec3::from(delta).length();
+    if origin.distance_squared(obstacle.position.into()) > (reach + 0.0001).powi(2) {
+        return None;
     }
     let (a, sa) = local_shape(part);
     let (b, sb) = local_shape(obstacle);
@@ -108,6 +141,8 @@ mod tests {
     #[test]
     fn sweep_part_allows_departure() {
         let a = ball([0.; 3]);
+        assert!(parts_touch(&a, &ball([0.12, 0., 0.])));
+        assert!(!parts_touch(&a, &ball([0.25, 0., 0.])));
         let b = ball([0.2, 0., 0.]);
         assert!(sweep_part(&a, [0.; 3], [-1., 0., 0.], [0.; 3], &b).is_none());
         let hit = sweep_part(&a, [0.; 3], [1., 0., 0.], [0.; 3], &ball([0.6, 0., 0.])).unwrap();
