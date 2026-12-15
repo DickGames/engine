@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bindSceneInput,bindSceneKeys,bindStick} from './scene-input.mjs'
+import {bindSceneInput,bindSceneKeys,bindStick,steeringOrbitDelta} from './scene-input.mjs'
 
 function surface() {
   const view = new EventTarget(), doc = new EventTarget(), canvas = new EventTarget()
@@ -99,4 +99,28 @@ test('tap uses canvas coordinates and excludes drags, cancellation and multitouc
   touch('pointerup',2,300,150);touch('pointerup',1,200,150)
   for(const type of ['pointerdown','pointerup'])send(canvas,type,{pointerType:'mouse',button:0,pointerId:3,clientX:400,clientY:100})
   assert.deepEqual(hits,[[.25,.5],[.75,.25]])
+})
+
+test('steering orbit tracks actual turns through wrap, stalls and reversals', () => {
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
+  for (const sign of [-1,1]) {
+    let body = sign * 3, view = body
+    for (let i = 0; i < 300; i++) {
+      if (i >= 100) body = wrap(body + sign * .02)
+      const step = steeringOrbitDelta(view, body, sign * .08, .5)
+      assert.ok(step * sign >= 0 && Math.abs(step) <= .08)
+      view = wrap(view + step)
+      assert.ok(Math.abs(wrap(view - body)) <= .500001)
+    }
+    assert.ok(wrap(view - body) * sign > .4)
+    assert.equal(steeringOrbitDelta(view, body, 0, .5), 0)
+    assert.equal(steeringOrbitDelta(view, body, -sign * .1, .5), -sign * .1)
+  }
+})
+
+test('steering orbit preserves free look outside the arc and never banks input', () => {
+  assert.equal(steeringOrbitDelta(2, 0, .2, .5), 0)
+  assert.equal(steeringOrbitDelta(2, 0, -.2, .5), -.2)
+  assert.equal(steeringOrbitDelta(0, 0, 9, .5), .5)
+  assert.equal(steeringOrbitDelta(NaN, 0, 1, .5), 0)
 })

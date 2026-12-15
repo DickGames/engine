@@ -1,3 +1,6 @@
+/** Signed orbit input in radians, bounded by the allowed lead over the visible body. */
+export function steeringOrbitDelta(view: number, body: number, delta: number, maxLead: number): number;
+
 interface Binding {
   reset(): void;
   dispose(): void;

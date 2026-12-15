@@ -217,6 +217,21 @@ export function bindSceneKeys(element, {bindings, press, lookKeys = [], relative
   return {down,reset,dispose}
 }
 
+// Limit a steering camera to the turn the rendered body has actually made.
+// All angles are radians. Do not queue excess input, snap an independent
+// view back into range or block the player from turning back towards the body.
+export function steeringOrbitDelta(view, body, delta, maxLead) {
+  if (![view, body, delta, maxLead].every(Number.isFinite) ||
+      maxLead <= 0 || maxLead >= Math.PI || !delta) return 0
+  const gap = view - body
+  const lead = Math.sign(delta) * Math.atan2(Math.sin(gap), Math.cos(gap))
+  const room = maxLead - lead
+  if (room <= 0) return 0
+  // Ease through the last third of the arc, including between network updates.
+  const rate = Math.min(1, 3 * room / maxLead)
+  return Math.sign(delta) * Math.min(room, Math.abs(delta) * rate)
+}
+
 // Persist only declared settings and preserve defaults when storage is unavailable.
 export function readInputSettings(key, defaults, min, max) {
   const values = {...defaults}
