@@ -1,4 +1,4 @@
-//! Horizontal faces from static collision geometry. Index once per loaded space.
+//! Static support polygons with optional walking gradients. Index once per loaded space.
 //! Queries never depend on a render mesh, camera, or visual LOD.
 use crate::seating::EdgeSeat;
 use glam::Vec2;
@@ -36,6 +36,7 @@ impl Material {
 }
 
 struct Face {
+    grade: Vec2,
     rings: Vec<Vec<Vec2>>,
     bottom: f32,
     top: f32,
@@ -46,6 +47,10 @@ struct Face {
     hi: Vec2,
 }
 impl Face {
+    fn walk_top(&self, p: Vec2) -> f32 {
+        let tilt = self.grade.dot(p - (self.lo + self.hi) * 0.5);
+        (self.top - self.material.sink()).max(self.bottom) + tilt
+    }
     fn contains(&self, p: Vec2) -> bool {
         if p.cmplt(self.lo).any() || p.cmpgt(self.hi).any() {
             return false;
@@ -74,6 +79,28 @@ impl Supports {
     /// other poses even when this top is unsuitable (e.g. railings).
     pub fn insert(&mut self, rings: Vec<Vec<[f32; 2]>>, bottom: f32, top: f32, usable: bool) {
         self.insert_surface(rings, bottom, top, usable, Material::Rigid);
+    }
+
+    /// Supply the visual walking plane at the centre of the polygon bounds,
+    /// with height derivatives along world X and Z. Other queries retain
+    /// the navigation slab (e.g. a discretized ramp in a height map).
+    pub fn insert_graded_surface(
+        &mut self,
+        rings: Vec<Vec<[f32; 2]>>,
+        bottom: f32,
+        top: f32,
+        usable: bool,
+        material: Material,
+        grade: Vec2,
+    ) {
+        if !grade.is_finite() {
+            return;
+        }
+        let id = self.faces.len();
+        self.insert_surface(rings, bottom, top, usable, material);
+        if let Some(f) = self.faces.get_mut(id) {
+            f.grade = grade;
+        }
     }
 
     /// Like [`insert`], with an explicit seating material for visual sink.
@@ -111,6 +138,7 @@ impl Supports {
         }
         let id = self.faces.len();
         self.faces.push(Face {
+            grade: Vec2::ZERO,
             rings: paths,
             bottom,
             top,
@@ -600,7 +628,7 @@ impl Supports {
             [x + extent.x, floor + step, z + extent.y],
             |f| {
                 let top = (f.top - f.material.sink()).max(f.bottom);
-                if f.top > floor + step || top <= y + lift {
+                if f.grade != Vec2::ZERO || f.top > floor + step || top <= y + lift {
                     return;
                 }
                 let mut gap = if f.contains(center) { 0. } else { pad };
@@ -673,42 +701,41 @@ impl Supports {
         use glam::Vec3;
         let [x, y, z] = sole;
         let center = Vec2::new(x, z);
+        if !self.has_relief(center, half.length() + 0.006, floor, step) {
+            return Vec3::ZERO;
+        }
+        self.plant([x, y, z], yaw, half, floor, step, swing).0
+    }
+    fn plant(
+        &self,
+        [x, y, z]: [f32; 3],
+        yaw: f32,
+        half: Vec2,
+        floor: f32,
+        step: f32,
+        swing: f32,
+    ) -> (glam::Vec3, Vec2) {
+        use glam::Vec3;
+        let center = Vec2::new(x, z);
         let (s, c) = yaw.sin_cos();
         let world = |d: Vec2| Vec2::new(c * d.x + s * d.y, c * d.y - s * d.x);
         let local = |d: Vec2| Vec2::new(c * d.x - s * d.y, c * d.y + s * d.x);
         let radius = half.length() + 0.006;
-        let low = floor - step;
         let high = floor + step;
-        // Most steps are on the ordinary navigation floor. Avoid point
-        // queries against large terrain polygons unless a local edge exists.
-        let mut relief = false;
-        self.visit_faces(
-            [x - radius, low, z - radius],
-            [x + radius, high, z + radius],
-            |face| {
-                if face.top <= high && (face.top - floor).abs() > 0.035 {
-                    relief = true;
-                }
-            },
-        );
-        if !relief {
-            return Vec3::ZERO;
-        }
+        // A pad bridges hairline gaps between pieces of the same support.
         let height = |p: Vec2| {
-            let mut best = low;
-            for face in self.at(p) {
-                let h = (face.top - face.material.sink()).max(face.bottom);
-                if h > best && face.top <= high && face.contains(p) {
-                    best = h;
-                }
+            let (h, grade) = self.walk_surface(p, floor, step);
+            if grade != Vec2::ZERO {
+                return h;
             }
-            if best > low {
-                best
-            } else {
-                floor
-            }
+            h + self.step_lift([p.x, h, p.y], yaw, Vec2::splat(0.014), h, 0.04, 0.001)
         };
         let base = height(center);
+        let grade = self.walk_surface(center, floor, step).1;
+        let drop = |v: Vec2| {
+            let d = world(v);
+            base + grade.dot(d) - height(center + d)
+        };
         let mut shift = Vec2::ZERO;
         // Probe heel and ball inside the bevel, leaving space for a toe
         // overhang when the tread is shorter than the shoe.
@@ -718,13 +745,13 @@ impl Supports {
             Vec2::X * half.x * 0.58,
             -Vec2::X * half.x * 0.58,
         ] {
-            if height(center + world(pad + shift)) >= base - 0.04 {
+            if drop(pad + shift) <= 0.025 {
                 continue;
             }
             let mut range = [0., 1.];
             for _ in 0..5 {
                 let t = (range[0] + range[1]) * 0.5;
-                if height(center + world(shift + pad * t)) < base - 0.04 {
+                if drop(shift + pad * t) > 0.025 {
                     range[1] = t;
                 } else {
                     range[0] = t;
@@ -739,10 +766,14 @@ impl Supports {
             let p = center + world(shift);
             let mut best = Vec2::ZERO;
             self.visit_faces(
-                [p.x - radius, base + 0.035, p.y - radius],
+                [p.x - radius, base + 0.025, p.y - radius],
                 [p.x + radius, high + step, p.y + radius],
                 |f| {
-                    if f.top > high + step || f.bottom > base + step || f.contains(p) {
+                    if f.grade != Vec2::ZERO
+                        || f.top > high + step
+                        || f.bottom > base + step
+                        || f.contains(p)
+                    {
                         return;
                     }
                     let mut nearest = Vec2::splat(radius);
@@ -775,9 +806,14 @@ impl Supports {
         let p = center + world(shift);
         // A swing must clear the entire sole. Only anticipate an upcoming
         // nosing during recovery, never while standing next to the edge.
+        let grade = if p == center {
+            grade
+        } else {
+            self.walk_surface(p, floor, step).1
+        };
         let ground = height(p);
         let stance = ground - y;
-        let mut dy = stance * (1. - swing) + swing * (ground - floor);
+        let mut dy = stance + swing * 0.085;
         let clearance = self.step_lift(
             [p.x, y + dy, p.y],
             yaw,
@@ -787,7 +823,7 @@ impl Supports {
             0.001 + swing * 0.085,
         );
         dy += clearance;
-        Vec3::new(shift.x, dy, shift.y)
+        (Vec3::new(shift.x, dy, shift.y), local(grade))
     }
 }
 
@@ -822,123 +858,212 @@ fn contacts_reach_lower_treads_and_keep_clear_of_the_next_riser() {
     }
 }
 
+/// Ground sampled along the travel axis, independent of the number,
+/// shape and orientation of the faces forming the path.
 #[cfg(feature = "queries")]
+struct GroundProfile {
+    heights: [f32; 17],
+    axis: Vec2,
+}
+#[cfg(feature = "queries")]
+impl GroundProfile {
+    const PITCH: f32 = 0.055;
+    fn floor_at(&self, offset: Vec2) -> f32 {
+        let i = (offset.dot(self.axis) / Self::PITCH).round().clamp(-8., 8.) as i32;
+        self.heights[(8 + i) as usize]
+    }
+    fn lead(&self) -> Vec2 {
+        // Bias the step uphill. A boot projecting in front of the ankle
+        // needs more room on descent than on ascent.
+        let grade = (3..=5)
+            .map(|i| self.heights[8 + i] - self.heights[8 - i])
+            .sum::<f32>()
+            / (24. * Self::PITCH);
+        self.axis * (grade * 0.24).clamp(-0.14, 0.04)
+    }
+    fn body_height(&self) -> f32 {
+        // Keep the pelvis below the smoothed path on steep ground.
+        // Compare windows, not endpoints that can jump across a ledge.
+        let mid = &self.heights[3..14];
+        let mean = mid.iter().sum::<f32>() / mid.len() as f32;
+        mean - ((mid[0] + mid[1] + mid[2]) - (mid[8] + mid[9] + mid[10])).abs() * 0.155
+    }
+}
 impl Supports {
-    /// Recognize successive rectangular treads in the existing geometry,
-    /// independent of world axes or any authored stair identifier.
-    pub fn stair_stride(
+    fn has_relief(&self, center: Vec2, r: f32, floor: f32, step: f32) -> bool {
+        let [x, z] = center.to_array();
+        let mut relief = false;
+        self.visit_faces(
+            [x - r, floor - step, z - r],
+            [x + r, floor + step, z + r],
+            |f| {
+                if f.top <= floor + step && (f.grade != Vec2::ZERO || (f.top - floor).abs() > 0.035)
+                {
+                    relief = true;
+                }
+            },
+        );
+        relief
+    }
+    fn walk_surface(&self, p: Vec2, floor: f32, step: f32) -> (f32, Vec2) {
+        self.at(p)
+            .filter_map(|f| {
+                let h = f.walk_top(p);
+                (h >= floor - step && h <= floor + step && f.contains(p)).then_some((h, f.grade))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or((floor, Vec2::ZERO))
+    }
+
+    #[cfg(feature = "queries")]
+    fn ground_profile(
         &self,
         [x, floor, z]: [f32; 3],
         yaw: f32,
+        heading: f32,
         step: f32,
-        sole_base: f32,
-    ) -> Option<engine_animation::animation::StairStride> {
-        let center = Vec2::new(x, z);
-        let (s, c) = yaw.sin_cos();
-        let mut result = None;
-        let mut nearest = step;
-        for f in self.at(center) {
-            if (f.top - floor).abs() >= nearest
-                || f.obstacle.is_some()
-                || f.rings.len() != 1
-                || f.rings[0].len() != 5
-            {
-                continue;
-            }
-            let q = &f.rings[0];
-            let (a, b) = (q[1] - q[0], q[3] - q[0]);
-            let (short, long) = if a.length_squared() < b.length_squared() {
-                (a, b)
-            } else {
-                (b, a)
-            };
-            let depth = short.length();
-            if !(0.24..=0.53).contains(&depth)
-                || long.length() < 0.65
-                || short.dot(long).abs() > 0.001
-                || !f.contains(center)
-            {
-                continue;
-            }
-            let axis = short / depth;
-            if axis.dot(Vec2::new(s, c)).abs() < 0.90 {
-                continue;
-            }
-            let middle = (q[0] + q[2]) * 0.5;
-            let sample = |sign: f32| {
-                let p = middle + sign * short;
-                self.contact_height(p.to_array(), f.top + step)
-                    .map(|h| h - f.top)
-                    .filter(|h| h.abs() <= step)
-                    .unwrap_or(0.)
-            };
-            let (a, b) = (sample(-1.), sample(1.));
-            if a * b > 0.001 || a.abs().max(b.abs()) < 0.08 {
-                continue;
-            }
-            let (uphill, down, up) = if a < b { (axis, -a, b) } else { (-axis, -b, a) };
-            let run = (center - middle).dot(uphill);
-            // Only one neighbour needs to be a matching tread. The other
-            // can be the landing, at a slightly different height or depth.
-            let peer = |sign: f32, rise: f32| {
-                if rise < 0.08 {
-                    return None;
-                }
-                let other = middle + uphill * depth * sign;
-                self.at(other).find_map(|g| {
-                    if g.rings.len() != 1
-                        || g.rings[0].len() != 5
-                        || ((g.top - f.top) * sign - rise).abs() > 0.006
-                    {
-                        return None;
-                    }
-                    let r = &g.rings[0];
-                    let span = (r[1] - r[0]).dot(axis).abs() + (r[3] - r[0]).dot(axis).abs();
-                    let pitch = ((r[0] + r[2]) * 0.5 - middle).dot(uphill).abs();
-                    ((span - depth).abs() < 0.01
-                        && (pitch - depth).abs() < 0.01
-                        && g.contains(other))
-                    .then_some((pitch, rise))
-                })
-            };
-            let Some((depth, rise)) = peer(-1., down).or_else(|| peer(1., up)) else {
-                continue;
-            };
-            nearest = (f.top - floor).abs();
-            result = Some(engine_animation::animation::StairStride {
-                uphill: Vec2::new(c * uphill.x - s * uphill.y, s * uphill.x + c * uphill.y),
-                depth,
-                progress: (run / depth + 0.5).clamp(0., 1.),
-                height: f.top - floor,
-                down: down.max(0.),
-                up: up.max(0.),
-                right_support: (f.top / rise + 0.5001).floor() as i32 % 2 == 0,
-                sole_base,
-            });
+    ) -> Option<GroundProfile> {
+        let origin = Vec2::new(x, z);
+        let (s, c) = (yaw + heading).sin_cos();
+        let axis = Vec2::new(s, c);
+        if !self.has_relief(origin, 0.58, floor, step) {
+            return None;
         }
-        result
+        let sample = |p, previous| self.walk_surface(p, previous, step).0;
+        // March outwards so a boot may reach across multiple height changes,
+        // while any individual discontinuity must still be traversable.
+        let mut heights = [sample(origin, floor); 17];
+        for sign in [-1, 1] {
+            for i in 1..=8 {
+                let k = 8 + sign * i;
+                heights[k as usize] = sample(
+                    origin + axis * (sign * i) as f32 * GroundProfile::PITCH,
+                    heights[(k - sign) as usize],
+                );
+            }
+        }
+        Some(GroundProfile {
+            heights,
+            axis: Vec2::new(heading.sin(), heading.cos()),
+        })
+    }
+}
+
+#[cfg(feature = "queries")]
+impl Supports {
+    /// Adapt both feet to the same collision index, without changing the
+    /// walk clock. Supply the motor position and the visual origin Y
+    /// (including gait lowering, minus the desired sole clearance).
+    pub fn fit_walk<const N: usize>(
+        &self,
+        rig: &crate::animation::Rig<N>,
+        pose: &mut crate::animation::Pose,
+        [x, floor, z]: [f32; 3],
+        yaw: f32,
+        origin_y: f32,
+        step: f32,
+    ) {
+        use glam::Vec3;
+        let (s, c) = yaw.sin_cos();
+        let moving = pose.follows_ground();
+        let run = pose.run;
+        let profile = moving
+            .then(|| self.ground_profile([x, floor, z], yaw, pose.stride_yaw, step))
+            .flatten();
+        let rise = profile
+            .as_ref()
+            .map(|g| (g.body_height() - floor) * pose.weight);
+        let lead = profile
+            .as_ref()
+            .map_or(Vec2::ZERO, |g| g.lead() * pose.weight);
+        let lead = Vec3::new(lead.x, 0., lead.y);
+        rig.fit_steps(pose, rise, |p, half, swing| {
+            let p = p + lead;
+            let sole = [x + c * p.x + s * p.z, p.y + origin_y, z - s * p.x + c * p.z];
+            if profile.is_none()
+                && !self.has_relief(
+                    Vec2::new(sole[0], sole[2]),
+                    half.length() + 0.006,
+                    floor,
+                    step,
+                )
+            {
+                return (Vec3::ZERO, Vec2::ZERO);
+            }
+            let local_floor = profile
+                .as_ref()
+                .map_or(floor, |g| g.floor_at(Vec2::new(p.x, p.z)));
+            let (offset, grade) = self.plant(sole, yaw, half, local_floor, step, swing);
+            (lead + offset + Vec3::Y * (0.16 * run * swing), grade)
+        });
     }
 }
 
 #[test]
+fn a_cross_slope_matches_the_plane_in_shoe_space() {
+    let mut map = Supports::default();
+    map.insert_graded_surface(
+        vec![vec![[-2., -2.], [2., -2.], [2., 2.], [-2., 2.]]],
+        -1.,
+        0.,
+        true,
+        Material::Rigid,
+        Vec2::new(0.2, -0.1),
+    );
+    let (offset, gradient) = map.plant(
+        [0.4, 0., 0.1],
+        std::f32::consts::FRAC_PI_2,
+        Vec2::new(0.09, 0.16),
+        0.,
+        0.22,
+        0.,
+    );
+    assert!(offset.distance(glam::Vec3::Y * 0.07) < 1e-5);
+    assert!(gradient.distance(Vec2::new(0.1, 0.2)) < 1e-5);
+    assert_eq!(map.top([0.4, 0.1], 0.22), Some(0.));
+}
+
+#[test]
 #[cfg(feature = "queries")]
-fn repeated_treads_share_a_phase_in_both_directions() {
-    let mut m = Supports::default();
-    m.insert_span([-1., 0.], [1., 0.], 0.302, 0., -1., 0.);
-    assert!(m.stair_stride([0., 0., 0.], 0., 0.22, 0.).is_none());
-    for i in 1..=4 {
-        let z = i as f32 * 0.3;
-        m.insert_span([-1., z], [1., z], 0.302, 0., -1., 0.18 * i as f32);
+fn uneven_contours_preserve_support_in_both_directions() {
+    let mut map = Supports::default();
+    // Overlapping polygons, unequal rises and nonparallel lips.
+    for (z, h, bend) in [
+        (-2., 0., 0.),
+        (-0.35, 0.13, 0.04),
+        (0.01, 0.32, -0.06),
+        (0.48, 0.41, 0.08),
+    ] {
+        map.insert(
+            vec![vec![
+                [-1., z - bend],
+                [0., z],
+                [1., z - bend],
+                [1., 2.],
+                [-1., 2.],
+            ]],
+            -1.,
+            h,
+            true,
+        );
     }
-    for angle in [0., std::f32::consts::PI] {
-        let sample = |z, y| m.stair_stride([0., y, z], angle, 0.22, 0.).unwrap();
-        let a = sample(0.30, 0.18);
-        let b = sample(0.60, 0.36);
-        assert!((a.depth - 0.30).abs() < 1e-4 && (a.progress - 0.5).abs() < 1e-4);
-        assert_ne!(a.right_support, b.right_support);
-        assert!((a.uphill.y - angle.cos()).abs() < 1e-4);
+    for yaw in [0., std::f32::consts::PI] {
+        let profile = map
+            .ground_profile([0., 0.13, -0.08], yaw, 0., 0.22)
+            .unwrap();
+        let sign = yaw.cos();
+        assert_eq!(profile.floor_at(Vec2::Y * sign * 0.3), 0.32);
+        assert_eq!(profile.floor_at(-Vec2::Y * sign * 0.4), 0.);
+        for (z, h) in [(-0.44, 0.), (-0.1, 0.13), (0.09, 0.32), (0.5, 0.41)] {
+            let half = Vec2::new(0.08, 0.14);
+            let d = map.foot_plant([0.12, 0., z], yaw, half, h, 0.22, 0.);
+            assert!((d.y - h).abs() < 0.002, "{d:?}");
+            for pad in [-0.1, 0.1] {
+                assert_eq!(
+                    map.top([0.12 + d.x * sign, z + d.z * sign + pad], 0.6),
+                    Some(h)
+                );
+            }
+        }
     }
-    assert!(m
-        .stair_stride([0., 0.18, 0.3], std::f32::consts::FRAC_PI_2, 0.22, 0.)
-        .is_none());
 }

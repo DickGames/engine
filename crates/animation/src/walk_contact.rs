@@ -7,14 +7,23 @@ use glam::{Mat3, Quat, Vec2, Vec3};
 pub struct WalkFit {
     /// Ankle offsets in figure space, negative then positive local X.
     pub offsets: [Vec3; 2],
-    /// Upper bound for pelvis motion imposed by the shorter reach.
+    /// Upper bound on pelvis motion imposed by the supporting leg(s).
     reach_limit: Option<f32>,
-    stair_rise: Option<f32>,
+    ground_rise: Option<f32>,
+    pub(super) tilt: [Quat; 2],
     /// Fraction of the ordinary arm swing to suppress (0..1).
     pub tuck: f32,
 }
 
 impl Pose {
+    /// A planted stance or a directed kick keeps its own motion.
+    pub fn follows_ground(&self) -> bool {
+        self.weight > 0.04
+            && self.crouch == 0.
+            && !self.seated
+            && self.seat_weight == 0.
+            && !self.action.is_some_and(|a| a.strike.is_some())
+    }
     /// Remove the common part of both boot corrections and return the
     /// corresponding visual body rise. Keep a full stride independent of
     /// vertical foot recovery, and leave world-space hand targets anchored.
@@ -29,7 +38,7 @@ impl Pose {
         let [a, b] = self.walk_fit.offsets.map(|o| o.y);
         let shared = self
             .walk_fit
-            .stair_rise
+            .ground_rise
             .unwrap_or_else(|| a.min(b) * (1. - self.weight.clamp(0., 1.)));
         let rise = shared.min(self.walk_fit.reach_limit.unwrap_or(shared));
         for o in &mut self.walk_fit.offsets {
@@ -48,9 +57,16 @@ impl Pose {
             (stance * 0.5 - cycle, 0.)
         } else {
             let s = (cycle - stance) / (1. - stance);
+            // Give both soles a short contact window during weight transfer.
+            // Horizontal travel and the locomotion clock stay unchanged.
+            let transfer = if self.walk_fit.ground_rise.is_some() {
+                ((s - 0.20) / 0.60).clamp(0., 1.)
+            } else {
+                s
+            };
             (
                 stance * (s * s * (3. - 2. * s) - 0.5),
-                (std::f32::consts::PI * s).sin().powi(2),
+                (std::f32::consts::PI * transfer).sin().powi(2),
             )
         };
         let kick = self
@@ -64,7 +80,7 @@ impl Pose {
                     + Vec3::Y
                         * (Gait::running_sink(self.phase, self.run)
                             + lift * (0.075 + 0.16 * self.run)));
-        let roll = if self.walk_fit.stair_rise.is_some() {
+        let roll = if self.walk_fit.ground_rise.is_some() {
             Quat::IDENTITY
         } else {
             Quat::from_axis_angle(
@@ -79,34 +95,26 @@ impl Pose {
 impl<const N: usize> Rig<N> {
     /// Probe the measured, animated shoe in figure space. Callback receives
     /// the bottom centre, horizontal half sizes and swing weight. Return the
-    /// correction in figure space. Both descent and horizontal replants are
+    /// correction and surface gradient in figure space. Both descent and horizontal replants are
     /// allowed. The caller applies take_stance_lift to the visual root.
     pub fn fit_steps(
         &self,
         pose: &mut Pose,
-        stairs: Option<StairStride>,
-        mut probe: impl FnMut(Vec3, Vec2, f32) -> Vec3,
+        ground_rise: Option<f32>,
+        mut probe: impl FnMut(Vec3, Vec2, f32) -> (Vec3, Vec2),
     ) {
-        pose.walk_fit.offsets = [Vec3::ZERO; 2];
-        pose.walk_fit.reach_limit = None;
-        pose.walk_fit.stair_rise = None;
+        pose.walk_fit = WalkFit {
+            tuck: pose.walk_fit.tuck,
+            ..Default::default()
+        };
         if pose.seated || pose.seat_weight > 0. {
             return;
         }
-        let stairs = stairs.filter(|_| {
-            pose.weight > 0.04
-                && pose.crouch == 0.
-                && !pose.action.is_some_and(|a| a.strike.is_some())
-        });
-        if let Some(t) = stairs {
-            let cycle = t.progress + if t.right_support { 0. } else { 1. };
-            pose.phase = cycle * std::f32::consts::PI;
-            let u = t.progress - 0.5;
-            let slope = if u < 0. { t.down } else { t.up };
-            pose.walk_fit.stair_rise = Some(
-                t.height + u * slope - 0.23 * slope * (u * std::f32::consts::PI).sin().powi(2),
-            );
+        if pose.follows_ground() {
+            pose.walk_fit.ground_rise = ground_rise;
         }
+        let mut limits = [f32::INFINITY; 2];
+        let mut contacts = [false; 2];
         for &[hip, knee, ankle] in &self.legs {
             let x = self.joints[hip].origin.x;
             let side = usize::from(x > 0.);
@@ -118,13 +126,16 @@ impl<const N: usize> Rig<N> {
             let h = Mat3::from_quat(q).abs() * ((hi - lo) * 0.5);
             let bottom = center - Vec3::Y * h.y;
             let half = Vec2::new(h.x, h.z);
-            let offset = if let Some(t) = stairs {
-                t.placement(side == 1, bottom, half, pose.weight)
-            } else {
-                probe(bottom, half, swing)
-            };
-            if !offset.is_finite() {
+            let (mut offset, grade) = probe(bottom, half, swing);
+            if !offset.is_finite() || !grade.is_finite() {
                 continue;
+            }
+            if grade != Vec2::ZERO {
+                // Rotate about the sole contact, not the ankle.
+                let up = Vec3::new(-grade.x, 1., -grade.y).normalize();
+                let tilt = Quat::from_rotation_arc(Vec3::Y, up);
+                pose.walk_fit.tilt[side] = tilt;
+                offset += (bottom - p) - tilt * (bottom - p);
             }
             pose.walk_fit.offsets[side] = offset;
             // Lower the hips when a planted ankle would be out of reach.
@@ -133,8 +144,27 @@ impl<const N: usize> Rig<N> {
             let length = a.distance(b) + b.distance(c);
             let d = p + offset - a;
             let limit = (length * length - d.x * d.x - d.z * d.z).max(0.).sqrt() + d.y;
-            pose.walk_fit.reach_limit =
-                Some(pose.walk_fit.reach_limit.map_or(limit, |r| r.min(limit)));
+            limits[side] = limit;
+            contacts[side] = swing < 0.01;
+        }
+        let lower = limits[0].min(limits[1]);
+        if let Some(rise) = pose.walk_fit.ground_rise {
+            // When both feet can take weight, ease out of the shorter
+            // reach. Keep at least one planted, and let the other lift
+            // early on a drop instead of pulling the pelvis down with it.
+            let support = match contacts {
+                [true, true] => limits[0].max(limits[1]),
+                [true, false] => limits[0],
+                [false, true] => limits[1],
+                _ => rise,
+            };
+            let height = support.min(rise - (rise - lower).clamp(0., 0.018));
+            pose.walk_fit.reach_limit = Some(height);
+            for (offset, limit) in pose.walk_fit.offsets.iter_mut().zip(limits) {
+                offset.y += (height - limit).max(0.);
+            }
+        } else {
+            pose.walk_fit.reach_limit = Some(lower);
         }
         if pose.walk_fit.offsets == [Vec3::ZERO; 2] {
             pose.walk_fit.reach_limit = None;
@@ -184,7 +214,7 @@ fn correction_only_affects_the_contacting_boot() {
             p.distance(Vec3::new(0.14, 0., 0.05)) < 1e-5
                 && h.distance(Vec2::new(0.09, 0.15)) < 1e-5
         );
-        Vec3::new(0., 0.11, -0.06)
+        (Vec3::new(0., 0.11, -0.06), Vec2::ZERO)
     });
     assert_eq!(
         pose.walk_fit.offsets,
@@ -194,6 +224,17 @@ fn correction_only_affects_the_contacting_boot() {
     rig.sample_part(2, pose, &mut bones);
     assert!((bones[2].shift[2] + 0.06).abs() < 1e-5);
     assert!((bones[2].shift[1] - 0.11).abs() < 1e-5);
+
+    pose.phase = 1.07;
+    pose.weight = 1.;
+    rig.fit_steps(&mut pose, Some(0.), |_, _, _| {
+        (Vec3::ZERO, Vec2::new(0.12, -0.2))
+    });
+    assert_eq!(pose.phase, 1.07);
+    let normal = pose.walk_fit.tilt[1] * Vec3::Y;
+    assert!(normal.distance(Vec3::new(-0.12, 1., 0.2).normalize()) < 1e-5);
+    rig.fit_steps(&mut pose, None, |_, _, _| (Vec3::ZERO, Vec2::ZERO));
+    assert_eq!(pose.walk_fit.tilt, [Quat::IDENTITY; 2]);
 }
 
 #[test]
@@ -207,52 +248,4 @@ fn shared_support_does_not_make_the_character_squat() {
     pose.weight = 1.;
     pose.walk_fit.offsets = [Vec3::Y * 0.09; 2];
     assert_eq!(pose.take_stance_lift(), 0.);
-}
-
-/// One physical tread sampled at the actor. Local +Z faces forward.
-/// Heights are relative to the motor floor, except sole_base (visual
-/// root relative to that same floor, including gait and shader offsets).
-#[derive(Clone, Copy, Debug)]
-pub struct StairStride {
-    pub uphill: Vec2,
-    pub depth: f32,
-    pub progress: f32,
-    pub height: f32,
-    pub down: f32,
-    pub up: f32,
-    pub right_support: bool,
-    pub sole_base: f32,
-}
-
-impl StairStride {
-    fn placement(self, right: bool, bottom: Vec3, half: Vec2, weight: f32) -> Vec3 {
-        let t = self.progress;
-        let ease = |u: f32| {
-            let a = u.clamp(0., 1.);
-            a * a * (3. - 2. * a)
-        };
-        let mut along = (0.5 - t) * self.depth;
-        let mut y = self.height;
-        // A boot can be slightly longer than the tread. Keep the uphill
-        // end clear of the next riser and allow the bevel over the drop.
-        along -= (half.dot(self.uphill.abs()) + 0.006 - self.depth * 0.5).max(0.);
-        if right != self.right_support {
-            // Read the same curve backwards on descent. Clear the first
-            // riser before travelling, and the second before landing.
-            let amount = ease((weight - 0.04) / 0.80);
-            let travel = 2. * ease((t - 0.18) / 0.64) - 1.;
-            // When slowing down, return the raised foot to the planted
-            // tread before setting it down. Keep clearance during transfer.
-            along += self.depth * travel * ease((amount - 0.3) / 0.7);
-            let lift = (t * std::f32::consts::PI).sin().powi(2) * 0.07;
-            let h = -self.down * (1. - ease(t / 0.18)) + self.up * ease((t - 0.23) / 0.23) + lift;
-            y += if h < 0. {
-                h * ease((amount - 0.97) / 0.03)
-            } else {
-                h * ease(amount / 0.3)
-            };
-        }
-        let correction = self.uphill * (along - self.uphill.dot(Vec2::new(bottom.x, bottom.z)));
-        Vec3::new(correction.x, y - self.sole_base - bottom.y, correction.y)
-    }
 }

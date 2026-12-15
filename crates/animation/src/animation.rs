@@ -9,7 +9,7 @@ mod rest_contact;
 pub use rest_contact::RestFit;
 #[path="walk_contact.rs"]
 mod walk_contact;
-pub use walk_contact::{StairStride, WalkFit};
+pub use walk_contact::WalkFit;
 #[path="arm_reach.rs"]
 mod arm_reach;
 #[path="throw.rs"]
@@ -488,7 +488,9 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
         for &[hip, knee, ankle] in &self.legs {
             let [a, b, c] = [hip, knee, ankle].map(|i| self.joints[i].origin);
             let (mut target, foot, _) = pose.foot_target(a.x, c);
-            target += pose.walk_fit.offsets[usize::from(a.x > 0.)];
+            let side = usize::from(a.x > 0.);
+            target += pose.walk_fit.offsets[side];
+            let foot = pose.walk_fit.tilt[side] * foot;
             let upper = b - a;
             let lower = c - b;
             if upper.length_squared() < 1e-12
