@@ -109,14 +109,65 @@ fn grip_settles_after_reversal_without_overshoot() {
     }
 }
 
-/// Mass-scaled throw impulse along normalized `direction` (kg·m/s).
-pub fn throw_impulse(direction: [f32; 3], mass: f32) -> Option<[f32; 3]> {
-    if !finite3(direction) || !mass.is_finite() || mass <= 0. {
-        return None;
+/// Maximum speed (m/s), impulse (N s) and elevation (radians).
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThrowLimits {
+    pub speed: f32,
+    pub impulse: f32,
+    pub pitch: f32,
+}
+
+impl ThrowLimits {
+    pub fn speed_for(self, mass: f32) -> Option<f32> {
+        if ![mass, self.speed, self.impulse]
+            .into_iter()
+            .all(|v| v.is_finite() && v > 0.)
+            || !(-0.35..=1.2).contains(&self.pitch)
+        {
+            return None;
+        }
+        Some(self.speed.min(self.impulse / mass))
     }
-    let dir = normalize(direction)?;
-    let impulse = scale(dir, (mass * THROW_SPEED).min(16.));
+    pub fn launch(self, mass: f32, yaw: f32, pitch: f32, power: f32) -> Option<[f32; 3]> {
+        let speed = self.speed_for(mass)?;
+        if !yaw.is_finite()
+            || !(-0.35..=self.pitch).contains(&pitch)
+            || !(0.1..=1.).contains(&power)
+        {
+            return None;
+        }
+        let (s, c) = pitch.sin_cos();
+        let result = scale([yaw.sin() * c, s, yaw.cos() * c], mass * speed * power);
+        finite3(result).then_some(result)
+    }
+}
+
+/// Full power along a normalized direction for a standard throw.
+pub fn throw_impulse(direction: [f32; 3], mass: f32) -> Option<[f32; 3]> {
+    let speed = ThrowLimits {
+        speed: THROW_SPEED,
+        impulse: 16.,
+        pitch: 1.2,
+    }
+    .speed_for(mass)?;
+    let impulse = scale(normalize(direction)?, mass * speed);
     finite3(impulse).then_some(impulse)
+}
+
+#[test]
+fn limits_cap_effort_and_elevation() {
+    let profile = ThrowLimits {
+        speed: 3.6,
+        impulse: 9.,
+        pitch: -0.08,
+    };
+    assert_eq!(profile.speed_for(2.), Some(3.6));
+    assert_eq!(profile.speed_for(4.), Some(2.25));
+    assert!(profile.launch(2., 0., 0., 1.).is_none());
+    assert!(profile.launch(2., 0., -0.08, 1.1).is_none());
+    let v = profile.launch(4., 0., -0.08, 0.5).unwrap();
+    assert!(v[1] < 0. && (len(v) - 4.5).abs() < 1e-5);
 }
 
 #[cfg(test)]

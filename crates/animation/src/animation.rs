@@ -6,6 +6,9 @@ mod transitions;
 pub use transitions::{Transition,SeatBlend,ChairSample,hinged};
 #[path="arm_reach.rs"]
 mod arm_reach;
+#[path="throw.rs"]
+mod throw;
+pub use throw::ThrowStyle;
 pub use arm_reach::HandReach;
 #[path="grasp.rs"]
 mod grasp;

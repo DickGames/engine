@@ -44,3 +44,17 @@ test('aim compensates for height and caps unreachable throws',()=>{
  assert.equal(aimAt([0,1,0],[20,0,0],4).reachable,false)
  assert.equal(aimAt([0,1,0],[0,1,0],4),null)
 })
+
+test('downward launch limits agree with the first ground contact',()=>{
+ for(const speed of [2.25,3.6]){
+   const origin=[0,.9,0],floor=.0725
+   const shot=aimAt(origin,[0,floor,9],speed,9.81,-.08)
+   assert.equal(shot.reachable,false)
+   assert.ok(shot.pitch<=-.08&&shot.power>.999)
+   const path=throwArc(origin,[0,speed*Math.sin(shot.pitch),speed*Math.cos(shot.pitch)],9.81,()=>floor,.005)
+   const d=path.at(-1)[2]
+   assert.ok(d<1.44&&d>.82)
+   assert.ok(aimAt(origin,[0,floor,d-.1],speed,9.81,-.08).reachable)
+   assert.equal(aimAt(origin,[0,2,1],speed,9.81,-.08).reachable,false)
+ }
+})
