@@ -9,7 +9,7 @@ mod rest_contact;
 pub use rest_contact::RestFit;
 #[path="walk_contact.rs"]
 mod walk_contact;
-pub use walk_contact::WalkFit;
+pub use walk_contact::{StairStride, WalkFit};
 #[path="arm_reach.rs"]
 mod arm_reach;
 #[path="throw.rs"]
@@ -487,8 +487,8 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
     ) {
         for &[hip, knee, ankle] in &self.legs {
             let [a, b, c] = [hip, knee, ankle].map(|i| self.joints[i].origin);
-            let (mut target, foot) = pose.foot_target(a.x, c);
-            target.y += pose.walk_fit.lift[usize::from(a.x > 0.)];
+            let (mut target, foot, _) = pose.foot_target(a.x, c);
+            target += pose.walk_fit.offsets[usize::from(a.x > 0.)];
             let upper = b - a;
             let lower = c - b;
             if upper.length_squared() < 1e-12
@@ -585,7 +585,7 @@ impl<const MAX_JOINTS: usize> Rig<MAX_JOINTS> {
             return;
         }
         let kick = action.filter(|a| a.strike.is_some());
-        if part == 2 && !self.legs.is_empty() && (weight > 0.0001 || crouch > 0. || kick.is_some() || walk_fit.lift != [0.; 2]) {
+        if part == 2 && !self.legs.is_empty() && (weight > 0.0001 || crouch > 0. || kick.is_some() || walk_fit.offsets != [Vec3::ZERO; 2]) {
             self.place_feet(pose, dip, palette);
             return;
         }
