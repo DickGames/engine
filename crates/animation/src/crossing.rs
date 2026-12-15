@@ -179,6 +179,85 @@ impl Pose {
         }
         pose
     }
+
+    /// Deliberate hands-free step down from a ledge. `lip` is in actor-local
+    /// metres relative to the interpolated root, with `lip.y = floor - root.y`
+    /// and `lip.z` signed positive before the edge. `drop` is the positive
+    /// vertical descent and `depth` is the forward landing distance from the lip.
+    pub fn step_down(phase: f32, lip: Vec3, drop: f32, depth: f32) -> Self {
+        if !lip.is_finite() || !phase.is_finite() || !drop.is_finite() || !depth.is_finite() {
+            return Self::default();
+        }
+        let t = phase.clamp(0., 1.);
+        let ease = |a: f32, b: f32| {
+            let u = ((t - a) / (b - a)).clamp(0., 1.);
+            u * u * (3. - 2. * u)
+        };
+        let pulse = |a: f32, b: f32, c: f32, d: f32| ease(a, b) * (1. - ease(c, d));
+        let drop = drop.max(0.);
+        let depth = depth.max(0.);
+        let high = (drop / 0.6).clamp(0., 1.);
+        let land_offset = (depth * 0.82).clamp(0.20, 0.42);
+
+        let arm_weight = (0.28 + 0.18 * high) * pulse(0.06, 0.26, 0.76, 0.96);
+        let mut pose = Self {
+            phase: if arm_weight > 0. {
+                ease(0.14, 0.88) * std::f32::consts::PI
+            } else {
+                0.
+            },
+            weight: arm_weight,
+            run: (0.16 + 0.14 * high) * pulse(0.18, 0.42, 0.68, 0.92),
+            crouch: (0.08 + 0.09 * high) * pulse(0.14, 0.34, 0.43, 0.61)
+                + (0.065 + 0.09 * high) * pulse(0.60, 0.72, 0.75, 0.96),
+            torso: [
+                (0.06 + 0.06 * high) * pulse(0.10, 0.34, 0.68, 0.94),
+                0.05 * pulse(0.06, 0.24, 0.44, 0.58) - 0.06 * pulse(0.54, 0.68, 0.80, 0.94),
+            ],
+            ..Self::default()
+        };
+
+        // Extend the leading (+X) shoe beyond the lip before lowering it to
+        // the landing plane, anchor it through weight absorption, then settle.
+        let lead_active = ease(0., 0.04);
+        let lead_fwd = ease(0.04, 0.32);
+        let lead_down = ease(0.26, 0.56);
+        let lead_clear = pulse(0.02, 0.14, 0.24, 0.38) * (0.045 + 0.02 * high);
+        let lead_settle = ease(0.78, 0.96);
+        let lead_pos = Vec3::new(
+            0.,
+            (lip.y - drop * lead_down + lead_clear) * lead_active,
+            (lip.z + land_offset) * lead_fwd,
+        )
+        .lerp(Vec3::ZERO, lead_settle);
+
+        // Keep the supporting (-X) foot planted back on the lip until the
+        // leading foot accepts weight, then lift it clear of the lip and land.
+        let trail_active = pulse(0., 0.04, 0.94, 1.);
+        let support_z = (lip.z - 0.09).min(0.);
+        let trail_fwd = ease(0.49, 0.79);
+        let trail_down = ease(0.59, 0.89);
+        let trail_clear = pulse(0.49, 0.56, 0.59, 0.72) * 0.024;
+        let trail_pos = Vec3::new(
+            -0.095 * high * pulse(0.39, 0.58, 0.69, 0.86),
+            (lip.y - drop * trail_down + trail_clear) * trail_active,
+            support_z * (1. - trail_fwd) * trail_active,
+        );
+
+        let desired_offsets = [trail_pos, lead_pos];
+        let desired_tilts = [
+            Quat::from_rotation_x((0.50 + 0.39 * high) * pulse(0.39, 0.58, 0.69, 0.90)),
+            Quat::from_rotation_x((0.16 + 0.10 * high) * pulse(0.20, 0.34, 0.46, 0.56)),
+        ];
+        // Cancel the gait foot_target contribution so place_feet lands on the
+        // exact procedural foot targets while part 1 keeps natural arm balance.
+        for (i, side) in [-1., 1.].into_iter().enumerate() {
+            let (base_offset, base_roll, _) = pose.foot_target(side, Vec3::ZERO);
+            pose.walk_fit.offsets[i] = desired_offsets[i] - base_offset;
+            pose.walk_fit.tilt[i] = desired_tilts[i] * base_roll.inverse();
+        }
+        pose
+    }
 }
 
 #[test]
@@ -265,6 +344,115 @@ fn step_onto_lifts_plants_anchors_and_is_hands_free() {
 
     let settle = Pose::step_onto(0.92, grip_at(0.92), rise, depth);
     assert!((root(0.92).y + foot(settle, 0).0.y - rise).abs() < 1e-4);
+}
+
+#[test]
+fn step_down_anchors_support_clears_lip_and_absorbs_landing() {
+    let smooth = |t: f32, a: f32, b: f32| {
+        let u = ((t - a) / (b - a)).clamp(0., 1.);
+        u * u * (3. - 2. * u)
+    };
+    let foot = |pose: Pose, side: usize| {
+        let sign = if side == 1 { 1. } else { -1. };
+        let (base, roll, _) = pose.foot_target(sign, Vec3::ZERO);
+        (
+            base + pose.walk_fit.offsets[side],
+            pose.walk_fit.tilt[side] * roll,
+        )
+    };
+
+    let cases = [
+        (0.24_f32, 0.36_f32, 0.06_f32, 0.06_f32),
+        (0.42, 0.40, 0.14, 0.14),
+        (0.60, 0.48, 0.18, 0.18),
+    ];
+    let mut absorb_crouch = Vec::new();
+
+    for (drop, depth, edge, reach) in cases {
+        let total = edge + depth;
+        let root = |t: f32| {
+            let z = reach * smooth(t, 0., 0.36) + (total - reach) * smooth(t, 0.19, 0.88);
+            let y = drop * (1. - smooth(t, 0.16, 0.68));
+            Vec3::new(0., y, z)
+        };
+        let lip_at = |t: f32| {
+            let r = root(t);
+            Vec3::new(0., drop - r.y, edge - r.z)
+        };
+
+        // Neutral endpoints and non-finite guards.
+        for t in [0., 1.] {
+            assert!(Pose::step_down(t, lip_at(t), drop, depth) == Pose::default());
+            assert!(Pose::step_down(t, Vec3::new(0., drop, 0.24), drop, depth) == Pose::default());
+        }
+        assert!(Pose::step_down(f32::NAN, lip_at(0.5), drop, depth) == Pose::default());
+        assert!(Pose::step_down(0.5, Vec3::splat(f32::INFINITY), drop, depth) == Pose::default());
+        assert!(Pose::step_down(0.5, lip_at(0.5), f32::NAN, depth) == Pose::default());
+        assert!(Pose::step_down(0.5, lip_at(0.5), drop, f32::INFINITY) == Pose::default());
+
+        // Hands-free, unbraced, and neither foot passes through the lip.
+        for i in 0..=100 {
+            let t = i as f32 / 100.;
+            let p = Pose::step_down(t, lip_at(t), drop, depth);
+            assert!(p.reach.is_none() && p.second_reach.is_none());
+            assert!(!p.walk_fit.braced);
+            let r = root(t);
+            for side in [0, 1] {
+                let world = r + foot(p, side).0;
+                if world.z <= edge + 1e-4 {
+                    assert!(
+                        world.y >= drop - 1e-4,
+                        "foot {side} clipped lip at t={t} drop={drop}: world={world:?} edge={edge}"
+                    );
+                }
+            }
+        }
+
+        // Supporting (-X) foot stays planted back on the lip until weight transfer.
+        for t in [0.16, 0.26, 0.38, 0.48, 0.49] {
+            let p = Pose::step_down(t, lip_at(t), drop, depth);
+            let world_trail = root(t) + foot(p, 0).0;
+            assert!((world_trail.y - drop).abs() < 1e-4);
+            assert!(world_trail.z <= edge - 0.05);
+        }
+
+        // Leading (+X) foot extends beyond the edge before dropping below the lip.
+        let ext_t = 0.24;
+        let ext = Pose::step_down(ext_t, lip_at(ext_t), drop, depth);
+        let world_lead_ext = root(ext_t) + foot(ext, 1).0;
+        assert!(world_lead_ext.z > edge + 0.05);
+        assert!(world_lead_ext.y >= drop);
+
+        // Leading foot lands flush on the lower plane by 0.56 and stays world-anchored.
+        let land_pose = Pose::step_down(0.56, lip_at(0.56), drop, depth);
+        let (lead_land, lead_tilt) = foot(land_pose, 1);
+        let anchored_world = root(0.56) + lead_land;
+        assert!(anchored_world.y.abs() < 1e-5);
+        assert!(anchored_world.z > edge + 0.15);
+        assert!(lead_tilt.angle_between(Quat::IDENTITY) < 1e-5);
+        for t in [0.60, 0.68, 0.76] {
+            let p = Pose::step_down(t, lip_at(t), drop, depth);
+            let world_lead = root(t) + foot(p, 1).0;
+            assert!(world_lead.distance(anchored_world) < 1e-5);
+        }
+
+        // Weight absorption, subtle torso lean, arm balance, and trailing clearance.
+        let absorb = Pose::step_down(0.68, lip_at(0.68), drop, depth);
+        assert!(absorb.crouch > 0.065 && absorb.crouch < 0.45);
+        assert!(absorb.torso[0] > 0.02 && absorb.torso[0] < 0.2);
+        assert!(absorb.weight > 0.1);
+        absorb_crouch.push(absorb.crouch);
+
+        let swing = Pose::step_down(0.58, lip_at(0.58), drop, depth);
+        let world_trail_clear = root(0.58) + foot(swing, 0).0;
+        assert!(world_trail_clear.y > drop + 0.01);
+
+        let settle = Pose::step_down(0.92, lip_at(0.92), drop, depth);
+        let world_trail_settle = root(0.92) + foot(settle, 0).0;
+        assert!(world_trail_settle.y.abs() < 1e-4);
+    }
+
+    assert!(absorb_crouch[2] > absorb_crouch[0]);
 }
 
 #[test]

@@ -11,8 +11,10 @@ pub struct Crossing {
     pub top: f32,
     pub reach: f32,
     /// Top thickness along the approach (metres), independent of inset landing.
+    /// For [`Self::descending`], horizontal distance beyond the lip.
     pub depth: f32,
     pub from_water: bool,
+    running: bool,
     tick: u8,
 }
 
@@ -117,6 +119,7 @@ impl TraversalPlanner {
             reach,
             depth,
             from_water: false,
+            running: false,
             tick: 0,
         })
     }
@@ -195,6 +198,7 @@ impl TraversalPlanner {
                 reach,
                 depth,
                 from_water: true,
+                running: false,
                 tick: 0,
             });
         }
@@ -212,11 +216,54 @@ impl Crossing {
             reach: ledge.distance,
             depth: 0.36,
             from_water: false,
+            running: false,
             tick: 0,
         }
     }
+    /// Hands-free step down off a lip. `depth` stores horizontal distance
+    /// beyond the edge.
+    pub fn descending(
+        start: [f32; 3],
+        direction: [f32; 2],
+        reach: f32,
+        landing: [f32; 3],
+        running: bool,
+    ) -> Option<Self> {
+        let [dx, dz] = direction;
+        let ox = landing[0] - start[0];
+        let oz = landing[2] - start[2];
+        let along = ox * dx + oz * dz;
+        let horiz = ox.hypot(oz);
+        let drop = start[1] - landing[1];
+        let beyond = horiz - reach;
+        if !super::finite3(start)
+            || !super::finite3(landing)
+            || !dx.is_finite()
+            || !dz.is_finite()
+            || !reach.is_finite()
+            || !(0.999..=1.001).contains(&dx.hypot(dz))
+            || !(0. ..=0.21).contains(&reach)
+            || !(drop > 0. && drop <= 0.601)
+            || along <= 0.
+            || (ox - dx * along).hypot(oz - dz * along) > 1e-3
+            || !(0.28..=0.55).contains(&beyond)
+        {
+            return None;
+        }
+        Some(Self {
+            start,
+            landing,
+            direction,
+            top: start[1],
+            reach,
+            depth: beyond,
+            from_water: false,
+            running,
+            tick: 0,
+        })
+    }
     pub fn vault(&self) -> bool {
-        !self.from_water && self.landing[1] < self.top - 0.10
+        !self.from_water && !self.is_step_down() && self.landing[1] < self.top - 0.10
     }
     /// Dry non-vault onto a wide solid tread: hands-free high step.
     pub fn step_up_geometry(rise: f32, depth: f32, vault: bool, wet: bool) -> bool {
@@ -230,8 +277,20 @@ impl Crossing {
             self.from_water,
         )
     }
+    /// Dry hands-free descent: lip at start height, landing strictly below.
+    pub fn is_step_down(&self) -> bool {
+        !self.from_water && self.top == self.start[1] && self.landing[1] < self.start[1]
+    }
     /// Durations at 60 Hz. A swimmer cannot push off with the feet.
     pub fn ticks(&self) -> u8 {
+        if self.is_step_down() {
+            let drop = self.start[1] - self.landing[1];
+            return if self.running {
+                (13. + 13.3 * drop).round().clamp(13., 21.) as u8
+            } else {
+                (20. + 23.3 * drop).round().clamp(20., 34.) as u8
+            };
+        }
         let rise = self.top - self.start[1];
         if self.is_step_up() {
             return (38. + 14. * rise).round().clamp(38., 48.) as u8;
@@ -249,6 +308,25 @@ impl Crossing {
     }
     /// Shared cue for local and remote procedural animation.
     pub fn cue(&self) -> [f32; 9] {
+        if self.is_step_down() {
+            let [dx, dz] = self.direction;
+            let lip = [
+                self.start[0] + dx * self.reach,
+                self.top,
+                self.start[2] + dz * self.reach,
+            ];
+            return [
+                self.phase(),
+                lip[0],
+                lip[1],
+                lip[2],
+                0.,
+                self.landing[1] - self.start[1],
+                self.depth,
+                self.ticks() as f32,
+                0.,
+            ];
+        }
         let [x, y, z] = self.grip();
         [
             self.phase(),
@@ -283,6 +361,15 @@ impl Crossing {
         let [x, y, z] = self.start;
         let [a, h, b] = self.landing;
         let distance = (a - x).hypot(b - z);
+        if self.is_step_down() {
+            let travel = self.reach * ease(0., 0.36) + (distance - self.reach) * ease(0.19, 0.88);
+            let height = y + (h - y) * ease(0.16, 0.68);
+            return [
+                x + self.direction[0] * travel,
+                height,
+                z + self.direction[1] * travel,
+            ];
+        }
         if self.is_step_up() {
             let brace = (self.reach - 0.22).max(0.).min(distance);
             let travel = brace * ease(0., 0.24) + (distance - brace) * ease(0.28, 0.94);
@@ -452,6 +539,76 @@ mod tests {
         assert!(m.crossing.is_none());
         assert_eq!(m.flight.offset, 0.);
         assert_eq!(m.floor, 0.45);
+        assert_eq!(m.position, [path.landing[0], path.landing[2]]);
+    }
+    fn down(reach: f32, beyond: f32, drop: f32, running: bool) -> Option<Crossing> {
+        Crossing::descending(
+            [0., 1., 0.],
+            [1., 0.],
+            reach,
+            [reach + beyond, 1. - drop, 0.],
+            running,
+        )
+    }
+    #[test]
+    fn descending_rejects_malformed_inputs() {
+        assert!(down(0.1, 0.37, 0.4, false).is_some());
+        assert!(Crossing::descending([0.; 3], [1., 0.], 0.1, [0.47, -0.4, 0.], false).is_some());
+        assert!(down(0.22, 0.37, 0.4, false).is_none());
+        assert!(down(0.1, 0.37, 0., false).is_none());
+        assert!(down(0.1, 0.37, 0.602, false).is_none());
+        assert!(down(0.1, 0.27, 0.4, false).is_none());
+        assert!(down(0.1, 0.56, 0.4, false).is_none());
+        assert!(Crossing::descending([0.; 3], [2., 0.], 0.1, [0.47, -0.4, 0.], false).is_none());
+        assert!(Crossing::descending([0.; 3], [1., 0.], 0.1, [0.47, -0.4, 0.2], false).is_none());
+        assert!(
+            Crossing::descending([f32::NAN; 3], [1., 0.], 0.1, [0.47, -0.4, 0.], false).is_none()
+        );
+    }
+    #[test]
+    fn descending_sample_ends_monotone_and_excludes_vault_step_up() {
+        let walk = down(0.1, 0.37, 0.45, false).unwrap();
+        let run = down(0.1, 0.47, 0.45, true).unwrap();
+        assert!(walk.is_step_down() && run.is_step_down());
+        assert!(!walk.vault() && !run.vault());
+        assert!(!walk.is_step_up() && !run.is_step_up());
+        assert!(walk.depth > 0. && run.depth > 0.);
+        assert!((20..=34).contains(&walk.ticks()));
+        assert!((13..=21).contains(&run.ticks()));
+        assert_eq!(walk.sample(0.), walk.start);
+        let end = walk.sample(1.);
+        assert!((end[0] - walk.landing[0]).abs() < 0.001);
+        assert!((end[1] - walk.landing[1]).abs() < 0.001);
+        assert!((end[2] - walk.landing[2]).abs() < 0.001);
+        let cue = walk.cue();
+        assert_eq!(cue[4], 0.);
+        assert!(cue[5] < 0.);
+        assert!((cue[6] - walk.depth).abs() < 1e-6);
+        let mut prev = walk.sample(0.);
+        for i in 1..=20 {
+            let p = walk.sample(i as f32 / 20.);
+            assert!(p[0] + 1e-5 >= prev[0]);
+            assert!(p[1] <= prev[1] + 1e-5);
+            prev = p;
+        }
+    }
+    #[test]
+    fn descending_advance_replays_from_a_checkpoint() {
+        let path = down(0.12, 0.37, 0.5, false).unwrap();
+        let mut m = MotorState::grounded([0., 0.], 1.);
+        path.advance(&mut m);
+        for _ in 1..8 {
+            m.crossing.unwrap().advance(&mut m);
+        }
+        let mut replay = m;
+        for _ in 8..path.ticks() {
+            m.crossing.unwrap().advance(&mut m);
+            replay.crossing.unwrap().advance(&mut replay);
+            assert_eq!(m, replay);
+        }
+        assert!(m.crossing.is_none());
+        assert_eq!(m.flight.offset, 0.);
+        assert_eq!(m.floor, path.landing[1]);
         assert_eq!(m.position, [path.landing[0], path.landing[2]]);
     }
 }

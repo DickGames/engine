@@ -4,6 +4,7 @@ mod assist;
 pub use assist::VaultAssist;
 mod crossing;
 pub use crossing::Crossing;
+mod descent;
 mod ledge;
 pub use ledge::Ledge;
 
