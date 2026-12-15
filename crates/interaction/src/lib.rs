@@ -3,3 +3,4 @@ use engine_animation::animation;
 #[cfg(feature="queries")]
 pub mod interaction;
 pub mod seating;
+pub mod catalog;
