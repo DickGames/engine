@@ -12,6 +12,23 @@ pub struct WalkFit {
 }
 
 impl Pose {
+    /// Remove the common part of both boot corrections and return the
+    /// corresponding visual body rise. Keep a full stride independent of
+    /// vertical foot recovery, and leave world-space hand targets anchored.
+    pub fn take_stance_lift(&mut self) -> f32 {
+        if self.reach.is_some()
+            || self.second_reach.is_some()
+            || self.seated
+            || self.seat_weight > 0.
+        {
+            return 0.;
+        }
+        let [a, b] = self.walk_fit.lift;
+        let rise = a.min(b).max(0.) * (1. - self.weight.clamp(0., 1.));
+        self.walk_fit.lift = [a - rise, b - rise];
+        rise
+    }
+
     pub(super) fn foot_target(self, side: f32, ankle: Vec3) -> (Vec3, Quat) {
         let (sin, cos) = self.stride_yaw.sin_cos();
         let cycle =
@@ -117,4 +134,17 @@ fn correction_only_affects_the_contacting_boot() {
     let mut bones = [Transform::zeroed(); 3];
     rig.sample_part(2, pose, &mut bones);
     assert!((bones[2].shift[1] - 0.11).abs() < 1e-5);
+}
+
+#[test]
+fn shared_support_does_not_make_the_character_squat() {
+    let mut pose = Pose::default();
+    pose.walk_fit.lift = [0.09, 0.09];
+    assert_eq!(pose.take_stance_lift(), 0.09);
+    assert_eq!(pose.walk_fit.lift, [0., 0.]);
+    pose.walk_fit.lift = [0.09, 0.];
+    assert_eq!(pose.take_stance_lift(), 0.);
+    pose.weight = 1.;
+    pose.walk_fit.lift = [0.09, 0.09];
+    assert_eq!(pose.take_stance_lift(), 0.);
 }
