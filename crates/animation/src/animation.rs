@@ -9,6 +9,9 @@ mod rest_contact;
 pub use rest_contact::RestFit;
 #[path="walk_contact.rs"]
 mod walk_contact;
+#[path="step_up.rs"]
+mod step_up;
+pub use step_up::StepUp;
 #[path="crossing.rs"]
 mod crossing;
 pub use walk_contact::WalkFit;
