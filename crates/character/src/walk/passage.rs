@@ -129,6 +129,7 @@ impl PassageQueue {
                 .total_cmp(&((c.depth - a.depth) * t.sign))
                 .then(b.id.cmp(&c.id))
         });
+        let mut clearing_landing = false;
         for b in blockers {
             if (Occupant { lateral: lane, ..a }).apart(b) && !self.lanes.contains_key(&b.id) {
                 continue;
@@ -157,6 +158,12 @@ impl PassageQueue {
                     || other < lo + b.left
                     || other > hi - b.right
                     || (other - b.lateral).abs() > 0.35
+                    // Leave the same row before stepping into a third body.
+                    || agents.iter().any(|c| {
+                        c.id != b.id && c.id != a.id
+                            && (c.depth - b.depth).abs() < b.length + c.length
+                            && !(Occupant { lateral: other, ..b }).apart(*c)
+                    })
                     || self
                         .lanes
                         .get(&a.id)
@@ -184,6 +191,9 @@ impl PassageQueue {
             } else {
                 // Two loads cannot fit abreast. Back out on the approach
                 // side to a landing before attempting to move laterally.
+                // Keep the requester back until the landing is clear. Otherwise
+                // they follow the retreat, pinning the other player sideways.
+                clearing_landing = true;
                 let landing = t.sign * (b.length + 0.63);
                 if b.depth * t.sign < landing * t.sign - 0.02 {
                     orders.push((
@@ -198,14 +208,17 @@ impl PassageQueue {
                     orders.push((
                         b.id,
                         Order::GiveWay {
-                            lane: lateral * (a.left.max(a.right) + b.left.max(b.right) + 0.06),
+                            lane: lane
+                                + lateral * (a.left.max(a.right) + b.left.max(b.right) + 0.06),
                             depth: b.depth,
                         },
                     ));
                 }
             }
         }
-        if self.lanes.contains_key(&a.id) {
+        if clearing_landing {
+            orders.push((a.id, Order::Wait));
+        } else if self.lanes.contains_key(&a.id) {
             orders.push((a.id, Order::Cross { lane }));
         }
         orders
@@ -290,12 +303,33 @@ mod tests {
         assert!(q.plan(10, 36, [-0.55, 0.65], &row).is_empty());
         row[1].id = 3;
         let plan = q.plan(46, 36, [-0.55, 0.65], &row);
-        assert!(plan
-            .iter()
-            .any(|(id, o)| *id == 3 && matches!(o,Order::GiveWay{lane,..} if lane.abs()<=0.35)));
+        assert!(
+            plan.iter()
+                .any(|(id, o)| *id == 3 && matches!(o,Order::GiveWay{lane,..} if lane.abs()<=0.35))
+        );
         row[0].approach = 0.;
         assert!(q.plan(47, 36, [-0.55, 0.65], &row).is_empty());
         assert!(q.owner().is_none());
+    }
+    #[test]
+    fn do_not_follow_a_retreating_blocker_onto_the_landing() {
+        let mut q = PassageQueue::default();
+        let mut row = [user(1, 0.43, -1.), user(2, 0., 0.), user(3, 0., 0.)];
+        row[1].lateral = -0.26;
+        row[2].lateral = 0.26;
+        q.plan(0, 36, [-0.57, 0.65], &row);
+        let plan = q.plan(36, 36, [-0.57, 0.65], &row);
+        assert!(plan.contains(&(1, Order::Wait)));
+        assert!(
+            plan.iter()
+                .any(|&(id, o)| id == 3 && matches!(o,Order::GiveWay{depth,..} if depth < -0.6))
+        );
+        row[2].depth = -0.87;
+        let plan = q.plan(76, 36, [-0.57, 0.65], &row);
+        assert!(
+            plan.iter()
+                .any(|&(id, o)| id == 1 && matches!(o, Order::Cross { .. }))
+        );
     }
     #[test]
     fn exit_wins_then_entry() {
