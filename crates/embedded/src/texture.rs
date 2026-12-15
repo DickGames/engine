@@ -98,3 +98,17 @@ mod tests {
         );
     }
 }
+
+/// Procedural flow, refraction, impact rings and caustics for custom water passes.
+/// Prepend once to the host shader. No bindings, scene uniforms or textures required.
+pub const WATER_FX_WGSL: &str = include_str!("water_fx.wgsl");
+
+#[cfg(all(test, feature = "gpu"))]
+#[test]
+fn water_fx_validates() {
+    use wgpu::naga::{front::wgsl, valid::*};
+    let module = wgsl::parse_str(WATER_FX_WGSL).unwrap();
+    Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .unwrap();
+}
