@@ -218,9 +218,24 @@ impl Crossing {
     pub fn vault(&self) -> bool {
         !self.from_water && self.landing[1] < self.top - 0.10
     }
+    /// Dry non-vault onto a wide solid tread: hands-free high step.
+    pub fn step_up_geometry(rise: f32, depth: f32, vault: bool, wet: bool) -> bool {
+        !wet && !vault && depth >= 0.50 && rise > 0. && rise <= 0.60 + 0.001
+    }
+    pub fn is_step_up(&self) -> bool {
+        Self::step_up_geometry(
+            self.top - self.start[1],
+            self.depth,
+            self.vault(),
+            self.from_water,
+        )
+    }
     /// Durations at 60 Hz. A swimmer cannot push off with the feet.
     pub fn ticks(&self) -> u8 {
         let rise = self.top - self.start[1];
+        if self.is_step_up() {
+            return (38. + 14. * rise).round().clamp(38., 48.) as u8;
+        }
         let base = if self.vault() {
             31.
         } else if self.from_water {
@@ -267,6 +282,17 @@ impl Crossing {
         };
         let [x, y, z] = self.start;
         let [a, h, b] = self.landing;
+        let distance = (a - x).hypot(b - z);
+        if self.is_step_up() {
+            let brace = (self.reach - 0.22).max(0.).min(distance);
+            let travel = brace * ease(0., 0.24) + (distance - brace) * ease(0.28, 0.94);
+            let height = y + (h - y) * ease(0.32, 0.79);
+            return [
+                x + self.direction[0] * travel,
+                height,
+                z + self.direction[1] * travel,
+            ];
+        }
         let vault = self.vault();
         let rise = self.top - y;
         let thick = (self.depth / 0.5).clamp(0., 1.);
@@ -285,7 +311,6 @@ impl Crossing {
         } else {
             0.73 + 0.04 * thick
         };
-        let distance = (a - x).hypot(b - z);
         let brace = (self.reach - 0.29).max(0.).min(distance);
         let travel = brace * ease(0., 0.22) + (distance - brace) * ease(pull - 0.105, 0.935);
         let peak = self.top - if vault { 0.12 - 0.055 * thick } else { -0.035 };
@@ -385,6 +410,49 @@ mod tests {
         ] {
             assert!(route(width, h, room, landing).is_none())
         }
+    }
+    #[test]
+    fn step_up_geometry_excludes_vault_wet_thin_and_out_of_rise() {
+        assert!(Crossing::step_up_geometry(0.45, 0.50, false, false));
+        assert!(Crossing::step_up_geometry(0.601, 0.50, false, false));
+        assert!(!Crossing::step_up_geometry(0.602, 0.50, false, false));
+        assert!(!Crossing::step_up_geometry(0., 0.50, false, false));
+        assert!(!Crossing::step_up_geometry(0.45, 0.49, false, false));
+        assert!(!Crossing::step_up_geometry(0.45, 0.50, true, false));
+        assert!(!Crossing::step_up_geometry(0.45, 0.50, false, true));
+        let high = route(1.4, 1.14, 4., true).unwrap();
+        let vault = route(0.24, 0.88, 4., true).unwrap();
+        assert!(!high.is_step_up());
+        assert!(!vault.is_step_up());
+        assert!((36..=105).contains(&high.ticks()));
+        assert!(high.ticks() > 48);
+    }
+    #[test]
+    fn step_up_timing_sample_ends_and_phase_replay() {
+        let path = route(1.4, 0.45, 4., true).unwrap();
+        assert!(path.is_step_up());
+        assert!(!path.vault());
+        assert!((38..=48).contains(&path.ticks()));
+        assert_eq!(path.sample(0.), path.start);
+        let end = path.sample(1.);
+        assert!((end[0] - path.landing[0]).abs() < 0.001);
+        assert!((end[1] - path.landing[1]).abs() < 0.001);
+        assert!((end[2] - path.landing[2]).abs() < 0.001);
+        let mut m = MotorState::grounded([0., 0.], 0.);
+        path.advance(&mut m);
+        for _ in 1..12 {
+            m.crossing.unwrap().advance(&mut m);
+        }
+        let mut replay = m;
+        for _ in 12..path.ticks() {
+            m.crossing.unwrap().advance(&mut m);
+            replay.crossing.unwrap().advance(&mut replay);
+            assert_eq!(m, replay);
+        }
+        assert!(m.crossing.is_none());
+        assert_eq!(m.flight.offset, 0.);
+        assert_eq!(m.floor, 0.45);
+        assert_eq!(m.position, [path.landing[0], path.landing[2]]);
     }
 }
 

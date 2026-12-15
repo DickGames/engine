@@ -102,6 +102,169 @@ impl Pose {
         ];
         pose
     }
+
+    /// Deliberate hands-free high step onto a wide solid. `grip` is in local
+    /// metres relative to the interpolated actor root, with `grip.y = top - root.y`
+    /// and `grip.z = edge_distance + (depth * 0.34).min(0.095)`.
+    pub fn step_onto(phase: f32, grip: Vec3, rise: f32, depth: f32) -> Self {
+        if !grip.is_finite() || !phase.is_finite() || !rise.is_finite() || !depth.is_finite() {
+            return Self::default();
+        }
+        let t = phase.clamp(0., 1.);
+        let ease = |a: f32, b: f32| {
+            let u = ((t - a) / (b - a)).clamp(0., 1.);
+            u * u * (3. - 2. * u)
+        };
+        let pulse = |a: f32, b: f32, c: f32, d: f32| ease(a, b) * (1. - ease(c, d));
+        let rise = rise.max(0.);
+        let depth = depth.max(0.);
+        let high = (rise / 0.7).clamp(0., 1.);
+        let inset = (depth * 0.34).min(0.095);
+        let edge_z = grip.z - inset;
+        let plant_inset = (depth * 0.42).min(0.14);
+
+        let arm_weight = (0.36 + 0.18 * high) * pulse(0.04, 0.24, 0.74, 0.96);
+        let mut pose = Self {
+            phase: if arm_weight > 0. {
+                ease(0.16, 0.86) * std::f32::consts::PI
+            } else {
+                0.
+            },
+            weight: arm_weight,
+            run: 0.22 * pulse(0.14, 0.36, 0.68, 0.92),
+            crouch: (0.08 + 0.06 * high) * pulse(0.02, 0.16, 0.24, 0.42)
+                + (0.14 + 0.10 * high) * pulse(0.24, 0.46, 0.66, 0.90)
+                + 0.05 * pulse(0.76, 0.88, 0.90, 1.),
+            torso: [
+                (0.16 + 0.12 * high) * pulse(0.08, 0.34, 0.64, 0.92),
+                0.06 * pulse(0.03, 0.16, 0.26, 0.40) - 0.08 * pulse(0.32, 0.50, 0.72, 0.94),
+            ],
+            ..Self::default()
+        };
+
+        // Lift the leading (+X) shoe above the lip before advancing over it,
+        // plant inside the lip by 0.32, and hold it world-anchored through the rise.
+        let plant = Vec3::new(0., grip.y, edge_z + plant_inset);
+        let lead_up = ease(0.02, 0.21);
+        let lead_fwd = ease(0.12, 0.30);
+        let lead_clear = pulse(0.05, 0.19, 0.22, 0.32) * (0.065 + 0.03 * high);
+        let lead_settle = ease(0.78, 0.98);
+        let lead_pos = Vec3::new(0., plant.y * lead_up + lead_clear, plant.z * lead_fwd)
+            .lerp(Vec3::ZERO, lead_settle);
+
+        // Keep the trailing (-X) foot grounded until the lead foot plants,
+        // then lift it behind the edge to clear the lip and settle on top.
+        let floor_y = grip.y - rise;
+        let trail_active = pulse(0., 0.04, 0.94, 1.);
+        let trail_up = ease(0.35, 0.68);
+        let trail_arc = pulse(0.35, 0.56, 0.68, 0.90) * (0.085 + 0.04 * high);
+        let trail_back = -(0.14 + 0.04 * high) * pulse(0.20, 0.42, 0.58, 0.88);
+        let trail_pos = Vec3::new(
+            0.,
+            (floor_y + rise * trail_up + trail_arc) * trail_active,
+            trail_back,
+        );
+
+        let desired_offsets = [trail_pos, lead_pos];
+        let desired_tilts = [
+            Quat::from_rotation_x(0.36 * pulse(0.34, 0.48, 0.68, 0.90)),
+            Quat::from_rotation_x(0.22 * pulse(0.03, 0.16, 0.22, 0.32)),
+        ];
+        // Cancel the gait foot_target contribution so place_feet lands on the
+        // exact procedural foot targets while part 1 keeps natural arm swing.
+        for (i, side) in [-1., 1.].into_iter().enumerate() {
+            let (base_offset, base_roll, _) = pose.foot_target(side, Vec3::ZERO);
+            pose.walk_fit.offsets[i] = desired_offsets[i] - base_offset;
+            pose.walk_fit.tilt[i] = desired_tilts[i] * base_roll.inverse();
+        }
+        pose
+    }
+}
+
+#[test]
+fn step_onto_lifts_plants_anchors_and_is_hands_free() {
+    let rise = 0.55;
+    let depth: f32 = 0.60;
+    let edge = 0.34;
+    let inset = (depth * 0.34).min(0.095);
+    let smooth = |t: f32, a: f32, b: f32| {
+        let u = ((t - a) / (b - a)).clamp(0., 1.);
+        u * u * (3. - 2. * u)
+    };
+    let root = |t: f32| {
+        let z = if t <= 0.24 {
+            (edge - 0.22) * smooth(t, 0., 0.24)
+        } else {
+            (edge - 0.22) + (0.22 + 0.26) * smooth(t, 0.28, 0.94)
+        };
+        let y = rise * smooth(t, 0.32, 0.79);
+        Vec3::new(0., y, z)
+    };
+    let grip_at = |t: f32| {
+        let r = root(t);
+        Vec3::new(0., rise - r.y, (edge - r.z) + inset)
+    };
+    let foot = |pose: Pose, side: usize| {
+        let sign = if side == 1 { 1. } else { -1. };
+        let (base, roll, _) = pose.foot_target(sign, Vec3::ZERO);
+        (
+            base + pose.walk_fit.offsets[side],
+            pose.walk_fit.tilt[side] * roll,
+        )
+    };
+
+    // Neutral endpoints and non-finite guards.
+    for t in [0., 1.] {
+        assert!(Pose::step_onto(t, grip_at(t), rise, depth) == Pose::default());
+        assert!(Pose::step_onto(t, Vec3::new(0., rise, 0.36), rise, depth) == Pose::default());
+    }
+    assert!(Pose::step_onto(f32::NAN, grip_at(0.5), rise, depth) == Pose::default());
+    assert!(Pose::step_onto(0.5, Vec3::splat(f32::INFINITY), rise, depth) == Pose::default());
+
+    // Hands-free and unbraced across the full motion.
+    for t in [0., 0.15, 0.21, 0.32, 0.45, 0.68, 0.92, 1.] {
+        let p = Pose::step_onto(t, grip_at(t), rise, depth);
+        assert!(p.reach.is_none() && p.second_reach.is_none());
+        assert!(!p.walk_fit.braced);
+    }
+
+    // Leading (+X) foot lifts above the top before crossing the edge; trailing foot stays grounded.
+    let lift_t = 0.21;
+    let lift = Pose::step_onto(lift_t, grip_at(lift_t), rise, depth);
+    let (lead_lift, _) = foot(lift, 1);
+    let (trail_lift, _) = foot(lift, 0);
+    assert!(lead_lift.y > grip_at(lift_t).y);
+    assert!(lead_lift.z < edge - root(lift_t).z);
+    assert!(trail_lift.y.abs() < 1e-4);
+
+    // Leading foot plants flush inside the lip by 0.32 and stays world-anchored through transfer.
+    let plant_pose = Pose::step_onto(0.32, grip_at(0.32), rise, depth);
+    let (lead_plant, lead_tilt) = foot(plant_pose, 1);
+    let (trail_ground, _) = foot(plant_pose, 0);
+    assert!((lead_plant.y - grip_at(0.32).y).abs() < 1e-5);
+    assert!(lead_plant.z > edge - root(0.32).z + 0.05);
+    assert!(lead_tilt.angle_between(Quat::IDENTITY) < 1e-5);
+    assert!(trail_ground.y.abs() < 1e-4);
+
+    let anchored_world = root(0.32) + lead_plant;
+    for t in [0.45, 0.58, 0.68, 0.76] {
+        let p = Pose::step_onto(t, grip_at(t), rise, depth);
+        let (lead, _) = foot(p, 1);
+        assert!((root(t) + lead).distance(anchored_world) < 1e-5);
+    }
+
+    // Trailing foot lifts before weight shift finishes, clears the lip, and settles on top.
+    let mid = Pose::step_onto(0.45, grip_at(0.45), rise, depth);
+    assert!(root(0.45).y + foot(mid, 0).0.y > 0.05);
+    assert!(mid.crouch > 0.05 && mid.crouch < 0.4);
+    assert!(mid.torso[0] > 0.05);
+    assert!(mid.weight > 0.1);
+
+    let clear = Pose::step_onto(0.68, grip_at(0.68), rise, depth);
+    assert!(root(0.68).y + foot(clear, 0).0.y > rise + 0.04);
+
+    let settle = Pose::step_onto(0.92, grip_at(0.92), rise, depth);
+    assert!((root(0.92).y + foot(settle, 0).0.y - rise).abs() < 1e-4);
 }
 
 #[test]
