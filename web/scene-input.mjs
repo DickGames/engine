@@ -243,6 +243,51 @@ export function vehicleSteering({view, bearing, orbit, thrust, turn, follow, max
   return {delta, target: Math.atan2(Math.sin(view + delta), Math.cos(view + delta))}
 }
 
+// Keep the last requested heading independent of the view. On release only
+// measured body rotation can move the view, including late network samples.
+export function createVehicleFollow({
+  settleEpsilon = 1e-5, followTimeout = 4, discontinuity = Math.PI * .45, damping = 10
+} = {}) {
+  let coast
+  const reset = () => { coast = undefined }
+  function step(input) {
+    const {view, bearing, orbit, thrust, turn, follow, dt} = input
+    const assisted = follow && thrust !== 0 && Number.isFinite(thrust)
+    if (!(dt > 0 && dt <= .25) || !Number.isFinite(view) || !Number.isFinite(bearing) ||
+        !Number.isFinite(orbit) || !Number.isFinite(thrust) || turn !== 0 ||
+        (thrust !== 0 && !assisted)) {
+      reset()
+      return {delta: Number.isFinite(orbit) ? orbit : 0, target: null}
+    }
+    if (orbit || !coast || (assisted && Math.sign(thrust) !== coast.sign)) {
+      const result = vehicleSteering(input)
+      reset()
+      if (orbit && result.target != null) {
+        coast = {heading: result.target, bearing, sign: Math.sign(thrust), elapsed: 0}
+      }
+      return result
+    }
+    const gap = bearing - coast.bearing
+    if (Math.abs(Math.atan2(Math.sin(gap), Math.cos(gap))) > discontinuity) {
+      reset()
+      return {delta: 0, target: null}
+    }
+    coast.bearing = bearing
+    // Freeze the actual offset at release. A stationary frame between two
+    // snapshots must not end follow. Only stop tracking after the time limit.
+    coast.offset ??= view - bearing
+    if (!assisted) coast.sign = 0
+    const target = assisted ? coast.heading : null
+    if (coast.elapsed >= followTimeout) return {delta: 0, target}
+    coast.elapsed += dt
+    const error = bearing + coast.offset - view
+    const raw = Math.atan2(Math.sin(error), Math.cos(error))
+    const delta = Math.abs(raw) < settleEpsilon ? 0 : raw * (1 - Math.exp(-damping * dt))
+    return {delta, target}
+  }
+  return {step, reset}
+}
+
 // Persist only declared settings and preserve defaults when storage is unavailable.
 export function readInputSettings(key, defaults, min, max) {
   const values = {...defaults}

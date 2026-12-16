@@ -1,6 +1,7 @@
 //! Ground-plane vehicle movement. Hosts supply fixed ticks, clearances and
 //! authority. Local +Z is forward and positive yaw turns toward +X.
 pub use crate::crew::Crew;
+pub mod clearance;
 pub mod rowing;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {

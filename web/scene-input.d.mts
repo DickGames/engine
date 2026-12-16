@@ -17,6 +17,26 @@ export function vehicleSteering(options: {
   maxLead: number;
 }): {delta: number; target: number | null};
 
+/** Assisted orbit with damped coast after release. Bearing is render-only; never derived from camera delta. */
+export function createVehicleFollow(options?: {
+  settleEpsilon?: number;
+  followTimeout?: number;
+  discontinuity?: number;
+  damping?: number;
+}): {
+  step(options: {
+    view: number;
+    bearing: number | null;
+    orbit: number;
+    thrust: number;
+    turn: number;
+    follow: boolean;
+    maxLead: number;
+    dt: number;
+  }): {delta: number; target: number | null};
+  reset(): void;
+};
+
 interface Binding {
   reset(): void;
   dispose(): void;

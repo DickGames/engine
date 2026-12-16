@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bindSceneInput,bindSceneKeys,bindStick,steeringOrbitDelta,vehicleSteering} from './scene-input.mjs'
+import {bindSceneInput,bindSceneKeys,bindStick,createVehicleFollow,steeringOrbitDelta,vehicleSteering} from './scene-input.mjs'
+
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
+const baseFollow = {bearing: 0, turn: 0, follow: true, maxLead: .5, dt: 1 / 60}
 
 function surface() {
   const view = new EventTarget(), doc = new EventTarget(), canvas = new EventTarget()
@@ -173,4 +176,96 @@ test('vehicle steering follows wrap, stalled hold, release and free-orbit cases'
     assert.deepEqual(vehicleSteering({...base, ...override}), {delta: .15, target: null})
   }
   assert.deepEqual(vehicleSteering({...base, orbit: NaN, thrust: 0}), {delta: 0, target: null})
+})
+
+test('vehicle follow delegates assisted orbit then coasts forward bearing', () => {
+  const follow = createVehicleFollow({damping: 12})
+  let view = 0, bearing = 0
+  const assisted = follow.step({...baseFollow, view, bearing, orbit: .1, thrust: 1})
+  assert.deepEqual(assisted, vehicleSteering({view, bearing, orbit: .1, thrust: 1, turn: 0, follow: true, maxLead: .5}))
+  view = wrap(view + assisted.delta)
+  const offset = wrap(view - bearing)
+  const released = follow.step({...baseFollow, view, bearing, orbit: 0, thrust: 1})
+  assert.equal(released.delta, 0)
+  assert.equal(released.target, assisted.target)
+  bearing = .18
+  for (let i = 0; i < 360; i++) {
+    const out = follow.step({...baseFollow, view, bearing, orbit: 0, thrust: 1})
+    view = wrap(view + out.delta)
+    assert.equal(out.target, assisted.target)
+  }
+  assert.ok(Math.abs(wrap(view - bearing) - offset) < .02)
+  const hold = follow.step({...baseFollow, view, bearing, orbit: 0, thrust: 1})
+  assert.deepEqual(hold, {delta: 0, target: assisted.target})
+})
+
+test('vehicle follow reverse thrust preserves offset across wrap', () => {
+  const follow = createVehicleFollow({damping: 14})
+  let view = -.25, bearing = Math.PI - .08
+  const assist = follow.step({...baseFollow, view, bearing, orbit: -.07, thrust: -1})
+  assert.deepEqual(assist, vehicleSteering({view, bearing, orbit: -.07, thrust: -1, turn: 0, follow: true, maxLead: .5}))
+  view = wrap(view + assist.delta)
+  const offset = wrap(view - bearing)
+  follow.step({...baseFollow, view, bearing, orbit: 0, thrust: -1})
+  bearing = wrap(bearing + .4)
+  for (let i = 0; i < 420; i++) {
+    const out = follow.step({...baseFollow, view, bearing, orbit: 0, thrust: -1})
+    view = wrap(view + out.delta)
+    assert.equal(out.target, assist.target)
+  }
+  assert.ok(Math.abs(wrap(view - bearing) - offset) < .03)
+})
+
+test('vehicle follow simultaneous release coasts neutral with null target', () => {
+  const follow = createVehicleFollow({damping: 16})
+  let view = .12, bearing = .12
+  follow.step({...baseFollow, view, bearing, orbit: .1, thrust: 1})
+  const offset = wrap(view - bearing)
+  follow.step({...baseFollow, follow: false, view, bearing, orbit: 0, thrust: 0})
+  bearing = .28
+  let total = 0
+  for (let i = 0; i < 280; i++) {
+    const out = follow.step({...baseFollow, follow: false, view, bearing, orbit: 0, thrust: 0})
+    total += out.delta
+    view = wrap(view + out.delta)
+    assert.equal(out.target, null)
+  }
+  assert.ok(Math.abs(total) > .05)
+  assert.ok(Math.abs(wrap(view - bearing) - offset) < .03)
+})
+
+test('vehicle follow reset stalls without drift and cancels on free orbit', () => {
+  const follow = createVehicleFollow({damping: 10})
+  follow.step({...baseFollow, view: 0, bearing: 0, orbit: .1, thrust: 1})
+  follow.step({...baseFollow, view: 0, bearing: 0, orbit: 0, thrust: 1})
+  follow.reset()
+  assert.deepEqual(
+    follow.step({...baseFollow, view: .4, bearing: 0, orbit: .2, thrust: 0}),
+    vehicleSteering({view: .4, bearing: 0, orbit: .2, thrust: 0, turn: 0, follow: true, maxLead: .5})
+  )
+  let v = .9, b = .9
+  follow.step({...baseFollow, view: v, bearing: b, orbit: .08, thrust: 1})
+  v = wrap(v + .03)
+  follow.step({...baseFollow, view: v, bearing: b, orbit: 0, thrust: 1})
+  for (let i = 0; i < 240; i++) {
+    const out = follow.step({...baseFollow, view: v, bearing: b, orbit: 0, thrust: 1})
+    v = wrap(v + out.delta)
+    if (i > 30) assert.ok(Math.abs(out.delta) < 2e-4)
+  }
+  assert.deepEqual(
+    follow.step({...baseFollow, view: v, bearing: b, orbit: .25, thrust: 1}),
+    vehicleSteering({...baseFollow, view: v, bearing: b, orbit: .25, thrust: 1})
+  )
+})
+
+test('coasting tolerates delayed poses and yields immediately to free look', () => {
+  const follow = createVehicleFollow()
+  const input = {...baseFollow, view: 0, thrust: 1, orbit: .1}
+  follow.step(input)
+  Object.assign(input, {view: .1, orbit: 0, thrust: 0, follow: false})
+  for (let i=0; i<21; i++) assert.equal(follow.step(input).delta, 0)
+  input.bearing = .21
+  assert.ok(follow.step(input).delta > 0)
+  assert.deepEqual(follow.step({...input, orbit: -.1}), {delta: -.1, target: null})
+  assert.deepEqual(follow.step(input), {delta: 0, target: null})
 })
