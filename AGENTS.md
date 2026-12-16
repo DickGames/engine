@@ -11,3 +11,5 @@ Use the pinned mauri-labs/multiplayer-sdk wire crate for optional multiplayer tr
 Сначала поддерживайте создание и проверку сцен ИИ-агентами через общие команды CLI и MCP. Дайте человеку игровой предпросмотр. Приоритеты описаны в docs/agent-authoring.md.
 
 Для подходящей параметрической геометрии используйте отдельную Forma по docs/forma.md. Сохраняйте автономный рецепт в sources, импортируйте через CLI import или MCP asset_import и проверяйте итоговый GLB в игре. Студийное PNG помогает оценить форму. Скелет, веса, деформации и совместимость анимаций проверяйте отдельно. Для сложной органики и рига используйте подходящий редактор. Сохраняйте Forma необязательной зависимостью инструментов автора. Не включайте её код, бинарники и приватные ресурсы в SDK или клиент.
+
+Before first launch, replace changed contracts across producers, consumers, tests and documentation in one change. Remove obsolete formats, aliases and migration readers. Revisit compatibility after launch.
