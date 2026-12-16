@@ -2,6 +2,9 @@
 //! authority. Local +Z is forward and positive yaw turns toward +X.
 pub use crate::crew::Crew;
 pub mod clearance;
+pub mod oar;
+pub mod effort;
+pub mod sculling;
 pub mod rowing;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
