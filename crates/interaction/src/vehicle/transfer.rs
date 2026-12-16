@@ -8,7 +8,7 @@ use super::difference;
 pub enum Kind {
     /// Seat to swim: rise, clear the hull, then submerge.
     Jump,
-    /// Swim to seat: climb is the time-reverse of [`Kind::Jump`].
+    /// Swim to seat: pull up on the side before bringing the legs aboard.
     Climb,
     /// Seat to dock standing, or the reverse, phased by relative height.
     Step,
@@ -26,7 +26,19 @@ pub fn sample(kind: Kind, from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
     }
     match kind {
         Kind::Jump => jump(from, to, t),
-        Kind::Climb => jump(to, from, 1. - t),
+        Kind::Climb => {
+            // Reach the rail, pull with the arms, then swing the feet over.
+            // Turn into the seat only once the hands can release the rail.
+            let horizontal = 0.23 * smooth(t / 0.3) + 0.77 * smooth((t - 0.41) / 0.52);
+            let height = lerp(from[1], to[1], smooth((t - 0.10) / 0.62))
+                + 0.15 * smooth((t - 0.49) / 0.21) * (1. - smooth((t - 0.72) / 0.28));
+            [
+                lerp(from[0], to[0], horizontal),
+                height,
+                lerp(from[2], to[2], horizontal),
+                yaw_at(from[3], to[3], smooth((t - 0.65) / 0.35)),
+            ]
+        }
         Kind::Step => step(from, to, t),
     }
 }
@@ -105,12 +117,6 @@ mod tests {
     const SWIM: [f32; 4] = [2., -0.4, 0.5, 1.2];
     const DOCK: [f32; 4] = [1.5, 0.9, 0., -0.2];
 
-    fn approx(a: [f32; 4], b: [f32; 4], eps: f32) {
-        for i in 0..4 {
-            assert!((a[i] - b[i]).abs() <= eps, "axis {i}: {} vs {}", a[i], b[i]);
-        }
-    }
-
     #[test]
     fn endpoints_exact_for_every_kind() {
         for kind in [Kind::Jump, Kind::Climb, Kind::Step] {
@@ -144,17 +150,14 @@ mod tests {
     }
 
     #[test]
-    fn climb_is_jump_reversed_and_pulls_vertical_first() {
-        for t in [0., 0.15, 0.4, 0.7, 0.85, 1.] {
-            approx(
-                sample(Kind::Climb, SWIM, SEAT, t),
-                sample(Kind::Jump, SEAT, SWIM, 1. - t),
-                1e-5,
-            );
-        }
-        let early = sample(Kind::Climb, SWIM, SEAT, 0.12);
-        assert!((early[0] - SWIM[0]).abs() < 1e-4 && (early[2] - SWIM[2]).abs() < 1e-4);
-        assert!(early[1] > SWIM[1]);
+    fn climb_pulls_before_crossing_and_turns_after_release() {
+        let early = sample(Kind::Climb, SWIM, SEAT, 0.20);
+        assert!(early[0] < SWIM[0] && early[1] < SWIM[1] + 0.15);
+        let lift = sample(Kind::Climb, SWIM, SEAT, 0.6);
+        assert_eq!(lift[3], SWIM[3]);
+        assert!(lift[0] > 1. && lift[1] > SEAT[1] - 0.1);
+        let crest = sample(Kind::Climb, SWIM, SEAT, 0.72);
+        assert!(crest[1] > SEAT[1] && crest[1] <= SEAT[1] + 0.16);
     }
 
     #[test]
