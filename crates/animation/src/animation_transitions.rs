@@ -114,6 +114,34 @@ impl Transition {
     pub fn interval(self, start: f32, end: f32) -> f32 {
         smooth((self.0 - start) / (end - start))
     }
+    /// Offset along the pull axis. Run the same reversible sweep in the
+    /// renderer and the authoritative collision scene.
+    pub fn chair_offset(self, pull: f32) -> f32 {
+        pull * (self.interval(0.20, 0.39) - self.interval(0.84, 1.))
+    }
+
+    /// Do not advance a chair into a newly occupied section of the path.
+    pub fn advance_chair(
+        &mut self,
+        seated: bool,
+        dt: f32,
+        duration: f32,
+        pull: f32,
+        clear: impl FnOnce(f32, f32) -> bool,
+    ) -> bool {
+        let mut next = *self;
+        if !next.advance(seated, dt, duration) {
+            return false;
+        }
+        let a = self.chair_offset(pull);
+        let b = next.chair_offset(pull);
+        if a != b && !clear(a, b) {
+            return false;
+        }
+        *self = next;
+        true
+    }
+
     /// The chair moves first, then the actor enters from the free side,
     /// backs onto the cushion and slides in with it. Use zero pull for a clear seat.
     pub fn chair(
@@ -127,8 +155,7 @@ impl Transition {
         let approach = self.interval(0., 0.20);
         let pull_phase = self.interval(0.20, 0.39);
         let bend = self.interval(0.64, 0.84);
-        let tuck = self.interval(0.84, 1.);
-        let chair = seat - forward * pull * (pull_phase - tuck);
+        let chair = seat - forward * self.chair_offset(pull);
         let stand = seat + forward * (0.37 - pull);
         let rear = (-(start - seat).dot(forward)).max(0.);
         let beside = seat + side * 0.53 - forward * 0.10;
@@ -188,4 +215,15 @@ fn chair_clears_actor_before_lowering() {
     let s = t.chair(Vec2::Y, Vec2::ZERO, Vec2::Y, Vec2::X, 0.);
     assert_eq!(s.body, Vec2::ZERO);
     assert_eq!(s.chair, Vec2::ZERO);
+}
+
+#[test]
+fn chair_return_waits_until_the_sweep_is_clear() {
+    let mut clock = Transition::default();
+    clock.advance_chair(true, 0.5, 1., 0.57, |_, _| true);
+    assert_eq!(clock.chair_offset(0.57), 0.57);
+    assert!(!clock.advance_chair(false, 0.3, 1., 0.57, |_, _| false));
+    assert_eq!(clock.chair_offset(0.57), 0.57);
+    assert!(clock.advance_chair(false, 0.5, 1., 0.57, |_, _| true));
+    assert_eq!(clock.chair_offset(0.57), 0.);
 }

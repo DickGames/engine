@@ -137,6 +137,15 @@ pub struct CarryPose {
 }
 
 impl CarryPose {
+    /// Raise a side grip within elbow range as the item's footprint approaches a tread.
+    pub fn over_support(mut self, top: f32, gap: f32, size: [f32; 3], reach: f32) -> Self {
+        let radius = 0.5 * size[0].hypot(size[2]);
+        let t = (1. - (gap - radius) / 0.20).clamp(0., 1.);
+        self.center.y +=
+            (top + size[1] * 0.5 - self.center.y).clamp(0., reach.max(0.)) * t * t * (3. - 2. * t);
+        self
+    }
+
     /// Local pitch followed by yaw, in radians, with Y up and +Z forward.
     pub fn new(center: [f32; 3], yaw: f32, pitch: f32) -> Self {
         Self {
@@ -178,4 +187,13 @@ fn carry_rotates_contact_and_palm_together() {
     });
     assert!(hand.target.distance(Vec3::new(0., 1.7, -0.3)) < 1e-5);
     assert!((hand.grasp.unwrap().orientation * Vec3::Z).distance(Vec3::Z) < 1e-5);
+}
+
+#[test]
+fn side_lift_is_bounded_and_blends_before_contact() {
+    let p = CarryPose::new([0., 0.5, 0.], 0., 0.);
+    let h = |gap| p.over_support(0.8, gap, [0.2; 3], 0.25).center.y;
+    assert_eq!(h(0.), 0.75);
+    assert!(h(0.) > h(0.22) && h(0.22) > h(0.4));
+    assert_eq!(h(0.4), 0.5);
 }

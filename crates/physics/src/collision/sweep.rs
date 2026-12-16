@@ -13,6 +13,53 @@ pub struct MotionHit {
     pub normal: V3,
 }
 
+impl MotionHit {
+    /// Horizontal XZ correction for a downward glance on a non-supporting edge.
+    ///
+    /// `normal` is outward on the obstacle. `fall` is positive downward travel for
+    /// this tick. Inward horizontal intent is removed; tangential and outward
+    /// intent are kept. Remaining post-TOI fall is slid along the face into a
+    /// bounded outward ejection (plus `clearance`, capped at 0.04 m). The caller
+    /// still sweeps the result. Returns `None` for non-finite inputs, non-positive
+    /// fall, ceilings, vertical walls, or normals without a lateral component.
+    pub fn deflect_down(&self, requested: [f32; 2], fall: f32, clearance: f32) -> Option<[f32; 2]> {
+        use glam::{Vec2, Vec3};
+        if !self.fraction.is_finite()
+            || !self.normal.iter().copied().all(f32::is_finite)
+            || !requested.iter().copied().all(f32::is_finite)
+            || !fall.is_finite()
+            || !clearance.is_finite()
+            || fall <= 0.
+        {
+            return None;
+        }
+        let raw = Vec3::from(self.normal);
+        let n_len = raw.length();
+        if !n_len.is_finite() || n_len <= 1e-5 {
+            return None;
+        }
+        let n = raw / n_len;
+        // Ceilings and vertical walls are not downward edge glances.
+        if n.y <= 1e-5 {
+            return None;
+        }
+        let lateral = Vec2::new(n.x, n.z);
+        let nh_len = lateral.length();
+        // Flat / near-vertical normals with no usable lateral component.
+        if nh_len <= 1e-5 {
+            return None;
+        }
+        let outward = lateral / nh_len;
+        let req = Vec2::from(requested);
+        // Drop inward intent only; keep tangential and outward.
+        let kept = req - outward * req.dot(outward).min(0.);
+        let owed = fall * (1. - self.fraction).max(0.);
+        // Slide remaining fall along the face → horizontal outward, plus skin.
+        let eject = (owed * n.y * nh_len + clearance.max(0.)).clamp(0., 0.04);
+        Some((kept + outward * eject).to_array())
+    }
+}
+
 /// True for touching or overlapping world shapes. Invalid shapes fail closed.
 pub fn parts_touch(a: &ColliderPart, b: &ColliderPart) -> bool {
     if !a.is_valid() || !b.is_valid() {
@@ -147,6 +194,46 @@ mod tests {
         assert!(sweep_part(&a, [0.; 3], [-1., 0., 0.], [0.; 3], &b).is_none());
         let hit = sweep_part(&a, [0.; 3], [1., 0., 0.], [0.; 3], &ball([0.6, 0., 0.])).unwrap();
         assert!((hit.fraction - 0.4).abs() < 0.001 && hit.normal[0] < -0.99);
+    }
+
+    fn edge_hit(fraction: f32, normal: V3) -> MotionHit {
+        MotionHit { fraction, normal }
+    }
+
+    #[test]
+    fn deflect_down_rejects_invalid_and_unsuitable_normals() {
+        let edge = edge_hit(0.5, [0.5, 0.5f32.sqrt(), 0.]);
+        assert!(edge.deflect_down([0., 0.], f32::NAN, 0.01).is_none());
+        assert!(edge.deflect_down([0., 0.], 0., 0.01).is_none());
+        assert!(edge.deflect_down([f32::INFINITY, 0.], 0.2, 0.01).is_none());
+        assert!(edge_hit(0.5, [0., -1., 0.])
+            .deflect_down([0., 0.], 0.2, 0.01)
+            .is_none());
+        assert!(edge_hit(0.5, [1., 0., 0.])
+            .deflect_down([0., 0.], 0.2, 0.01)
+            .is_none());
+        assert!(edge_hit(0.5, [0., 1., 0.])
+            .deflect_down([0., 0.], 0.2, 0.01)
+            .is_none());
+    }
+
+    #[test]
+    fn deflect_down_keeps_tangent_adds_bounded_outward() {
+        let s = 0.5f32.sqrt();
+        let hit = edge_hit(0.5, [s, s, 0.]);
+        // Inward X is removed; +Z tangential is kept; outward from remaining fall.
+        let d = hit.deflect_down([-0.1, 0.2], 0.04, 0.005).unwrap();
+        let eject = 0.04 * 0.5 * s * s + 0.005;
+        assert!(eject < 0.04);
+        assert!((d[0] - eject).abs() < 1e-5, "{d:?}");
+        assert!((d[1] - 0.2).abs() < 1e-5, "{d:?}");
+        // Cap outward correction at 0.04 m even with large remaining fall.
+        let capped = hit.deflect_down([0., 0.], 2., 0.02).unwrap();
+        assert!((capped[0] - 0.04).abs() < 1e-5 && capped[1].abs() < 1e-5);
+        // Outward requested intent is preserved and stacked with ejection.
+        let out = hit.deflect_down([0.05, 0.], 0.01, 0.).unwrap();
+        let small = 0.01 * 0.5 * s * s;
+        assert!((out[0] - (0.05 + small)).abs() < 1e-5, "{out:?}");
     }
 }
 

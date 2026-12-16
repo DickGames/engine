@@ -258,6 +258,59 @@ impl Pose {
         }
         pose
     }
+
+    /// Layer a carried-object grip onto an already computed hands-free step
+    /// up or down. Reach targets and grasp weights are taken from `grip`
+    /// unchanged; planted feet, gait phase, and arm-swing weight stay put.
+    /// Torso counterbalance and crouch respond subtly to mass, signed lateral
+    /// offset, and one- vs two-handed hold, without excess lean away from the load.
+    pub fn carry_step(&mut self, grip: &Pose, phase: f32, mass_kg: f32, lateral_m: f32) {
+        if !phase.is_finite() || !mass_kg.is_finite() || !lateral_m.is_finite() {
+            return;
+        }
+        let hands = [grip.reach.as_ref(), grip.second_reach.as_ref()];
+        if hands.iter().all(|h| h.is_none()) {
+            return;
+        }
+        for hand in hands.into_iter().flatten() {
+            if !hand.target.is_finite() || !hand.weight.is_finite() {
+                return;
+            }
+        }
+        let t = phase.clamp(0., 1.);
+        self.reach = grip.reach;
+        self.second_reach = grip.second_reach;
+
+        let ease = |a: f32, b: f32| {
+            let u = ((t - a) / (b - a)).clamp(0., 1.);
+            u * u * (3. - 2. * u)
+        };
+        let active = ease(0.06, 0.28) * (1. - ease(0.74, 0.96));
+        let two_hand = grip.reach.is_some() && grip.second_reach.is_some();
+        let load = (mass_kg.max(0.) / 14.).clamp(0., 1.);
+        let side = if two_hand { 0.45 } else { 1. };
+
+        self.crouch = (self.crouch
+            + (0.035 + 0.055 * load) * if two_hand { 1.1 } else { 0.8 } * active)
+            .clamp(0., 1.);
+
+        // Counterbalance opposite the carried offset; clamp so lean away stays modest.
+        let away = -lateral_m.signum();
+        let span = (lateral_m.abs() / 0.32).clamp(0., 1.);
+        let lateral = away * (0.03 + 0.04 * load) * span * side * active;
+        if self.torso[1] * away > 0. {
+            self.torso[1] *= 1. - 0.4 * active * span;
+        }
+        let next = self.torso[1] + lateral;
+        let max_away = 0.09;
+        self.torso[1] = if next * away > max_away {
+            away * max_away
+        } else {
+            next.clamp(-0.11, 0.11)
+        };
+
+        self.torso[0] += (0.025 + 0.035 * load) * if two_hand { 0.65 } else { 1. } * active;
+    }
 }
 
 #[test]
@@ -481,4 +534,37 @@ fn braced_transfer_uses_tread_rise_and_takeoff() {
                 .offsets
         );
     }
+}
+
+#[test]
+fn loaded_step_preserves_fingers_and_foot_placement() {
+    let hand = HandReach {
+        target: Vec3::Y,
+        positive: true,
+        weight: 1.,
+        grasp: None,
+    };
+    let mut grip = Pose {
+        reach: Some(hand),
+        ..Pose::default()
+    };
+    for t in [0., 0.5, 1.] {
+        let mut step = Pose::step_onto(t, Vec3::new(0., 0.4, 0.2), 0.5, 0.6);
+        let feet = step.walk_fit;
+        let mut light = step;
+        light.carry_step(&grip, t, 0.4, 0.3);
+        step.carry_step(&grip, t, 4., 0.3);
+        assert_eq!(step.reach, Some(hand));
+        assert_eq!(step.walk_fit, feet);
+        if t == 0.5 {
+            assert!(step.crouch > light.crouch);
+        }
+    }
+    grip.second_reach = Some(HandReach {
+        positive: false,
+        ..hand
+    });
+    let mut step = Pose::step_down(0.45, Vec3::ZERO, 0.4, 0.37);
+    step.carry_step(&grip, 0.45, 2., 0.);
+    assert_eq!(step.second_reach, grip.second_reach);
 }

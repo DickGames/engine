@@ -16,6 +16,10 @@ pub struct Crossing {
     pub from_water: bool,
     running: bool,
     tick: u8,
+    /// Added duration for a carried load on hands-free steps. Zero unless
+    /// [`Self::with_load`] applied a valid stretch; never compounds.
+    #[serde(default)]
+    extra_ticks: u8,
 }
 
 impl TraversalPlanner {
@@ -121,6 +125,7 @@ impl TraversalPlanner {
             from_water: false,
             running: false,
             tick: 0,
+            extra_ticks: 0,
         })
     }
     /// Pull out of a fluid over a raised rim onto a lower walkable deck.
@@ -200,6 +205,7 @@ impl TraversalPlanner {
                 from_water: true,
                 running: false,
                 tick: 0,
+                extra_ticks: 0,
             });
         }
         None
@@ -218,6 +224,7 @@ impl Crossing {
             from_water: false,
             running: false,
             tick: 0,
+            extra_ticks: 0,
         }
     }
     /// Hands-free step down off a lip. `depth` stores horizontal distance
@@ -260,7 +267,27 @@ impl Crossing {
             from_water: false,
             running,
             tick: 0,
+            extra_ticks: 0,
         })
+    }
+    /// Stretch duration for a carried mass on hands-free step up/down only.
+    /// Replaces any prior load stretch (idempotent; never compounds). Invalid
+    /// loads and other traversal kinds leave the route unchanged.
+    pub fn with_load(mut self, mass_kg: f32, lateral_m: f32, two_handed: bool) -> Self {
+        if !(self.is_step_up() || self.is_step_down())
+            || !mass_kg.is_finite()
+            || mass_kg <= 0.
+            || !lateral_m.is_finite()
+        {
+            return self;
+        }
+        let base = self.ticks().saturating_sub(self.extra_ticks);
+        // ~4% at 0.45 kg, ~25% at 4 kg, soft asymptote clamped near 40%.
+        let weight = (0.625 * mass_kg / (mass_kg + 6.)).min(0.4);
+        let grip = (if two_handed { 0.02 } else { 0. }) + (0.05 * lateral_m.abs()).min(0.05);
+        let frac = (weight + grip).min(0.4);
+        self.extra_ticks = (base as f32 * frac).round() as u8;
+        self
     }
     pub fn vault(&self) -> bool {
         !self.from_water && !self.is_step_down() && self.landing[1] < self.top - 0.10
@@ -283,28 +310,31 @@ impl Crossing {
     }
     /// Durations at 60 Hz. A swimmer cannot push off with the feet.
     pub fn ticks(&self) -> u8 {
-        if self.is_step_down() {
+        let base = if self.is_step_down() {
             let drop = self.start[1] - self.landing[1];
-            return if self.running {
+            if self.running {
                 (13. + 13.3 * drop).round().clamp(13., 21.) as u8
             } else {
                 (20. + 23.3 * drop).round().clamp(20., 34.) as u8
-            };
-        }
-        let rise = self.top - self.start[1];
-        if self.is_step_up() {
-            return (38. + 14. * rise).round().clamp(38., 48.) as u8;
-        }
-        let base = if self.vault() {
-            31.
-        } else if self.from_water {
-            57.
+            }
         } else {
-            43.
+            let rise = self.top - self.start[1];
+            if self.is_step_up() {
+                (38. + 14. * rise).round().clamp(38., 48.) as u8
+            } else {
+                let kind = if self.vault() {
+                    31.
+                } else if self.from_water {
+                    57.
+                } else {
+                    43.
+                };
+                (kind + 17. * rise + 19. * self.depth)
+                    .round()
+                    .clamp(36., 105.) as u8
+            }
         };
-        (base + 17. * rise + 19. * self.depth)
-            .round()
-            .clamp(36., 105.) as u8
+        base.saturating_add(self.extra_ticks)
     }
     /// Shared cue for local and remote procedural animation.
     pub fn cue(&self) -> [f32; 9] {
@@ -609,6 +639,63 @@ mod tests {
         assert!(m.crossing.is_none());
         assert_eq!(m.flight.offset, 0.);
         assert_eq!(m.floor, path.landing[1]);
+        assert_eq!(m.position, [path.landing[0], path.landing[2]]);
+    }
+    #[test]
+    fn with_load_stretches_hands_free_steps_only() {
+        let up = route(1.4, 0.45, 4., true).unwrap();
+        assert!(up.is_step_up());
+        let up_base = up.ticks();
+        let light = up.with_load(0.45, 0., false);
+        let heavy = up.with_load(4., 0., false);
+        let gripped = up.with_load(4., 0.3, true);
+        let light_r = light.ticks() as f32 / up_base as f32 - 1.;
+        let heavy_r = heavy.ticks() as f32 / up_base as f32 - 1.;
+        assert!((0.02..0.07).contains(&light_r), "{light_r}");
+        assert!((0.20..0.30).contains(&heavy_r), "{heavy_r}");
+        assert!(gripped.ticks() > heavy.ticks());
+        assert!(gripped.ticks() as f32 / up_base as f32 - 1. <= 0.401);
+        assert_eq!(light.landing, up.landing);
+        assert_eq!(light.sample(0.5), up.sample(0.5));
+        assert_eq!(light.cue()[7], light.ticks() as f32);
+        assert_eq!(up.with_load(4., 0., false).with_load(4., 0., false), heavy);
+
+        let step_down = down(0.1, 0.37, 0.45, false).unwrap();
+        let down_base = step_down.ticks();
+        let loaded = step_down.with_load(4., 0., false);
+        assert!(loaded.ticks() > down_base);
+        assert_eq!(loaded.cue()[7], loaded.ticks() as f32);
+
+        let vault = route(0.24, 0.88, 4., true).unwrap();
+        let vault_t = vault.ticks();
+        assert_eq!(vault.with_load(4., 0.2, true).ticks(), vault_t);
+        let high = route(1.4, 1.14, 4., true).unwrap();
+        assert!(!high.is_step_up());
+        assert_eq!(high.with_load(4., 0., false).ticks(), high.ticks());
+    }
+    #[test]
+    fn with_load_rejects_invalid_and_replays() {
+        let path = route(1.4, 0.45, 4., true).unwrap();
+        let base = path.ticks();
+        assert_eq!(path.with_load(0., 0., false).ticks(), base);
+        assert_eq!(path.with_load(-1., 0., false).ticks(), base);
+        assert_eq!(path.with_load(f32::NAN, 0., false).ticks(), base);
+        assert_eq!(path.with_load(4., f32::INFINITY, false).ticks(), base);
+        let loaded = path.with_load(4., 0., false);
+        assert_eq!(loaded.with_load(0., 0., false).ticks(), loaded.ticks());
+        let path = path.with_load(4., 0.1, true);
+        let mut m = MotorState::grounded([0., 0.], 0.);
+        path.advance(&mut m);
+        for _ in 1..10 {
+            m.crossing.unwrap().advance(&mut m);
+        }
+        let mut replay = m;
+        for _ in 10..path.ticks() {
+            m.crossing.unwrap().advance(&mut m);
+            replay.crossing.unwrap().advance(&mut replay);
+            assert_eq!(m, replay);
+        }
+        assert!(m.crossing.is_none());
         assert_eq!(m.position, [path.landing[0], path.landing[2]]);
     }
 }

@@ -1,9 +1,9 @@
 //! Static support polygons with optional walking gradients. Index once per loaded space.
 //! Queries never depend on a render mesh, camera, or visual LOD.
 mod platform;
-pub use platform::Footing;
 use crate::seating::EdgeSeat;
 use glam::Vec2;
+pub use platform::Footing;
 use std::collections::HashMap;
 type Key = (i32, i32);
 fn key(p: Vec2) -> Key {
@@ -232,7 +232,7 @@ impl Supports {
                             n = -n
                         }
                         let dist = p.distance(lip);
-                        if !(0.20..=0.72).contains(&dist) || (p - lip).dot(n) < dist * 0.77 {
+                        if !(0.20..=0.72).contains(&dist) || (p - lip).dot(n) < dist * 0.50 {
                             continue;
                         }
                         let cost = dist + 0.1 * n.dot(Vec2::new(yaw.sin(), yaw.cos()));
@@ -533,6 +533,7 @@ impl Supports {
         step: f32,
         rise: f32,
     ) -> Vec<([f32; 2], f32, f32)> {
+        const INSET: f32 = 0.22;
         let mut lips = Vec::new();
         let p = Vec2::new(x, z);
         self.visit_faces(
@@ -545,22 +546,75 @@ impl Supports {
                 for ring in &face.rings {
                     for edge in ring.windows(2) {
                         let tangent = edge[1] - edge[0];
-                        let t = (p - edge[0]).dot(tangent) / tangent.length_squared();
-                        if !(0.0..=1.).contains(&t) {
+                        let len_sq = tangent.length_squared();
+                        if len_sq < 1e-10 {
                             continue;
                         }
-                        let q = edge[0] + t * tangent;
+                        let t = (p - edge[0]).dot(tangent) / len_sq;
+                        if (0.0..=1.).contains(&t) {
+                            let q = edge[0] + t * tangent;
+                            let d = q.distance(p);
+                            if (0.025..=reach).contains(&d) {
+                                let n = (q - p) / d;
+                                let h = face.walk_top(q);
+                                if h > y + step
+                                    && h <= y + rise
+                                    && face.contains(q + n * 0.012)
+                                    && !face.contains(q - n * 0.012)
+                                {
+                                    lips.push((n.to_array(), d, h));
+                                }
+                            }
+                        }
+                        if !face.usable {
+                            continue;
+                        }
+                        let len = len_sq.sqrt();
+                        if len < INSET * 2. {
+                            continue;
+                        }
+                        let dir = tangent / len;
+                        let s = (p - edge[0]).dot(dir);
+                        if (INSET..=len - INSET).contains(&s) {
+                            continue;
+                        }
+                        let q = edge[0] + dir * s.clamp(INSET, len - INSET);
                         let d = q.distance(p);
                         if !(0.025..=reach).contains(&d) {
                             continue;
                         }
                         let n = (q - p) / d;
                         let h = face.walk_top(q);
-                        if h > y + step
-                            && h <= y + rise
-                            && face.contains(q + n * 0.012)
-                            && !face.contains(q - n * 0.012)
+                        if !(h > y + step && h <= y + rise) {
+                            continue;
+                        }
+                        let mut inward = dir.perp();
+                        if !face.contains(q + inward * 0.012) || face.contains(q - inward * 0.012) {
+                            inward = -inward;
+                            if !face.contains(q + inward * 0.012)
+                                || face.contains(q - inward * 0.012)
+                            {
+                                continue;
+                            }
+                        }
+                        if n.dot(inward) < 0.20
+                            || !face.contains(q + n * 0.012)
+                            || face.contains(q - n * 0.012)
+                            || face.contains(p.lerp(q, 0.5))
                         {
+                            continue;
+                        }
+                        let fits = [-0.21, 0., 0.21].into_iter().all(|w| {
+                            let sample = q + dir * w;
+                            face.contains(sample + inward * 0.035)
+                                && face.contains(sample + inward * 0.25)
+                                && self.open(
+                                    (sample + inward * 0.18).to_array(),
+                                    h + 0.035,
+                                    h + 1.1,
+                                )
+                        });
+                        if fits {
                             lips.push((n.to_array(), d, h));
                         }
                     }
@@ -639,12 +693,23 @@ fn a_ledge_can_block_a_body_but_not_a_shorter_one() {
 impl Block {
     /// Horizontal distance to the closest point on the oriented rectangle.
     pub fn clearance(self, p: [f32; 2]) -> f32 {
+        self.outside(p).length()
+    }
+
+    /// Smallest horizontal correction for a disk already clipping a face or corner.
+    /// A center inside the solid has no unambiguous outward normal.
+    pub fn separation(self, p: [f32; 2], radius: f32) -> [f32; 2] {
+        let d = self.outside(p);
+        let (s, c) = self.yaw.sin_cos();
+        let push = d.normalize_or_zero() * (radius - d.length()).max(0.);
+        [c * push.x + s * push.y, -s * push.x + c * push.y]
+    }
+
+    fn outside(self, p: [f32; 2]) -> Vec2 {
         let (s, c) = self.yaw.sin_cos();
         let d = Vec2::new(p[0] - self.center[0], p[1] - self.center[2]);
         let local = Vec2::new(c * d.x - s * d.y, s * d.x + c * d.y);
-        (local.abs() - 0.5 * Vec2::new(self.size[0], self.size[2]))
-            .max(Vec2::ZERO)
-            .length()
+        (local.abs() - 0.5 * Vec2::new(self.size[0], self.size[2])).max(Vec2::ZERO) * local.signum()
     }
 }
 
@@ -1140,4 +1205,124 @@ fn nearby_lip_uses_rotated_solid_even_without_a_standing_surface() {
     assert!((d - 0.4).abs() < 0.001 && (h - 0.8).abs() < 0.001);
     assert!((x + c).hypot(z - s) < 0.001);
     assert!(map.nearby_lips([c, 0., -s], 0.55, 0.22, 1.25).is_empty());
+}
+
+#[test]
+fn nearby_lips_offers_oblique_inset_near_corner_and_respects_bounds() {
+    let bench = Block {
+        center: [0., 0.26, 0.],
+        size: [2.0, 0.52, 0.60],
+        yaw: 0.,
+    };
+    let mut map = Supports::default();
+    map.insert_block(bench, Material::Rigid, true, true);
+
+    // Near end within edge projection: keeps straight-in and adds oblique inset.
+    let near_end = [0.95, 0., -0.55];
+    let lips = map.nearby_lips(near_end, 0.55, 0.22, 1.25);
+    assert_eq!(lips.len(), 2);
+    let ([sx, sz], sd, sh) = lips[0];
+    assert!((sd - 0.25).abs() < 1e-4 && (sh - 0.52).abs() < 1e-4);
+    assert!(sx.abs() < 1e-4 && sz > 0.99);
+    let ([ox, oz], od, oh) = lips[1];
+    assert!((od - 0.17_f32.hypot(0.25)).abs() < 1e-3 && (oh - 0.52).abs() < 1e-4);
+    let inset_x = near_end[0] + ox * od;
+    let inset_z = near_end[2] + oz * od;
+    assert!((inset_x - 0.78).abs() < 1e-3 && (inset_z + 0.30).abs() < 1e-3);
+
+    // Oblique corner approach outside both face projections.
+    let corner = [1.18, 0., -0.52];
+    let oblique = map.nearby_lips(corner, 0.55, 0.22, 1.25);
+    assert_eq!(oblique.len(), 2);
+    let ([nx, nz], nd, nh) = oblique[0];
+    assert!((nd - 0.40_f32.hypot(0.22)).abs() < 1e-3 && (nh - 0.52).abs() < 1e-4);
+    assert!((corner[0] + nx * nd - 0.78).abs() < 1e-3);
+    assert!((corner[2] + nz * nd + 0.30).abs() < 1e-3);
+
+    // Respects reach and height bounds.
+    assert!(map
+        .nearby_lips([1.45, 0., -0.70], 0.55, 0.22, 1.25)
+        .is_empty());
+    assert!(map.nearby_lips(corner, 0.55, 0.22, 0.40).is_empty());
+    assert!(map.nearby_lips(corner, 0.55, 0.60, 1.25).is_empty());
+
+    // Unusable block does not emit oblique corner candidates.
+    let mut unusable = Supports::default();
+    unusable.insert_block(bench, Material::Rigid, false, true);
+    assert!(unusable.nearby_lips(corner, 0.55, 0.22, 1.25).is_empty());
+
+    // Headroom obstruction blocks oblique corner candidates.
+    map.insert_block(
+        Block {
+            center: [0., 1.1, 0.],
+            size: [2.5, 0.2, 1.0],
+            yaw: 0.,
+        },
+        Material::Rigid,
+        false,
+        true,
+    );
+    assert!(map.nearby_lips(corner, 0.55, 0.22, 0.80).is_empty());
+}
+
+#[test]
+fn raised_allows_oblique_corner_approach_while_preserving_clearance() {
+    let mut bench = Supports::default();
+    bench.insert_block(
+        Block {
+            center: [0., 0.26, 0.],
+            size: [2.0, 0.52, 0.60],
+            yaw: 0.,
+        },
+        Material::Rigid,
+        true,
+        true,
+    );
+    let corner = [1.15, 0., -0.55];
+    let seat = bench.raised(corner, 0., |_, _, _| true).unwrap();
+    assert!((seat.center[0] - 0.78).abs() < 1e-3);
+    assert!((seat.center[1] - 0.52).abs() < 1e-4);
+    assert!(seat.yaw.cos() < -0.99);
+    assert!(bench.raised(corner, 0., |_, _, _| false).is_none());
+
+    bench.insert_block(
+        Block {
+            center: [0., 1.1, 0.],
+            size: [2.5, 0.2, 1.0],
+            yaw: 0.,
+        },
+        Material::Rigid,
+        false,
+        true,
+    );
+    assert!(bench.raised(corner, 0., |_, _, _| true).is_none());
+
+    let mut chair = Supports::default();
+    chair.insert_block(
+        Block {
+            center: [0., 0.24, 0.],
+            size: [0.50, 0.48, 0.50],
+            yaw: 0.,
+        },
+        Material::Rigid,
+        true,
+        true,
+    );
+    let near_end = [0.28, 0., -0.50];
+    let seat = chair.raised(near_end, 0., |_, _, _| true).unwrap();
+    assert!((seat.center[0] - 0.03).abs() < 1e-3);
+    assert!((seat.center[1] - 0.48).abs() < 1e-4);
+    assert!(chair.raised(near_end, 0., |_, _, _| false).is_none());
+}
+
+#[test]
+fn corner_separation_follows_rotated_face() {
+    let block = Block {
+        center: [0.; 3],
+        size: [1., 1., 2.],
+        yaw: std::f32::consts::FRAC_PI_2,
+    };
+    let [x, z] = block.separation([1.1, 0.6], 0.4);
+    assert!(x > 0. && z > 0.);
+    assert!((block.clearance([1.1 + x, 0.6 + z]) - 0.4).abs() < 0.0001);
 }
