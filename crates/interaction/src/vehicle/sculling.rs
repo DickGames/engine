@@ -33,6 +33,19 @@ pub struct Sculls {
     blades: [Blade; 2],
 }
 impl Sculls {
+    /// Request a short backstroke on the free side when steering away
+    /// from a folded blade. Feed this into Rowing::pull so the hand and
+    /// impulse reverse together even while forward input remains held.
+    pub fn commands(&self, thrust: f32, steer: f32) -> [f32; 2] {
+        let jammed = self.blades.map(|b| b.hold > 0. || b.contact != 0);
+        if thrust > 0.
+            && ((jammed == [true, false] && steer < -0.35)
+                || (jammed == [false, true] && steer > 0.35))
+        {
+            return [0., steer * 0.72];
+        }
+        [thrust, steer]
+    }
     /// Extension and cycle samples followed by solved azimuth/tilt per side
     /// and two contact codes (3 denotes an active planted push).
     pub fn sample(&self, cycle: [f32; 5]) -> [f32; 11] {
@@ -82,7 +95,14 @@ impl Sculls {
             let sweep = cycle[1 + i * 2];
             let dip = cycle[2 + i * 2];
             let mut az = REST + (sweep * 0.60 - REST) * extension;
-            let mut tilt = 0.038 + (0.30 + 0.127 * dip) * extension;
+            // A short stroke still plants the blade. Use cycle phase, not
+            // horizontal effort, for depth so fine steering stays possible.
+            let depth = if dip > 0. {
+                dip / sweep.hypot(dip).max(0.01)
+            } else {
+                dip
+            };
+            let mut tilt = 0.038 + (0.30 + 0.127 * depth) * extension;
             b.hold = (b.hold - dt).max(0.);
             b.cooldown = (b.cooldown - dt).max(0.);
             b.press = (b.press - dt).max(0.);
@@ -205,7 +225,18 @@ impl Sculls {
                 wet[i] = (-tip[1] / 0.065).clamp(0., 1.);
             }
         }
-        constrained(force, wet, pushes, thrust, steer)
+        let effort = constrained(force, wet, pushes, thrust, steer);
+        // Follow through on the free side after a planted push. Keep the
+        // opposite side light when backing towards a support.
+        for i in 0..2 {
+            if self.blades[i].cooldown > 0.41 && wet[i] == 0. && wet[1 - i] > 0. && thrust > 0. {
+                let sign = if i == 0 { 1. } else { -1. };
+                let free = (force[0] + sign * force[1]).max(0.) * wet[1 - i];
+                let drive = (free - (effort[0] + sign * effort[1])).clamp(0., free * 0.52) * 0.5;
+                return [effort[0] + drive, effort[1] + sign * drive];
+            }
+        }
+        effort
     }
 
     /// Move with the hull, yielding to the obstacle before compromising
@@ -306,6 +337,17 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn steer_away_requests_a_reverse_stroke_on_the_free_side() {
+        let mut s = Sculls::default();
+        assert_eq!(s.commands(1., -1.), [1., -1.]);
+        s.blades[0].hold = 0.2;
+        assert_eq!(s.commands(1., -1.), [0., -0.72]);
+        assert_eq!(s.commands(1., 0.), [1., 0.]);
+        s.blades.swap(0, 1);
+        assert_eq!(s.commands(1., 1.), [0., 0.72]);
+    }
+
     #[test]
     fn independently_fold_lift_and_recover() {
         let mut m = motor();

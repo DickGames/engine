@@ -23,7 +23,15 @@ pub fn constrained(
     }
     let mut left = (force[0] - force[1]) * a[0];
     let mut right = (force[0] + force[1]) * a[1];
-    temper(&mut left, &mut right, a, steer);
+    // Attenuate the stronger pull even in reverse. For a commanded turn
+    // retain the differential when the free blade can deliver that turn.
+    let turn = right - left;
+    let assist = (steer * turn.signum() * 2.).clamp(0., 1.);
+    if a[0] < a[1] {
+        right *= 1. - (1. - a[0] / a[1]) * 0.84 * (1. - assist);
+    } else if a[1] < a[0] {
+        left *= 1. - (1. - a[1] / a[0]) * 0.84 * (1. - assist);
+    }
     let input = thrust.abs().max(steer.abs()) > 1e-4;
     if input {
         let want = [
@@ -38,20 +46,6 @@ pub fn constrained(
         }
     }
     [0.5 * (left + right), 0.5 * (right - left)]
-}
-
-/// Limit yaw into the more-blocked side for forward and reverse, while keeping
-/// commanded steering away — including reverse on the free wet blade.
-fn temper(left: &mut f32, right: &mut f32, a: [f32; 2], steer: f32) {
-    // Positive turn (right > left) yaws toward +X / left.
-    if a[0] + 1e-6 < a[1] && *right > *left && steer <= 1e-4 && *right > 0. {
-        let t = a[0] / a[1];
-        *right *= 0.16 + 0.84 * t;
-    }
-    if a[1] + 1e-6 < a[0] && *left > *right && steer >= -1e-4 && *left > 0. {
-        let t = a[1] / a[0];
-        *left *= 0.16 + 0.84 * t;
-    }
 }
 
 #[cfg(test)]
@@ -96,6 +90,8 @@ mod tests {
         // Left dry, forward on right alone would yaw into left — reduce effort.
         let into = constrained([0.8, 0.], [0., 1.], [false; 2], 1., 0.);
         assert!(into[0] > 0. && into[1] < 0.08);
+        let back = constrained([-0.8, 0.], [0., 1.], [false; 2], -1., 0.);
+        assert_eq!(back, [-into[0], -into[1]]);
         // Steer away: free wet right may reverse; negative turn retained.
         let away = constrained([0., -0.5], [0., 1.], [false; 2], 0., -1.);
         assert!(away[1] < 0.);
