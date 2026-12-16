@@ -232,6 +232,17 @@ export function steeringOrbitDelta(view, body, delta, maxLead) {
   return Math.sign(delta) * Math.min(room, Math.abs(delta) * rate)
 }
 
+// Track the rendered hull, even while coasting through a gear change.
+// Bearing and target share the camera's frame. Only propulsion changes sign.
+export function vehicleSteering({view, bearing, orbit, thrust, turn, follow, maxLead}) {
+  const free = Number.isFinite(orbit) ? orbit : 0
+  if (!(follow && Number.isFinite(bearing) && Number.isFinite(view) &&
+        Number.isFinite(thrust) && thrust !== 0 && turn === 0))
+    return {delta: free, target: null}
+  const delta = steeringOrbitDelta(view, bearing, free, maxLead)
+  return {delta, target: Math.atan2(Math.sin(view + delta), Math.cos(view + delta))}
+}
+
 // Persist only declared settings and preserve defaults when storage is unavailable.
 export function readInputSettings(key, defaults, min, max) {
   const values = {...defaults}

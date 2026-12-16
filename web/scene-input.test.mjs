@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bindSceneInput,bindSceneKeys,bindStick,steeringOrbitDelta} from './scene-input.mjs'
+import {bindSceneInput,bindSceneKeys,bindStick,steeringOrbitDelta,vehicleSteering} from './scene-input.mjs'
 
 function surface() {
   const view = new EventTarget(), doc = new EventTarget(), canvas = new EventTarget()
@@ -123,4 +123,54 @@ test('steering orbit preserves free look outside the arc and never banks input',
   assert.equal(steeringOrbitDelta(2, 0, -.2, .5), -.2)
   assert.equal(steeringOrbitDelta(0, 0, 9, .5), .5)
   assert.equal(steeringOrbitDelta(NaN, 0, 1, .5), 0)
+})
+
+test('vehicle steering matches thrust signs and keeps target without reverse flip', () => {
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
+  const base = {view: .2, bearing: 0, orbit: .08, turn: 0, follow: true, maxLead: .5}
+  const forward = vehicleSteering({...base, thrust: 1})
+  const reverse = vehicleSteering({...base, thrust: -1})
+  assert.deepEqual(forward, reverse)
+  assert.equal(forward.delta, steeringOrbitDelta(base.view, base.bearing, base.orbit, base.maxLead))
+  assert.equal(forward.target, wrap(base.view + forward.delta))
+  const idle = vehicleSteering({...base, orbit: 0, thrust: -1})
+  assert.equal(idle.delta, 0)
+  assert.equal(idle.target, wrap(base.view))
+})
+
+test('vehicle steering follows wrap, stalled hold, release and free-orbit cases', () => {
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
+  for (const thrust of [-1, 1]) {
+    let bearing = 3, view = bearing
+    for (let i = 0; i < 200; i++) {
+      bearing = wrap(bearing + .03)
+      const {delta, target} = vehicleSteering({
+        view, bearing, orbit: .1, thrust, turn: 0, follow: true, maxLead: .5
+      })
+      assert.equal(delta, steeringOrbitDelta(view, bearing, .1, .5))
+      assert.equal(target, wrap(view + delta))
+      view = target
+      assert.ok(Math.abs(wrap(view - bearing)) <= .500001)
+    }
+  }
+  let view = 0
+  const bearing = 0
+  for (let i = 0; i < 80; i++) {
+    const {delta, target} = vehicleSteering({
+      view, bearing, orbit: .2, thrust: i < 40 ? 1 : -1, turn: 0, follow: true, maxLead: .5
+    })
+    view = target
+    assert.ok(Math.abs(wrap(view - bearing)) <= .500001)
+    if (i > 40) assert.ok(Math.abs(delta) < 1e-12)
+  }
+  assert.ok(Math.abs(wrap(view - bearing)) > .4)
+  assert.deepEqual(
+    vehicleSteering({view, bearing, orbit: 0, thrust: 1, turn: 0, follow: true, maxLead: .5}),
+    {delta: 0, target: wrap(view)}
+  )
+  const base = {view: 1, bearing: 0, orbit: .15, thrust: -1, turn: 0, follow: true, maxLead: .5}
+  for (const override of [{bearing: null}, {turn: 1}, {thrust: 0}, {follow: false}, {view: NaN}]) {
+    assert.deepEqual(vehicleSteering({...base, ...override}), {delta: .15, target: null})
+  }
+  assert.deepEqual(vehicleSteering({...base, orbit: NaN, thrust: 0}), {delta: 0, target: null})
 })

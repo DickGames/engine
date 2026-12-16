@@ -1,6 +1,22 @@
 /** Signed orbit input in radians, bounded by the allowed lead over the visible body. */
 export function steeringOrbitDelta(view: number, body: number, delta: number, maxLead: number): number;
 
+/**
+ * Pass visible hull yaw in camera coordinates as bearing, or null for free look.
+ * Orbit is this frame's requested rotation. All angles are in radians.
+ * Apply delta to the camera and convert target back to hull space for steering.
+ * Both thrust directions track the same axis. Free look yields a null target.
+ */
+export function vehicleSteering(options: {
+  view: number;
+  bearing: number | null;
+  orbit: number;
+  thrust: number;
+  turn: number;
+  follow: boolean;
+  maxLead: number;
+}): {delta: number; target: number | null};
+
 interface Binding {
   reset(): void;
   dispose(): void;
