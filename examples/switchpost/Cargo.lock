@@ -143,12 +143,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-character"
+version = "0.1.0"
+dependencies = [
+ "engine-physics",
+ "engine-time",
+ "serde",
+]
+
+[[package]]
 name = "engine-core"
 version = "0.1.0"
 dependencies = [
- "engine-embedded",
+ "engine-character",
+ "engine-foundation",
+ "engine-navigation",
+ "engine-persistence",
+ "engine-physics",
+ "engine-time",
  "glam",
- "rapier3d",
  "rmp-serde",
  "serde",
  "serde_json",
@@ -156,11 +169,43 @@ dependencies = [
 ]
 
 [[package]]
-name = "engine-embedded"
+name = "engine-foundation"
 version = "0.1.0"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "engine-navigation"
+version = "0.1.0"
+dependencies = [
+ "engine-foundation",
+ "glam",
+ "serde",
+]
+
+[[package]]
+name = "engine-persistence"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "engine-physics"
+version = "0.1.0"
+dependencies = [
+ "engine-foundation",
+ "engine-time",
+ "glam",
+ "rapier3d",
+ "serde",
+]
+
+[[package]]
+name = "engine-time"
+version = "0.1.0"
 
 [[package]]
 name = "equivalent"

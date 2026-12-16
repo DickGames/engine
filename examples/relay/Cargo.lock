@@ -24,7 +24,11 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "engine-core"
 version = "0.1.0"
 dependencies = [
- "engine-embedded",
+ "engine-foundation",
+ "engine-navigation",
+ "engine-persistence",
+ "engine-physics",
+ "engine-time",
  "glam",
  "rmp-serde",
  "serde",
@@ -33,11 +37,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "engine-embedded"
+name = "engine-foundation"
 version = "0.1.0"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "engine-navigation"
+version = "0.1.0"
+dependencies = [
+ "engine-foundation",
+ "glam",
+ "serde",
+]
+
+[[package]]
+name = "engine-persistence"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "engine-physics"
+version = "0.1.0"
+dependencies = [
+ "engine-foundation",
+ "engine-time",
+ "glam",
+ "serde",
+]
+
+[[package]]
+name = "engine-time"
+version = "0.1.0"
 
 [[package]]
 name = "glam"
