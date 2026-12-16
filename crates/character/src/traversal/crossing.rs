@@ -23,6 +23,84 @@ pub struct Crossing {
 }
 
 impl TraversalPlanner {
+    /// A low oblique approach needs a stable boot patch, not parallel palm contacts.
+    /// The host supplies unpadded load-bearing tops, never a navigation margin.
+    pub fn step_onto(
+        &self,
+        start: [f32; 3],
+        (direction, reach, top): ([f32; 2], f32, f32),
+        mut support: impl FnMut([f32; 2]) -> Option<f32>,
+        mut open: impl FnMut([f32; 2], f32, f32) -> bool,
+    ) -> Option<Crossing> {
+        let [x, y, z] = start;
+        let [dx, dz] = direction;
+        let l = self.limits;
+        let rise = top - y;
+        if !super::finite_ordered_limits(l)
+            || !super::finite3(start)
+            || !(0.02..=l.max_reach).contains(&reach)
+            || !(0.999..=1.001).contains(&dx.hypot(dz))
+            || rise <= l.max_step
+            || rise > l.max_mantle
+            || !Crossing::step_up_geometry(rise, 0.50, false, false)
+        {
+            return None;
+        }
+        let at = |d: f32, w: f32| [x + dx * d + dz * w, z + dz * d - dx * w];
+        let mut tread = |p: [f32; 2]| support(p).is_some_and(|h| (h - top).abs() < 0.025);
+        let lip = at(reach + 0.02, 0.);
+        if !tread(lip) {
+            return None;
+        }
+        // Find a contiguous half-metre tread along the direction of travel.
+        // Both boots need room at touchdown, even if one arrives later.
+        for i in 1..=10 {
+            let p = at(reach + i as f32 * 0.05, 0.);
+            if !tread(p) {
+                return None;
+            }
+        }
+        let distance = (0..=5).map(|i| reach + 0.25 + i as f32 * 0.03).find(|&d| {
+            [-0.17, 0., 0.17].into_iter().all(|w| {
+                [-0.17, 0., 0.17].into_iter().all(|u| {
+                    let p = at(d + u, w);
+                    tread(p) && open(p, top + 0.035, top + l.min_headroom)
+                })
+            })
+        })?;
+        let steps = (distance / 0.045).ceil() as usize;
+        if steps > 64 {
+            return None;
+        }
+        for i in 0..=steps {
+            let d = distance * i as f32 / steps as f32;
+            for w in [-0.19, 0., 0.19] {
+                let p = at(d, w);
+                let bottom = if d < reach - 0.035 && !tread(p) {
+                    y + l.max_step
+                } else {
+                    top + 0.035
+                };
+                if !open(p, bottom, top + l.min_headroom) {
+                    return None;
+                }
+            }
+        }
+        let [a, b] = at(distance, 0.);
+        Some(Crossing {
+            start,
+            landing: [a, top, b],
+            direction,
+            top,
+            reach,
+            depth: 0.50,
+            from_water: false,
+            running: false,
+            tick: 0,
+            extra_ticks: 0,
+        })
+    }
+
     /// Probe an inward-facing edge. Solid contact and locomotion support are
     /// independent: navigable space may be inset from both sides of a barrier.
     pub fn crossing(
@@ -461,6 +539,28 @@ impl Crossing {
 mod tests {
     use super::*;
     use crate::traversal::TraversalLimits;
+    #[test]
+    fn low_corner_checks_both_bootprints_and_corridor() {
+        let planner = TraversalPlanner::new(TraversalLimits {
+            max_step: 0.22,
+            max_vault: 1.,
+            max_mantle: 1.25,
+            max_depth: 0.49,
+            min_headroom: 1.8,
+            max_reach: 0.6,
+        });
+        let route = |width: f32, blocked: bool| {
+            planner.step_onto(
+                [0.; 3],
+                ([0.6, 0.8], 0.4, 0.5),
+                |[x, z]| (z >= 0.32 && x <= width && x >= 0.).then_some(0.5),
+                |[_, z], _, _| !blocked || z > 0.1,
+            )
+        };
+        assert!(route(1., false).is_some_and(|r| r.is_step_up()));
+        assert!(route(0.56, false).is_none());
+        assert!(route(1., true).is_none());
+    }
     fn route(width: f32, height: f32, room: f32, landing: bool) -> Option<Crossing> {
         let planner = TraversalPlanner::new(TraversalLimits {
             max_step: 0.22,

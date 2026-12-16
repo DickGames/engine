@@ -580,7 +580,7 @@ impl Supports {
                         }
                         let q = edge[0] + dir * s.clamp(INSET, len - INSET);
                         let d = q.distance(p);
-                        if !(0.025..=reach).contains(&d) {
+                        if !(0.025..=reach + INSET).contains(&d) {
                             continue;
                         }
                         let n = (q - p) / d;
@@ -615,7 +615,23 @@ impl Supports {
                                 )
                         });
                         if fits {
-                            lips.push((n.to_array(), d, h));
+                            // The closest edge point can send a diagonal step across
+                            // the far edge of a shallow tread. Also aim nearer the
+                            // corner, then let the planner test both bootprints.
+                            for inset in [INSET, 0.15, 0.085, 0.035] {
+                                let target = edge[0] + dir * s.clamp(inset, len - inset);
+                                let d = target.distance(p);
+                                if !(0.025..=reach).contains(&d) {
+                                    continue;
+                                }
+                                let n = (target - p) / d;
+                                if n.dot(inward) >= 0.20
+                                    && face.contains(target + n * 0.012)
+                                    && !face.contains(target - n * 0.012)
+                                {
+                                    lips.push((n.to_array(), d, face.walk_top(target)));
+                                }
+                            }
                         }
                     }
                 }
@@ -1220,11 +1236,11 @@ fn nearby_lips_offers_oblique_inset_near_corner_and_respects_bounds() {
     // Near end within edge projection: keeps straight-in and adds oblique inset.
     let near_end = [0.95, 0., -0.55];
     let lips = map.nearby_lips(near_end, 0.55, 0.22, 1.25);
-    assert_eq!(lips.len(), 2);
+    assert_eq!(lips.len(), 4);
     let ([sx, sz], sd, sh) = lips[0];
     assert!((sd - 0.25).abs() < 1e-4 && (sh - 0.52).abs() < 1e-4);
     assert!(sx.abs() < 1e-4 && sz > 0.99);
-    let ([ox, oz], od, oh) = lips[1];
+    let ([ox, oz], od, oh) = *lips.last().unwrap();
     assert!((od - 0.17_f32.hypot(0.25)).abs() < 1e-3 && (oh - 0.52).abs() < 1e-4);
     let inset_x = near_end[0] + ox * od;
     let inset_z = near_end[2] + oz * od;
@@ -1233,8 +1249,11 @@ fn nearby_lips_offers_oblique_inset_near_corner_and_respects_bounds() {
     // Oblique corner approach outside both face projections.
     let corner = [1.18, 0., -0.52];
     let oblique = map.nearby_lips(corner, 0.55, 0.22, 1.25);
-    assert_eq!(oblique.len(), 2);
-    let ([nx, nz], nd, nh) = oblique[0];
+    assert_eq!(oblique.len(), 8);
+    let ([nx, nz], nd, nh) = *oblique
+        .iter()
+        .find(|(n, d, _)| (corner[0] + n[0] * d - 0.78).abs() < 1e-3)
+        .unwrap();
     assert!((nd - 0.40_f32.hypot(0.22)).abs() < 1e-3 && (nh - 0.52).abs() < 1e-4);
     assert!((corner[0] + nx * nd - 0.78).abs() < 1e-3);
     assert!((corner[2] + nz * nd + 0.30).abs() < 1e-3);
