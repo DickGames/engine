@@ -1,4 +1,6 @@
 //! Heightfield navigation. Coordinates are foot positions in world metres.
+pub mod point;
+
 use engine_foundation::V3;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};

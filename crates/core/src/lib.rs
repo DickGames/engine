@@ -15,6 +15,7 @@ pub use physics_debug::{DebugCollider, DebugContact, DebugContactPoint, DebugSwe
 pub use engine_physics::{ColliderGeometry, ColliderPart};
 mod navigation;
 pub use navigation::{NavAgent, NavLayer, NavLink, NavObstacle, NavProfile, NavStatus, NavSurface, Navigation};
+pub use engine_navigation::point;
 mod query;
 pub use query::Component;
 mod prefab;

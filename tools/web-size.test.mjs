@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises'
+import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {gzipSync} from 'node:zlib'
@@ -26,6 +26,29 @@ test('web code budgets include nested modules, exclude content and reject invali
     await set(value)
     await assert.rejects(webSize(root,stage),/web-budget/)
   }
+})
+
+test('library mode measures nested html/js/mjs/wasm without msgpack or viewer files',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'web-size-lib-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const stage=join(root,'lib')
+  await mkdir(join(stage,'nested'),{recursive:true})
+  for(const [name,body] of [['index.html','<html>'],['app.js','js'],['nested/mod.mjs','mjs'],['nested/opt.wasm','wasm'],['skip.json','{}'],['note.css','body{}']])
+    await writeFile(join(stage,name),body)
+  const sizes=Object.fromEntries(['<html>','js','mjs','wasm'].map(s=>[s,gzipSync(s).length]))
+  const total=sizes['<html>']+sizes.js+sizes.mjs+sizes.wasm
+  await writeFile(join(root,'web-budget.json'),JSON.stringify({library:total,total}))
+  const report=await webSize(root,stage,{mode:'library'})
+  assert.equal(report.mode,'library')
+  assert.deepEqual(report.gzipBytes,{library:total,total})
+  assert.deepEqual(report.files.map(f=>f.path).sort(),['app.js','index.html','nested/mod.mjs','nested/opt.wasm'])
+  await writeFile(join(root,'web-budget.json'),JSON.stringify({total:1}))
+  await assert.rejects(webSize(root,stage,{mode:'library'}),/total .* > 1/)
+  await writeFile(join(root,'web-budget.json'),JSON.stringify({viewer:1}))
+  await assert.rejects(webSize(root,stage,{mode:'library'}),/web-budget/)
+  await writeFile(join(root,'web-budget.json'),JSON.stringify({total}))
+  await symlink(join(stage,'app.js'),join(stage,'link.mjs'))
+  await assert.rejects(webSize(root,stage,{mode:'library'}),/Symlinks are unsupported/)
 })
 
 test('Brotli preview negotiates GET and HEAD and rejects stale or corrupt sidecars',async t=>{
