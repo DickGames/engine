@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {openSaveSlots, relativeScene, sceneFromSave} from '../web/save-slots.js';
+import {openSaveSlots, createMemorySlots, relativeScene, sceneFromSave} from '../web/save-slots.js';
 
-test('slot isolation, invalid names, and quota failure preserve previous save', () => {
+function memoryStorage() {
   const data = new Map();
-  const storage = {
+  return {
     get length() {return data.size;},
     key(i) {return [...data.keys()][i];},
     getItem(k) {return data.get(k) ?? null;},
     setItem(k,v) {if (v==='full') throw Error('Quota exceeded'); data.set(k,v);},
     removeItem(k) {data.delete(k);}
   };
+}
+
+test('slot isolation, invalid names, and quota failure preserve previous save', () => {
+  const storage = memoryStorage();
   const a=openSaveSlots('a',()=>storage), b=openSaveSlots('a:b',()=>storage);
   a.write('quick','old'); a.write('checkpoint','other'); b.write('quick','second game');
   assert.throws(()=>a.write('Quick','new'));
@@ -34,4 +38,29 @@ test('portable scene path survives moved deployment; external and traversal path
   assert.throws(()=>relativeScene(new URL('https://other.test/demo/scene.json'),root));
   assert.throws(()=>relativeScene(new URL('scenes/a%2fb',root),root));
   assert.throws(()=>sceneFromSave(saved(name),'other',root));
+});
+
+function exerciseSlots(slots) {
+  slots.write('quick', 'payload\nwith\tlines');
+  slots.write('checkpoint', 'other');
+  assert.throws(() => slots.write('Quick', 'bad'));
+  assert.throws(() => slots.write('', 'bad'));
+  assert.equal(slots.read('quick'), 'payload\nwith\tlines');
+  assert.deepEqual(slots.list(), ['checkpoint', 'quick']);
+  slots.write('quick', 'replaced');
+  assert.equal(slots.read('quick'), 'replaced');
+  slots.remove('quick');
+  assert.throws(() => slots.read('quick'));
+  assert.deepEqual(slots.list(), ['checkpoint']);
+}
+
+test('memory and localStorage adapters share the same slot operations', () => {
+  const storage = memoryStorage();
+  exerciseSlots(openSaveSlots('shared', () => storage));
+  exerciseSlots(createMemorySlots('shared'));
+  const a = createMemorySlots('same'), b = createMemorySlots('same');
+  a.write('quick', 'only-a');
+  assert.throws(() => b.read('quick'));
+  assert.deepEqual(b.list(), []);
+  assert.equal(a.read('quick'), 'only-a');
 });

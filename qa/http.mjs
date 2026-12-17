@@ -12,6 +12,7 @@ export async function serveRoots(mapping, host='127.0.0.1', extra) {
     try {
       const url = new URL(req.url,'http://localhost');
       if (extra && await extra(req,res,url)) return;
+      if (url.pathname === "/favicon.ico") { res.writeHead(204).end(); return; }
       if(req.method!=='GET' && req.method!=='HEAD') {res.writeHead(405).end();return;}
       const [group,...parts]=decodeURIComponent(url.pathname).slice(1).split('/');
       const base=roots.get(group); if(!base){res.writeHead(404).end();return;}

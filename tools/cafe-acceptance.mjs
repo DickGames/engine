@@ -4,13 +4,13 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {spawn,execFileSync} from "node:child_process";
 import {createInterface} from "node:readline";
-import {fileURLToPath} from "node:url";
+import {nativeBinary} from "./fixtures/mauri.mjs";
 
 const root=await mkdtemp(join(tmpdir(),"engine-cafe-"));
 console.log(root);
-const cli=fileURLToPath(new URL("./cli.mjs",import.meta.url));
-execFileSync(process.execPath,[cli,"new",root]);
-const child=spawn(process.execPath,[cli,"mcp",root],{stdio:["pipe","pipe","inherit"]});
+const bin=nativeBinary();
+execFileSync(bin,["new-rust",root],{stdio:["ignore","pipe","pipe"]});
+const child=spawn(bin,["mcp",root],{stdio:["pipe","pipe","inherit"]});
 const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
 const calls=[];
 async function rpc(method,params){

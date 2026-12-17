@@ -62,19 +62,23 @@ impl MotionHit {
 
 /// True for touching or overlapping world shapes. Invalid shapes fail closed.
 pub fn parts_touch(a: &ColliderPart, b: &ColliderPart) -> bool {
-    if !a.is_valid() || !b.is_valid() {
+    let (Some((pa, sa)), Some((pb, sb))) = (local_shape(a), local_shape(b)) else {
         return true;
-    }
-    let (pa, sa) = local_shape(a);
-    let (pb, sb) = local_shape(b);
+    };
     rapier3d::parry::query::intersection_test(&pa, sa.as_ref(), &pb, sb.as_ref()).unwrap_or(true)
 }
 
 fn bounds_radius(part: &ColliderPart) -> f32 {
-    match part.geometry {
-        crate::ColliderGeometry::Box { size } => glam::Vec3::from(size).length() * 0.5,
-        crate::ColliderGeometry::Sphere { radius } => radius,
+    match &part.geometry {
+        crate::ColliderGeometry::Box { size } => glam::Vec3::from(*size).length() * 0.5,
+        crate::ColliderGeometry::Sphere { radius } => *radius,
         crate::ColliderGeometry::Capsule { height, .. } => height * 0.5,
+        crate::ColliderGeometry::ConvexHull { vertices }
+        | crate::ColliderGeometry::TriangleMesh { vertices, .. } => vertices
+            .iter()
+            .map(|v| glam::Vec3::from(*v).length_squared())
+            .fold(0.0_f32, f32::max)
+            .sqrt(),
     }
 }
 
@@ -117,8 +121,9 @@ pub fn sweep_part(
     if origin.distance_squared(obstacle.position.into()) > (reach + 0.0001).powi(2) {
         return None;
     }
-    let (a, sa) = local_shape(part);
-    let (b, sb) = local_shape(obstacle);
+    let (Some((a, sa)), Some((b, sb))) = (local_shape(part), local_shape(obstacle)) else {
+        return stop;
+    };
     let v = Vector::from(delta);
     let hit = if angular == [0.; 3] {
         cast_shapes(

@@ -1,19 +1,51 @@
 """Run from Engine with Forma, Chrome and the Web build toolchain installed."""
 
-import json, os, subprocess, tempfile, base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import base64
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mauri_binary import ENGINE, mauri
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     env = dict(os.environ)
     env.setdefault("CARGO_TARGET_DIR", str(Path("target").resolve()))
+    env["MAURI_SDK"] = str(ENGINE)
+    binary = mauri()
     with subprocess.Popen(
-        ["node", "tools/cli.mjs", "mcp", folder],
+        [binary, "mcp", folder],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
         env=env,
     ) as proc:
+        proc.stdin.write(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 0,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "clientInfo": {"name": "agent-forma", "version": "1"},
+                    },
+                }
+            )
+            + "\n"
+        )
+        proc.stdin.flush()
+        json.loads(proc.stdout.readline())
+        proc.stdin.write(
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+            + "\n"
+        )
+        proc.stdin.flush()
 
         def call(name, fail=False, **args):
             proc.stdin.write(

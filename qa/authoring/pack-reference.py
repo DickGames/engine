@@ -1,5 +1,6 @@
 """Build the public calibration game with notices, then replay its ZIP elsewhere."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mauri_binary import game_route, mauri
 from package import archive, notices, web_entries
 
 trial, out = (Path(p).resolve() for p in sys.argv[1:])
@@ -37,9 +39,16 @@ with tempfile.TemporaryDirectory() as tmp:
         if z.testzip():
             raise ValueError("CRC mismatch")
         z.extractall(moved / "dist")
-    raw = subprocess.check_output(["node", str(clone / "tools/cli.mjs"), "route", str(moved),
-                                   str(trial / "tour.json"), '{"renderer":"webgl2","trace":false}'])
-    replay = json.loads(raw)
+    env = dict(os.environ)
+    env["MAURI_SDK"] = str(clone)
+    replay = game_route(
+        mauri(clone),
+        moved,
+        trial / "tour.json",
+        {"renderer": "webgl2", "trace": False},
+        env=env,
+        cwd=clone,
+    )
     if not replay["passed"]:
         raise ValueError(replay["failure"])
     out.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Свет последней бухты</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f8eed1;background:radial-gradient(ellipse at 50% 30%,#15384a,#081722 80%);font:16px/1.4 system-ui,sans-serif;min-height:100svh;display:grid;place-items:center}
+main{width:min(94vw,940px,calc((100svh - 218px)*1.665));min-width:min(94vw,525px);padding:12px 0}
+header,footer,.stats{display:flex;align-items:center;gap:12px;justify-content:space-between}
+h1{font:bold clamp(23px,4vw,38px)/1.15 Georgia,serif;letter-spacing:-.03em;margin:0}
+button{color:#bcd6d5;font:inherit;cursor:pointer;background:none;border:1px solid #436270;border-radius:6px;padding:7px 12px;min-height:38px}
+button:hover,button:focus-visible{color:#fff3cc;border-color:#fed07a}
+.stats{font-size:14px;margin:14px 0 8px;font-weight:600}
+#hp{color:#ff866f;letter-spacing:3px}#time{color:#8ddad6;margin-right:auto}
+section{position:relative;box-shadow:0 15px 42px #07141a90;outline:2px solid #628382}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair;touch-action:manipulation}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;font:bold 30px Georgia,serif;background:#06141bc4;color:#ffda89;pointer-events:none}#overlay:empty{display:none}
+aside{position:relative;padding:15px 0 12px;min-height:80px}
+#goal{display:block;color:#ffdb92;font-size:17px}#line,footer{color:#b8cfd1;font-size:14px}
+#bag{color:#e7d4af;margin-right:auto}footer{border-top:1px solid #42606a;padding-top:11px;flex-wrap:wrap}
+@media(max-width:630px){main{padding:20px 0}header{align-items:flex-start}h1{max-width:55vw}.stats{gap:7px;font-size:13px}button{font-size:14px;padding:6px 9px}#hp{letter-spacing:1px}footer small{width:100%;order:2}aside{min-height:108px}}
+</style></head>
+<body><main>
+<header><h1>Свет последней бухты</h1><button id="coast" aria-keyshortcuts="E">Берег</button><button id="sound">Звук</button></header>
+<div class="stats"><span id="zone"></span><span id="time"></span><span id="hp"></span></div>
+<section><canvas width="320" height="192" aria-label="Карта бухты. Выберите место или объект для взаимодействия"></canvas><div id="overlay"></div></section>
+<aside aria-live="polite"><strong id="goal"></strong><span id="line"></span></aside>
+<footer><span id="bag"></span><small>Стрелки, WASD или касание · E — смена карты</small><button id="pause">Пауза</button><button id="restart">Заново</button></footer>
+</main><script type="module" src="./main.mjs"></script></body></html>

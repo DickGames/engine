@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Document, NodeIO } from "@gltf-transform/core";
 import { packRigid } from "./rigid-outfit.mjs";
+import { nativeBinary } from "./fixtures/mauri.mjs";
 const io = new NodeIO();
 function fixture() {
   const d = new Document(),
@@ -122,23 +123,21 @@ test("CLI and MCP create new files only and keep project boundaries", async (t) 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { spawnSync } = await import("node:child_process");
-  const { fileURLToPath } = await import("node:url");
   const dir = await mkdtemp(join(tmpdir(), "pack-rigid-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const bin = nativeBinary();
   const bytes = await io.writeBinary(fixture().d);
   await writeFile(join(dir, "in.glb"), bytes);
-  const run = (args, input) =>
-    spawnSync(process.execPath, [cli, ...args], {
-      cwd: dir,
-      input,
-      encoding: "utf8",
-      timeout: 10000,
-    });
-  const first = run(["pack-rigid", "in.glb", "out.glb"]);
+  const runCall = (args) =>
+    spawnSync(
+      bin,
+      ["call", "asset_pack_rigid", ".", JSON.stringify(args)],
+      { cwd: dir, encoding: "utf8", timeout: 120000 },
+    );
+  const first = runCall({ path: "in.glb", output: "out.glb" });
   assert.equal(first.status, 0, first.stderr);
-  assert.equal(JSON.parse(first.stdout).after, 1);
-  assert.notEqual(run(["pack-rigid", "in.glb", "in.glb"]).status, 0);
+  assert.equal(JSON.parse(first.stdout).stats.after, 1);
+  assert.notEqual(runCall({ path: "in.glb", output: "in.glb" }).status, 0);
   assert.deepEqual(new Uint8Array(await readFile(join(dir, "in.glb"))), bytes);
   const input =
     ["mcp.glb", "../escape.glb"]
@@ -154,7 +153,12 @@ test("CLI and MCP create new files only and keep project boundaries", async (t) 
         }),
       )
       .join("\n") + "\n";
-  const result = run(["mcp", "."], input);
+  const result = spawnSync(bin, ["mcp", "."], {
+    cwd: dir,
+    input,
+    encoding: "utf8",
+    timeout: 120000,
+  });
   assert.equal(result.status, 0, result.stderr);
   const messages = result.stdout.trim().split("\n").map(JSON.parse);
   assert.ok(

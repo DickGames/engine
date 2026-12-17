@@ -35,13 +35,15 @@
 
 ```sh
 npm ci --prefix tools
+cargo +stable build --locked --release --manifest-path tools/mauri/Cargo.toml
+export MAURI_BIN="$PWD/tools/mauri/target/release/mauri"
 cargo +stable test --workspace --locked
 cargo +stable test -p engine-viewer --test gpu -- --ignored
 node --test tools/test.mjs
 node tools/agent-e2e.mjs
-node tools/cli.mjs build examples/puzzle
-node tools/cli.mjs build examples/arcade
-node tools/cli.mjs build examples/blank
+mauri build examples/puzzle
+mauri build examples/arcade
+mauri build examples/blank
 cp qa/comparison/grid.html examples/blank/dist/
 node qa/lifecycle.mjs examples/puzzle/dist /tmp/lifecycle.json
 node qa/quality.mjs examples/puzzle/dist examples/arcade/dist /tmp/quality.json

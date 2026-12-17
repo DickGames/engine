@@ -1,0 +1,20 @@
+{
+  "id": "beacon-run",
+  "title": "beacon-run",
+  "help": "Arrow keys or WASD to move · collect all three beacons · avoid hazards · R restarts",
+  "width": 288,
+  "height": 240,
+  "atlasWidth": 16,
+  "atlasHeight": 1,
+  "keys": {
+    "ArrowLeft": 0,
+    "KeyA": 0,
+    "ArrowRight": 1,
+    "KeyD": 1,
+    "ArrowUp": 2,
+    "KeyW": 2,
+    "ArrowDown": 3,
+    "KeyS": 3,
+    "KeyR": 66
+  }
+}

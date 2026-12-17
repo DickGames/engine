@@ -8,12 +8,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { nativeGameId } from "../tools/game-id.mjs";
+import { nativeBinary } from "../tools/fixtures/mauri.mjs";
 
 const run = promisify(execFile);
 if (process.platform !== "darwin" || !process.argv[2]) throw Error("Pass a Stairwell project on macOS");
 const project = await realpath(process.argv[2]);
 const report = process.argv[3];
 const sdk = fileURLToPath(new URL("../", import.meta.url));
+const bin = nativeBinary();
 const scratch = await mkdtemp(join(tmpdir(), "stairwell-native-"));
 const helper = join(scratch, "key");
 const gameId = await nativeGameId(project);
@@ -39,17 +41,17 @@ const score = expected => until(async () => {
 
 async function launch() {
   log = "";
-  game = spawn(process.execPath, [join(sdk, "tools/cli.mjs"), "native", project], {
+  game = spawn(bin, ["native", project], {
     detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ENGINE_SAVE_DIR: scratch },
   });
   game.stderr.on("data", part => { log = (log + part).slice(-12000); });
   closed = new Promise((resolve, reject) => { game.once("close", resolve); game.once("error", reject); });
   pid = await until(async () => {
-    const rows = (await run("ps", ["-axo", "pid=,ppid=,comm="])).stdout.split("\n");
-    const child = rows.map(row => row.trim().split(/\s+/)).find(fields =>
-      Number(fields[1]) === game.pid && fields.at(-1).endsWith("/sdk-native-player"));
-    return child?.[0];
-  }, "CLI did not open the native player", 600000);
+    const rows = (await run("ps", ["-axo", "pid=,command="])).stdout.split("\n");
+    const child = rows.map(row => row.trim()).find(line =>
+      line.includes("/sdk-native-player ") && line.includes(project));
+    return child?.split(/\s+/, 1)[0];
+  }, "mauri did not open the native player", 600000);
   return score(0);
 }
 
@@ -118,7 +120,7 @@ try {
   assert(continued.player[0] < restored.player[0] - 0.3);
   assert(continued.cratePosition[0] >= 4 && continued.delivered);
   const finalTitle = await score(1);
-  const result = { platform: "macOS", method: "Two independent native CLI launches with isolated disk storage and PID-targeted keyboard events",
+  const result = { platform: "macOS", method: "Two independent native mauri launches with isolated disk storage and PID-targeted keyboard events",
     titles: [fresh, firstTitle, restarted, restoredTitle, finalTitle], scene: savedDoc.scene,
     savedTick: savedDoc.tick, restoredTick: restoredDoc.tick, continuedTick: continuedDoc.tick,
     exactDocumentMatchBeforeFirstTick: true, saved, restored, continued };

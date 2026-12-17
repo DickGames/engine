@@ -1,4 +1,8 @@
 mod rolling;
+mod hinge;
+pub use hinge::Hinge;
+mod bone_chain;
+pub use bone_chain::{BoneChain, BoneLink};
 mod debug;
 mod translation;
 use crate::{BodyInput, BodyKind, Contact, V3};
@@ -126,24 +130,38 @@ fn collision_groups(layers: u32, mask: u32) -> InteractionGroups {
     )
 }
 
-pub(crate) fn local_shape(part: &crate::ColliderPart) -> (Isometry<f32>, SharedShape) {
+pub(crate) fn local_shape(part: &crate::ColliderPart) -> Option<(Isometry<f32>, SharedShape)> {
     use crate::ColliderGeometry::*;
+    if !part.is_valid() {
+        return None;
+    }
     let [x, y, z, w] = part.rotation;
     let rot = Rotation::from_quaternion(rapier3d::na::Quaternion::new(w, x, y, z));
     let pose = Isometry::from_parts(part.position.into(), rot);
-    let shape = match part.geometry {
+    let shape = match &part.geometry {
         Box { size: [x, y, z] } => SharedShape::cuboid(x * 0.5, y * 0.5, z * 0.5),
-        Sphere { radius } => SharedShape::ball(radius),
+        Sphere { radius } => SharedShape::ball(*radius),
         Capsule { radius, height } => {
             let half_segment = height * 0.5 - radius;
             if half_segment > 0. {
-                SharedShape::capsule_y(half_segment, radius)
+                SharedShape::capsule_y(half_segment, *radius)
             } else {
-                SharedShape::ball(radius)
+                SharedShape::ball(*radius)
             }
         }
+        ConvexHull { vertices } => {
+            let points: Vec<Point<Real>> = vertices.iter().copied().map(Point::from).collect();
+            SharedShape::convex_hull(&points)?
+        }
+        TriangleMesh {
+            vertices,
+            triangles,
+        } => {
+            let points: Vec<Point<Real>> = vertices.iter().copied().map(Point::from).collect();
+            SharedShape::trimesh(points, triangles.clone())
+        }
     };
-    (pose, shape)
+    Some((pose, shape))
 }
 
 /// A grounded rider follows a point expressed in the supporting collider's frame.
@@ -254,6 +272,35 @@ impl Physics {
         {
             return Err(format!("Invalid or duplicate body: {}", e.id));
         }
+        if def
+            .colliders
+            .as_ref()
+            .is_some_and(|parts| parts.iter().any(|p| !def.allows_collider(p)))
+        {
+            return Err(format!(
+                "Dynamic body cannot use triangle mesh collider: {}",
+                e.id
+            ));
+        }
+        let collider = match def.colliders.as_deref() {
+            Some([part]) => {
+                let (pose, shape) = local_shape(part)
+                    .ok_or_else(|| format!("Invalid collider geometry: {}", e.id))?;
+                ColliderBuilder::new(shape).position(pose)
+            }
+            Some(parts) => {
+                let shapes = parts
+                    .iter()
+                    .map(local_shape)
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| format!("Invalid collider geometry: {}", e.id))?;
+                ColliderBuilder::compound(shapes)
+            }
+            None => match e.sphere {
+                true => ColliderBuilder::ball(e.scale[0] * 0.5),
+                _ => ColliderBuilder::cuboid(e.scale[0] * 0.5, e.scale[1] * 0.5, e.scale[2] * 0.5),
+            },
+        };
         self.query_dirty = true;
         let q = e.rotation;
         let rot = Rotation::from_quaternion(rapier3d::na::Quaternion::new(q[3], q[0], q[1], q[2]));
@@ -270,17 +317,6 @@ impl Physics {
             builder = builder.lock_rotations()
         }
         let h = self.bodies.insert(builder.build());
-        let collider = match def.colliders.as_deref() {
-            Some([part]) => {
-                let (pose, shape) = local_shape(part);
-                ColliderBuilder::new(shape).position(pose)
-            }
-            Some(parts) => ColliderBuilder::compound(parts.iter().map(local_shape).collect()),
-            None => match e.sphere {
-                true => ColliderBuilder::ball(e.scale[0] * 0.5),
-                _ => ColliderBuilder::cuboid(e.scale[0] * 0.5, e.scale[1] * 0.5, e.scale[2] * 0.5),
-            },
-        };
         let collider = collider
             .collision_groups(collision_groups(def.collision_layers, def.collision_mask))
             .sensor(def.sensor)
@@ -399,6 +435,23 @@ impl Physics {
             self.unindexed.clear();
         }
     }
+    /// Kinematic decks and dynamic platforms may retain/apply `move_with_platform`
+    /// carry. Sensors never qualify; other character controllers (bodies that
+    /// currently track a support point) are not platforms either.
+    fn platform_carries_riders(&self, collider: &Collider) -> bool {
+        if collider.is_sensor() {
+            return false;
+        }
+        let Some(parent) = collider.parent() else {
+            return false;
+        };
+        if self.supports.contains_key(&parent) {
+            return false;
+        }
+        let body = &self.bodies[parent];
+        body.is_kinematic() || body.is_dynamic()
+    }
+
     /// Check the actual walkable support before accepting a jump edge. A floor
     /// may have moved away or been removed since the previous simulation tick.
     pub fn character_on_floor(&mut self, id: &str, slope_degrees: f32) -> Option<bool> {
@@ -494,10 +547,7 @@ impl Physics {
             if let Some(deck) = self.colliders.get(support.collider).filter(|_| stayed) {
                 let desired = deck.position() * support.local - support.world;
                 retained_ground = desired.norm_squared() < 1.0e-10;
-                if follows
-                    && !retained_ground
-                    && deck.parent().is_some_and(|h| self.bodies[h].is_kinematic())
-                {
+                if follows && !retained_ground && self.platform_carries_riders(deck) {
                     // The deck has already moved. Sweep its rider against the rest of the
                     // world before testing the rider's own input against the new deck pose.
                     carry = controller
@@ -664,10 +714,7 @@ impl Physics {
                 if hit.normal1.y >= controller.max_slope_climb_angle.cos() {
                     grounded = true;
                     let ground = &self.colliders[other];
-                    if ground
-                        .parent()
-                        .is_some_and(|h| self.bodies[h].is_kinematic())
-                    {
+                    if self.platform_carries_riders(ground) {
                         // Use the body origin, including for a collider with a local offset.
                         let world = Point::from(body.translation() + (carry + result.translation));
                         self.supports.insert(
@@ -817,8 +864,8 @@ impl Physics {
             return None;
         }
         let direction = unit_direction(direction)?;
+        let (pose, shape) = local_shape(part)?;
         self.refresh_query();
-        let (pose, shape) = local_shape(part);
         let (handle, hit) = self.query.cast_shape(
             &self.bodies,
             &self.colliders,
@@ -844,8 +891,10 @@ impl Physics {
         if !part.is_valid() {
             return Vec::new();
         }
+        let Some((pose, shape)) = local_shape(part) else {
+            return Vec::new();
+        };
         self.refresh_query();
-        let (pose, shape) = local_shape(part);
         let mut hits = Vec::new();
         self.query.intersections_with_shape(
             &self.bodies,

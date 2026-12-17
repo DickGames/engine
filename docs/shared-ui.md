@@ -41,15 +41,15 @@
 
 ## Воспроизведение
 
-Из корня SDK с Cargo и графическим адаптером выполнить
+Из корня SDK с Cargo, графическим адаптером и собранным `mauri` выполнить
 
 ```sh
 cargo test --locked -p engine-ui
-node tools/cli.mjs ui-snapshot examples/relay crates/ui/examples/relay-state.json /tmp/relay.png 390 844
+mauri call ui_snapshot examples/relay '{"state":{"hud":{"title":"Западная пристань","status":"playing","message":"Зажгите фонарь у воды","values":{"level":1,"count":2,"total":4}},"player":{"paused":false}},"width":390,"height":844}'
 node --test qa/ui-snapshot.test.mjs
 ```
 
-MCP `ui_snapshot` принимает объект `state` и необязательные `width`, `height` от 1 до 4096. По умолчанию 1280 × 720. Возвращает PNG авторских панелей без запуска игры. [Тест](../qa/ui-snapshot.test.mjs) сравнивает CLI и MCP на одном адаптере. Между разными GPU сравнивать геометрию, читаемость и команды с допуском на сглаживание.
+`mauri call ui_snapshot` и MCP `ui_snapshot` (`mauri mcp examples/relay`) принимают объект `state` и необязательные `width`, `height` от 1 до 4096. По умолчанию 1280 × 720. Ответ — PNG авторских панелей (base64) без запуска игры. [Тест](../qa/ui-snapshot.test.mjs) импортирует `nativeBinary` из `tools/fixtures/mauri.mjs` и сравнивает `call` с MCP на одном адаптере. Между разными GPU сравнивать геометрию, читаемость и команды с допуском на сглаживание.
 
 ## Overlay
 

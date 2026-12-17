@@ -1,5 +1,14 @@
 //! Shared indexed forward renderer used by browser and native hosts.
 pub mod asset;
+pub mod procedural;
+pub mod decal;
+pub mod solid_grid;
+pub mod view_target;
+pub mod post_process;
+pub mod ambient_occlusion;
+pub mod screen_effect;
+pub mod morph;
+pub mod compressed_texture;
 mod crowd_quality;
 mod pose_points;
 mod reach;
@@ -9,6 +18,8 @@ mod model_cost;
 mod compact_vertices;
 mod rigid_bounds;
 use model_cost::ModelCost;
+mod cascades;
+mod local_shadow;
 mod gpu_time;
 mod lighting;
 mod reflection;
@@ -19,7 +30,9 @@ mod texture;
 use asset::{Asset, Material, Primitive, Skeleton, Vertex};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3};
-pub use lighting::Lighting;
+pub use lighting::{Lighting, PointLight};
+pub use texture::upload_material_image;
+pub use engine_embedded::gpu::texture_compression_features;
 use lighting::Shadow;
 use serde::Deserialize;
 use std::{collections::HashMap, mem::size_of};
@@ -74,6 +87,18 @@ impl Default for Camera {
             fov: fov(),
             ortho_height: None,
             ortho_min_width: None,
+        }
+    }
+}
+
+impl Camera {
+    /// Perspective or orthographic projection for `aspect` (`width / height`), matching [`Renderer::draw`].
+    pub fn projection_matrix(&self, aspect: f32) -> Mat4 {
+        if let Some(h) = self.ortho_height.filter(|h| *h > 0.) {
+            let h = h.max(self.ortho_min_width.unwrap_or(0.) / aspect) / 2.;
+            Mat4::orthographic_rh(-aspect * h, aspect * h, -h, h, 0.03, 1000.)
+        } else {
+            Mat4::perspective_rh(self.fov.clamp(5., 160.).to_radians(), aspect, 0.03, 1000.)
         }
     }
 }
@@ -162,8 +187,22 @@ struct Model {
     skeleton: Option<Skeleton>,
 }
 type Palette = [[f32; 4]; 4];
+
+/// Per-entity direct lighting receiver mask bit for `Lighting.points` index `0` (first point lamp each frame).
+pub const DIRECT_LIGHT_RECEIVER_POINT0: u8 = 1 << 0;
+/// Point lamp at `Lighting.points` index `1`.
+pub const DIRECT_LIGHT_RECEIVER_POINT1: u8 = 1 << 1;
+/// Point lamp at `Lighting.points` index `2`.
+pub const DIRECT_LIGHT_RECEIVER_POINT2: u8 = 1 << 2;
+/// Point lamp at `Lighting.points` index `3` (fourth slot).
+pub const DIRECT_LIGHT_RECEIVER_POINT3: u8 = 1 << 3;
+/// Directional sunlight from `Lighting.direction` / `Lighting.intensity`.
+pub const DIRECT_LIGHT_RECEIVER_SUN: u8 = 1 << 4;
+/// All direct receivers enabled; used when no per-entity override is stored.
+pub const DIRECT_LIGHT_RECEIVER_MASK_ALL: u8 = 0x1F;
 struct Draw<'a> {
     atlas:f32,
+    direct_light_mask: f32,
     model: &'a Model,
     mesh: usize,
     matrix: Mat4,
@@ -195,6 +234,11 @@ pub struct Renderer {
     models: HashMap<String, Model>,
     costs: Vec<ModelCost>,
     shadow: Shadow,
+    near_shadow_radius: Option<f32>,
+    near_shadow_globals: Option<(Buffer, BindGroup)>,
+    shadow_cascade_tiles: u32,
+    local_shadow_light: Option<usize>,
+    local_shadow_globals: Option<[(Buffer, BindGroup); 6]>,
     exposure: engine_embedded::environment::Exposure,
     crowd: crowd_quality::CrowdQuality,
     points:pose_points::Points,
@@ -208,11 +252,14 @@ pub struct Renderer {
     instances: Buffer,
     cap: usize,
     instance_cache: Vec<InstanceData>,
+    direct_light_receiver_overrides: HashMap<String, u8>,
     incremental_uploads: bool,
     upload_bytes: usize,
     asset_input_total: u64,
     asset_geometry_texture_total: u64,
     depth: TextureView,
+    /// When true, the forward pass stores depth for depth-texture sampling (offscreen probes).
+    pub(crate) depth_attachment_store: bool,
     samples: u32,
     multisampled: Option<TextureView>,
     width: u32,
@@ -264,6 +311,14 @@ fn bind_block(device: &Device, layout: &BindGroupLayout, buffer: &Buffer) -> Bin
         }],
     })
 }
+// The view, both cascades and every cube face have the same uniform layout.
+// They need distinct buffers because queue writes precede the render pass.
+fn scene_block(device: &Device, layout: &BindGroupLayout, name: &str) -> (Buffer, BindGroup) {
+    let buffer = uniform(device, name, lighting::SCENE_BYTES);
+    let bind = bind_block(device, layout, &buffer);
+    (buffer, bind)
+}
+
 fn attachment(device: &Device, width: u32, height: u32, format: TextureFormat, samples:u32) -> TextureView {
     device
         .create_texture(&TextureDescriptor {
@@ -364,6 +419,26 @@ impl Renderer {
         requested: u32,
         trace: bool,
     ) -> Result<Self, String> {
+        Self::opened(instance, surface, width, height, requested, trace, false).await
+    }
+    /// Same as [`Self::new`] but requests adapter-supported block-compressed texture features.
+    pub async fn with_texture_compression(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, String> {
+        Self::opened(instance, surface, width, height, 1, false, true).await
+    }
+    async fn opened(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+        width: u32,
+        height: u32,
+        requested: u32,
+        trace: bool,
+        texture_compression: bool,
+    ) -> Result<Self, String> {
         if !matches!(requested, 1 | 4) {
             return Err("Expected 1 or 4 samples".into());
         }
@@ -372,13 +447,22 @@ impl Renderer {
             device,
             queue,
             format,
-        } = engine_embedded::gpu::GraphicsDevice::open_profiled(
-            instance,
-            surface,
-            PowerPreference::default(),
-            trace,
-        )
-        .await?;
+        } = if texture_compression {
+            engine_embedded::gpu::GraphicsDevice::open_with_texture_compression(
+                instance,
+                surface,
+                PowerPreference::default(),
+            )
+            .await?
+        } else {
+            engine_embedded::gpu::GraphicsDevice::open_profiled(
+                instance,
+                surface,
+                PowerPreference::default(),
+                trace,
+            )
+            .await?
+        };
         let backend = format!("{:?}", adapter.get_info().backend);
         let flags=|f:TextureFormat| if adapter.get_info().backend==Backend::BrowserWebGpu {
             f.guaranteed_format_features(device.features()).flags
@@ -466,8 +550,7 @@ impl Renderer {
                 }));
             }
         }
-        let ub = uniform(&device, "Scene matrices", lighting::SCENE_BYTES);
-        let bind = bind_block(&device, &camera_layout, &ub);
+        let (ub, bind) = scene_block(&device, &camera_layout, "Scene matrices");
         let skin = uniform(&device, "Skin palette", 4096);
         let bones = bind_block(&device, &skin_layout, &skin);
         let sampler = device.create_sampler(&SamplerDescriptor {
@@ -528,6 +611,11 @@ impl Renderer {
             sampler,
             white,
             shadow,
+            near_shadow_radius: None,
+            near_shadow_globals: None,
+            shadow_cascade_tiles: 0,
+            local_shadow_light: None,
+            local_shadow_globals: None,
             crowd: Default::default(),
             points:Default::default(),
             reaches:Default::default(),
@@ -544,11 +632,15 @@ impl Renderer {
             cap: 1,
             exposure: Default::default(),
             instance_cache: Vec::new(),
+            direct_light_receiver_overrides: HashMap::new(),
             incremental_uploads: true,
             upload_bytes: 0,
             asset_input_total: 0,
             asset_geometry_texture_total: 0,
-            depth: ds, samples, multisampled,
+            depth: ds,
+            depth_attachment_store: false,
+            samples,
+            multisampled,
             width,
             height,
         };
@@ -590,11 +682,7 @@ impl Renderer {
         textures: &HashMap<(usize, bool), TextureView>,
         samplers: &HashMap<texture::Sampling, Sampler>,
     ) -> SurfaceMaterial {
-        let data = [
-            m.color,
-            [m.roughness, m.metallic, m.unlit as u8 as f32, m.cutoff],
-            [m.normal.is_some() as u8 as f32, 0., 0., 0.],
-        ];
+        let data = m.uniform_data();
         let u = self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("Material parameters"),
             contents: bytemuck::cast_slice(&data),
@@ -633,10 +721,21 @@ impl Renderer {
         }
     }
     pub fn install_glb(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        self.install_glb_ktx2_overrides(key, bytes, None)
+    }
+    /// Load a GLB, optionally substituting per-image GPU-ready KTX2 mip chains.
+    ///
+    /// `ktx2_by_image` maps glTF image indices to prioritized `(format, bytes)` pairs.
+    /// See [`texture::upload_material_image`] for validation and fallback rules.
+    pub fn install_glb_ktx2_overrides(
+        &mut self,
+        key: &str,
+        bytes: &[u8],
+        ktx2_by_image: Option<&HashMap<usize, &[(compressed_texture::CompressedFormat, &[u8])]>>,
+    ) -> Result<(), String> {
         let mut marked=Vec::new();
         let asset = Asset::load_marked(bytes,&mut marked)?;
         let rigid_bounds=rigid_bounds::Bounds::build(&asset,&marked);
-        self.crowd.invalidate(key);
         let mut image_usage = HashMap::<(usize, bool), bool>::new();
         let mut samplers = HashMap::new();
         for m in &asset.materials {
@@ -653,11 +752,15 @@ impl Renderer {
         let mut textures = HashMap::new();
         for ((index, srgb), mips) in image_usage {
             let image = &asset.images[index];
-            let limit = self.device.limits().max_texture_dimension_2d;
-            if image.width > limit || image.height > limit {
-                return Err("Material texture exceeds GPU dimensions".into());
-            }
-            let (view, bytes) = texture::upload(&self.device, &self.queue, image, srgb, mips);
+            let variants = ktx2_by_image.and_then(|m| m.get(&index).copied());
+            let (view, bytes) = texture::upload_material_image(
+                &self.device,
+                &self.queue,
+                image,
+                srgb,
+                mips,
+                variants,
+            )?;
             textures.insert((index, srgb), view);
             texture_bytes += bytes;
         }
@@ -671,6 +774,7 @@ impl Renderer {
             .into_iter()
             .map(|p| upload(&self.device, p))
             .collect();
+        self.crowd.invalidate(key);
         self.asset_input_total += bytes.len() as u64;
         self.asset_geometry_texture_total += texture_bytes
             + meshes.iter().map(|m| m.v.size() + m.i.size()).sum::<u64>();
@@ -738,7 +842,7 @@ impl Renderer {
             "approachSamples":self.crowd.approach_samples,"contactSamples":self.crowd.contact_samples,"sampledActors":self.crowd.sampled,"reusedActors":self.crowd.reused,
             "shadowActors":if self.shadow.enabled {self.crowd.shadowed}else{0},
             "poseCacheBytes":self.crowd.bytes(),"paletteUploadBytes":self.palette_upload_bytes,
-            "shadowPixels":if self.shadow.enabled {1024*1024}else{1},"depthPixels":self.width as u64*self.height as u64,"drawCalls":self.last_draws,"visibleInstances":self.last_instances,"triangles":self.last_triangles})
+            "shadowPixels":if self.shadow.enabled {1024*1024}else{1},"shadowCascadeTiles":self.shadow_cascade_tiles,"shadowLocalFaces":if self.local_shadow_globals.is_some(){6}else{0},"depthPixels":self.width as u64*self.height as u64,"drawCalls":self.last_draws,"visibleInstances":self.last_instances,"triangles":self.last_triangles})
     }
     pub fn set_physics_debug(
         &mut self,
@@ -834,11 +938,101 @@ impl Renderer {
     pub fn set_reflections(&mut self, enabled: bool) {
         self.reflections = enabled;
     }
+    /// Select one of the four point lights by index. Its six faces share the
+    /// existing depth atlas with the sun when frame shadows are enabled.
+    /// Pass None to restore full resolution for the sun.
+    pub fn set_local_shadow_light(&mut self, index: Option<usize>) {
+        self.local_shadow_light = index.filter(|i| *i < 4);
+    }
+    /// Opt-in near directional shadow tile radius in world units. `None` or invalid values keep a single full-scene shadow map.
+    pub fn set_near_shadow_radius(&mut self, radius: Option<f32>) {
+        self.near_shadow_radius = cascades::valid_near_shadow_radius(radius);
+        // Each tile needs distinct bindings. Both passes execute after queue writes.
+        if self.near_shadow_radius.is_some() {
+            self.near_shadow_globals.get_or_insert_with(|| {
+                scene_block(&self.device, &self.camera_layout, "Near shadow scene")
+            });
+        } else {
+            self.near_shadow_globals = None;
+        }
+    }
     pub fn set_lightmap_enabled(&mut self,enabled:bool){self.lightmap_enabled=enabled;}
+    /// Opt-in mask of which direct lamps illuminate a frame entity (bits [`DIRECT_LIGHT_RECEIVER_*`]).
+    /// Indirect / ambient and cast shadows for other objects are unchanged.
+    pub fn set_direct_light_receiver_mask(
+        &mut self,
+        entity_id: &str,
+        mask: u8,
+    ) -> Result<(), String> {
+        if entity_id.is_empty() {
+            return Err("direct light receiver override requires a non-empty entity id".into());
+        }
+        if mask > DIRECT_LIGHT_RECEIVER_MASK_ALL {
+            return Err(format!(
+                "direct light receiver mask must be at most {DIRECT_LIGHT_RECEIVER_MASK_ALL}, got {mask}"
+            ));
+        }
+        self.direct_light_receiver_overrides
+            .insert(entity_id.to_string(), mask);
+        Ok(())
+    }
+    /// Remove a per-entity direct lighting mask; the entity receives all direct lamps again.
+    pub fn clear_direct_light_receiver_mask(&mut self, entity_id: &str) {
+        self.direct_light_receiver_overrides.remove(entity_id);
+    }
+    pub fn clear_direct_light_receiver_masks(&mut self) {
+        self.direct_light_receiver_overrides.clear();
+    }
     pub fn reset_exposure(&mut self) {
         self.exposure = Default::default();
     }
+    /// Per-frame pose graph overrides keyed by entity id. Each entry must reference a visible
+    /// frame entity whose loaded model includes a skeleton matching the graph.
+    pub fn validate_pose_graphs(
+        &self,
+        frame: &Frame,
+        pose_graphs: &HashMap<&str, &asset::pose_graph::PoseGraph>,
+    ) -> Result<(), String> {
+        for (&id, graph) in pose_graphs {
+            let Some(entity) = frame.entities.iter().find(|e| e.id == id) else {
+                return Err(format!("Pose graph override references unknown entity: {id}"));
+            };
+            if !entity.visible {
+                return Err(format!("Pose graph override entity is not visible: {id}"));
+            }
+            let key = entity
+                .asset
+                .as_deref()
+                .or(entity.shape.as_deref())
+                .unwrap_or("box");
+            if key == "none" {
+                return Err(format!("Pose graph override entity has no renderable: {id}"));
+            }
+            let Some(model) = self.models.get(key) else {
+                return Err(format!("Pose graph override model is not loaded: {key}"));
+            };
+            let Some(sk) = &model.skeleton else {
+                return Err(format!("Pose graph override requires a skinned model: {id}"));
+            };
+            graph.validate(sk)?;
+        }
+        Ok(())
+    }
+
     pub fn draw(&mut self, view: &TextureView, frame: &Frame, time: f32) -> Result<(), String> {
+        self.draw_with_pose_graphs(view, frame, time, None)
+    }
+
+    pub fn draw_with_pose_graphs(
+        &mut self,
+        view: &TextureView,
+        frame: &Frame,
+        time: f32,
+        pose_graphs: Option<&HashMap<&str, &asset::pose_graph::PoseGraph>>,
+    ) -> Result<(), String> {
+        if let Some(graphs) = pose_graphs {
+            self.validate_pose_graphs(frame, graphs)?;
+        }
         self.points.begin();
         self.reaches.begin(&frame.entities);
         let cam = &frame.camera;
@@ -851,12 +1045,7 @@ impl Renderer {
             Vec3::Y
         };
         let aspect = self.width as f32 / self.height as f32;
-        let proj = if let Some(h) = cam.ortho_height.filter(|h| *h > 0.) {
-            let h = h.max(cam.ortho_min_width.unwrap_or(0.) / aspect) / 2.;
-            Mat4::orthographic_rh(-aspect * h, aspect * h, -h, h, 0.03, 1000.)
-        } else {
-            Mat4::perspective_rh(cam.fov.clamp(5., 160.).to_radians(), aspect, 0.03, 1000.)
-        };
+        let proj = cam.projection_matrix(aspect);
         let clip = proj * Mat4::look_to_rh(eye, dir, up);
         self.shadow
             .set_enabled(&self.device, frame.lighting.shadows);
@@ -886,13 +1075,24 @@ impl Renderer {
         }
         self.crowd.begin(time);
         if self.crowd.grouped() {
-            for e in frame.entities.iter().filter(|e|e.visible) {
-                let key=e.asset.as_deref().or(e.shape.as_deref()).unwrap_or("box");
-                if !self.models.get(key).is_some_and(|m|m.skeleton.is_some())
-                    || Quat::from_array(e.rotation).length_squared()<0.000001
-                    || e.scale.iter().any(|x|x.abs()<1e-10){continue}
-                self.crowd.observe(&e.id,key,e.animation.as_deref(),&e.animation_layers,
-                    eye.distance(Vec3::from(e.position)));
+            for e in frame.entities.iter().filter(|e| e.visible) {
+                if pose_graphs.is_some_and(|g| g.contains_key(e.id.as_str())) {
+                    continue;
+                }
+                let key = e.asset.as_deref().or(e.shape.as_deref()).unwrap_or("box");
+                if !self.models.get(key).is_some_and(|m| m.skeleton.is_some())
+                    || Quat::from_array(e.rotation).length_squared() < 0.000001
+                    || e.scale.iter().any(|x| x.abs() < 1e-10)
+                {
+                    continue;
+                }
+                self.crowd.observe(
+                    &e.id,
+                    key,
+                    e.animation.as_deref(),
+                    &e.animation_layers,
+                    eye.distance(Vec3::from(e.position)),
+                );
             }
         }
         let mut draws = Vec::new();
@@ -916,6 +1116,11 @@ impl Renderer {
             );
             let atlas=map.iter().position(|m|m.receiver.as_deref()==Some(e.id.as_str()))
                 .map_or(0.,|i|(i+1) as f32);
+            let direct_light_mask = self
+                .direct_light_receiver_overrides
+                .get(e.id.as_str())
+                .copied()
+                .unwrap_or(DIRECT_LIGHT_RECEIVER_MASK_ALL) as f32;
             let (mut forward_entity,mut shadow_entity)=(false,false);
             let mut append = |index: usize, matrix: Mat4, palette: usize, casts_shadow:bool, bounds:Option<(Vec3,Vec3)>| {
                 let mesh = &model.meshes[index];
@@ -941,6 +1146,7 @@ impl Renderer {
                 shadow_entity |= self.shadow.enabled && casts_shadow && model.mats[mesh.mat].mode < 2;
                 draws.push(Draw {
                     atlas,
+                    direct_light_mask,
                     model,
                     mesh: index,
                     matrix,
@@ -952,12 +1158,29 @@ impl Renderer {
                 });
             };
             if let Some(sk) = &model.skeleton {
-                let (poses,casts_shadow,mut group_slots) = self.crowd.evaluate(
-                    &mut self.pose_scratch,&e.id,key,sk,e.animation.as_deref(),
-                    &e.animation_layers,time,eye.distance(Vec3::from(e.position)),
-                )?;
-                let poses=self.reaches.apply(&e.id,world,sk,poses);
-                self.points.record(&e.id,world,Some((poses,&sk.order)));
+                let graph_override =
+                    pose_graphs.and_then(|maps| maps.get(e.id.as_str()).copied());
+                let mut crowd_group: Option<&mut Vec<usize>> = None;
+                let (poses, casts_shadow) = if let Some(graph) = graph_override {
+                    let matrices = graph.evaluate_into(&mut self.pose_scratch, sk)?;
+                    let poses = self.reaches.apply(&e.id, world, sk, matrices);
+                    (poses, true)
+                } else {
+                    let (poses, casts_shadow, group_slots) = self.crowd.evaluate(
+                        &mut self.pose_scratch,
+                        &e.id,
+                        key,
+                        sk,
+                        e.animation.as_deref(),
+                        &e.animation_layers,
+                        time,
+                        eye.distance(Vec3::from(e.position)),
+                    )?;
+                    crowd_group = group_slots;
+                    let poses = self.reaches.apply(&e.id, world, sk, poses);
+                    (poses, casts_shadow)
+                };
+                self.points.record(&e.id, world, Some((poses, &sk.order)));
                 for &i in &sk.order {
                     let node = sk.nodes[i];
                     if let Some(mi) = node.mesh {
@@ -965,20 +1188,30 @@ impl Renderer {
                         let palette = if let Some(si) = node.skin {
                             let skin = &sk.skins[si];
                             let inverse = pose.inverse();
-                            let matrices=skin.joints
-                                    .iter()
-                                    .zip(&skin.inverse)
-                                    .map(|(&j, b)| (inverse * poses[j] * *b).to_cols_array_2d())
-                                    .collect();
-                            let (slot,reused)=model_cost::palette_slot(&mut bones,group_slots.as_deref_mut(),model.cost_slot,matrices);
-                            if reused {self.costs[model.cost_slot].palette_reuses+=1;}
+                            let matrices = skin
+                                .joints
+                                .iter()
+                                .zip(&skin.inverse)
+                                .map(|(&j, b)| (inverse * poses[j] * *b).to_cols_array_2d())
+                                .collect();
+                            let (slot, reused) = model_cost::palette_slot(
+                                &mut bones,
+                                crowd_group.as_deref_mut(),
+                                model.cost_slot,
+                                matrices,
+                            );
+                            if reused {
+                                self.costs[model.cost_slot].palette_reuses += 1;
+                            }
                             slot
                         } else {
                             0
                         };
                         for &pi in &sk.roots_meshes[mi] {
-                            let bounds=node.skin.and_then(|si|model.rigid_bounds.world(si,pi,world,poses));
-                            append(pi, world * pose, palette, casts_shadow,bounds);
+                            let bounds = node
+                                .skin
+                                .and_then(|si| model.rigid_bounds.world(si, pi, world, poses));
+                            append(pi, world * pose, palette, casts_shadow, bounds);
                         }
                     }
                 }
@@ -1000,10 +1233,36 @@ impl Renderer {
             self.queue.write_buffer(&self.shadow.lightmaps,0,bytemuck::cast_slice(&data));
             self.lightmap=map.to_vec();
         }
-        let light_clip = frame.lighting.matrix(lo, hi);
+        let local_views = if self.shadow.enabled {
+            local_shadow::plan(&frame.lighting.points, self.local_shadow_light)
+        } else {
+            None
+        };
+        if local_views.is_some() {
+            self.local_shadow_globals.get_or_insert_with(|| std::array::from_fn(|_| {
+                scene_block(&self.device, &self.camera_layout, "Point shadow face")
+            }));
+        } else {
+            self.local_shadow_globals = None;
+        }
+        let mut shadow_views = cascades::plan(
+            &frame.lighting,
+            self.near_shadow_radius,
+            target,
+            lo,
+            hi,
+        );
+        if local_views.is_some() {
+            shadow_views.local_light = self.local_shadow_light;
+        }
+        self.shadow_cascade_tiles = if self.shadow.enabled {
+            cascades::cascade_tile_count(&shadow_views)
+        } else {
+            0
+        };
         let mut globals = frame
             .lighting
-            .globals(clip, eye, !self.format.is_srgb(), light_clip);
+            .globals(clip, eye, !self.format.is_srgb(), &shadow_views);
         if let Some(env) = &frame.lighting.environment {
             let offset = globals.len() - engine_embedded::environment::UNIFORM_FLOATS;
             let block = &mut globals[offset..];
@@ -1016,14 +1275,6 @@ impl Renderer {
         }
         self.queue
             .write_buffer(&self.camera.0, 0, bytemuck::cast_slice(&globals));
-        if self.shadow.enabled {
-            let shadow_globals = frame.lighting.globals(light_clip, eye, false, light_clip);
-            self.queue.write_buffer(
-                &self.shadow.globals.0,
-                0,
-                bytemuck::cast_slice(&shadow_globals),
-            );
-        }
         let key = |d: &Draw| {
             let m = &d.model.meshes[d.mesh];
             (
@@ -1058,13 +1309,14 @@ impl Renderer {
         let mut end = 0;
         for (slot, draw) in draws.iter().enumerate() {
             if self.incremental_uploads && self.instance_cache.get(slot).is_some_and(|prior|
-                prior.model == draw.matrix.to_cols_array_2d() && prior.color == draw.color && prior.norm[0][3]==draw.atlas
+                prior.model == draw.matrix.to_cols_array_2d() && prior.color == draw.color && prior.norm[0][3]==draw.atlas && prior.norm[1][3]==draw.direct_light_mask
             ) {
                 continue;
             }
             let mut instance = InstanceData::new(draw.matrix, draw.color);
             // The normal matrix uses xyz only. Store the one-based atlas slot in padding.
             instance.norm[0][3]=draw.atlas;
+            instance.norm[1][3]=draw.direct_light_mask;
             if slot == self.instance_cache.len() {
                 self.instance_cache.push(instance);
             } else {
@@ -1117,7 +1369,7 @@ impl Renderer {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if self.shadow.enabled {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("Directional shadow map"),
+                label: Some("Shadow atlas"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.shadow.view,
@@ -1131,35 +1383,58 @@ impl Renderer {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.shadow.pipeline);
-            pass.set_bind_group(0, &self.shadow.globals.1, &[]);
-            let mut start = 0;
-            while start < draws.len() {
-                let d = &draws[start];
-                let k = key(d);
-                let mut end = start + 1;
-                while end < draws.len() && key(&draws[end]) == k {
-                    end += 1;
+
+            let side = cascades::SHADOW_MAP_SIDE as f32;
+            let tile = side * cascades::TILE_WIDTH;
+            let mut draw_tile = |(buffer, bind): &(Buffer, BindGroup), light_vp, x, y, width, height| {
+                let shadow_globals = frame.lighting.globals(light_vp, eye, false, &shadow_views);
+                self.queue.write_buffer(buffer, 0, bytemuck::cast_slice(&shadow_globals));
+                pass.set_bind_group(0, bind, &[]);
+                pass.set_viewport(x, y, width, height, 0., 1.);
+                let mut start = 0;
+                while start < draws.len() {
+                    let d = &draws[start];
+                    let k = key(d);
+                    let mut end = start + 1;
+                    while end < draws.len() && key(&draws[end]) == k {
+                        end += 1;
+                    }
+                    if k.0 < 2 && d.casts_shadow {
+                        let mesh = &d.model.meshes[d.mesh];
+                        let mat = &d.model.mats[mesh.mat];
+                        pass.set_bind_group(1, &mat.bind, &[]);
+                        pass.set_bind_group(2, &self.palettes[d.palette].1, &[]);
+                        pass.set_vertex_buffer(0, mesh.v.slice(..));
+                        pass.set_vertex_buffer(
+                            1,
+                            self.instances.slice(
+                                (start * size_of::<InstanceData>()) as u64
+                                    ..(end * size_of::<InstanceData>()) as u64,
+                            ),
+                        );
+                        pass.set_index_buffer(mesh.i.slice(..), mesh.fmt);
+                        pass.draw_indexed(0..mesh.n, 0, 0..(end - start) as u32);
+                        self.costs[d.model.cost_slot].shadow.submit(mesh.n, end - start);
+                        self.last_draws += 1;
+                        self.last_triangles += (mesh.n as u64 / 3) * (end - start) as u64;
+                    }
+                    start = end;
                 }
-                if k.0 < 2 && d.casts_shadow {
-                    let mesh = &d.model.meshes[d.mesh];
-                    let mat = &d.model.mats[mesh.mat];
-                    pass.set_bind_group(1, &mat.bind, &[]);
-                    pass.set_bind_group(2, &self.palettes[d.palette].1, &[]);
-                    pass.set_vertex_buffer(0, mesh.v.slice(..));
-                    pass.set_vertex_buffer(
-                        1,
-                        self.instances.slice(
-                            (start * size_of::<InstanceData>()) as u64
-                                ..(end * size_of::<InstanceData>()) as u64,
-                        ),
-                    );
-                    pass.set_index_buffer(mesh.i.slice(..), mesh.fmt);
-                    pass.draw_indexed(0..mesh.n, 0, 0..(end - start) as u32);
-                    self.costs[d.model.cost_slot].shadow.submit(mesh.n,end-start);
-                    self.last_draws += 1;
-                    self.last_triangles += (mesh.n as u64 / 3) * (end - start) as u64;
+            };
+            let sun_height = if local_views.is_some() { side * 0.5 } else { side };
+            if let Some(near) = &self.near_shadow_globals {
+                draw_tile(near, shadow_views.near, 0., 0., tile, sun_height);
+                draw_tile(&self.shadow.globals, shadow_views.far, tile, 0., tile, sun_height);
+            } else {
+                draw_tile(&self.shadow.globals, shadow_views.far, 0., 0., side, sun_height);
+            }
+            if let (Some(views), Some(bindings)) = (local_views, &self.local_shadow_globals) {
+                let face = side * 0.25;
+                for (i, (view, binding)) in views.into_iter().zip(bindings).enumerate() {
+                    let x = (i % 4) as f32 * face;
+                    let y = sun_height + (i / 4) as f32 * face;
+                    draw_tile(binding, view, x, y, face, face);
                 }
-                start = end;
             }
         }
         {
@@ -1178,7 +1453,11 @@ impl Renderer {
                     view: &self.depth,
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.),
-                        store: StoreOp::Discard,
+                        store: if self.depth_attachment_store {
+                            StoreOp::Store
+                        } else {
+                            StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),

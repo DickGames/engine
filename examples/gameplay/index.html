@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кафе у маяка · Mauri</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:12px;min-height:100svh;display:grid;place-items:center;background:#102134;color:#fff2d5;font:16px system-ui}main{width:min(100%,900px);min-width:0}header,section{display:flex;align-items:center;justify-content:space-between;gap:10px}h1{font:600 clamp(23px,4vw,38px) Georgia;margin:0}strong{color:#ffc687}canvas{display:block;width:100%;image-rendering:pixelated;border-radius:10px;margin:14px 0}section{flex-wrap:wrap}p{margin:0 0 8px}progress{width:100%;accent-color:#f5a568;height:10px}nav{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:14px}button{font:inherit;font-size:14px;padding:10px 4px;min-height:46px;border-radius:7px;background:#29465b;color:inherit;border:none;cursor:pointer;touch-action:manipulation}button:first-child{background:#ffbc71;color:#17293b;font-weight:bold}button:disabled{opacity:.52;cursor:default}button:focus-visible{outline:3px solid white}small{color:#aad3d5}footer{margin:10px 0} @media(max-width:600px){nav{grid-template-columns:repeat(2,1fr)}nav button:first-child{grid-column:span 2}body{font-size:14px}}
+</style>
+<main>
+<header><h1>Кафе у маяка</h1><strong id="coins"></strong></header>
+<canvas width="640" height="360" aria-label="Маяк, рыбный рынок, кухня и столик у моря"></canvas>
+<section><p id="status" role="status"></p><small id="route"></small></section>
+<progress max="1" aria-label="Ход действия"></progress>
+<nav><button id="order">Принять заказ</button><button id="storm"></button><button id="shift"></button><button id="cancel">Отменить</button><button id="pause">Пауза</button></nav>
+<footer><small id="hint"></small></footer>
+</main>
+<script type="module" src="./main.mjs"></script>
+</html>

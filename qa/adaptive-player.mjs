@@ -1,10 +1,17 @@
-// Run after node tools/cli.mjs build examples/puzzle.
+// Builds examples/puzzle via mauri when no dist path is passed.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {nativeBinary} from '../tools/fixtures/mauri.mjs';
 import {serveRoots} from './http.mjs';
 const {chromium,devices}=createRequire(new URL('../tools/package.json',import.meta.url))('playwright-core');
-const root=process.argv[2]||fileURLToPath(new URL('../examples/puzzle/dist',import.meta.url));
+const puzzle=fileURLToPath(new URL('../examples/puzzle',import.meta.url));
+const root=process.argv[2]||join(puzzle,'dist');
+if(!process.argv[2]){
+  execFileSync(nativeBinary(),['build',puzzle],{stdio:'inherit'});
+}
 const browser=await chromium.launch({channel:'chrome',args:['--use-angle=metal']});
 const {server,port}=await serveRoots({game:root});
 try {

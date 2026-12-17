@@ -38,7 +38,14 @@ impl Physics {
                             radius: capsule.radius,
                             height: capsule.height() + 2. * capsule.radius,
                         },
-                        _ => unreachable!("SDK collider geometry must be a supported primitive"),
+                        TypedShape::ConvexPolyhedron(hull) => ColliderGeometry::ConvexHull {
+                            vertices: hull.points().iter().map(|p| p.coords.into()).collect(),
+                        },
+                        TypedShape::TriMesh(mesh) => ColliderGeometry::TriangleMesh {
+                            vertices: mesh.vertices().iter().map(|p| p.coords.into()).collect(),
+                            triangles: mesh.indices().to_vec(),
+                        },
+                        _ => unreachable!("SDK collider geometry must be a supported shape"),
                     };
                     let q = pose.rotation.quaternion();
                     snapshot.colliders.push(DebugCollider {

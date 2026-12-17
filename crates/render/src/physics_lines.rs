@@ -47,31 +47,19 @@ impl PhysicsLines {
             };
             let mut line =
                 |a, b| self.line(position + rotation * a, position + rotation * b, color);
-            match collider.geometry {
+            match &collider.geometry {
                 ColliderGeometry::Box { size } => {
-                    let half = Vec3::from(size) * 0.5;
-                    for corner in 0..8 {
-                        let mut point = -half;
-                        for axis in 0..3 {
-                            if corner & (1 << axis) != 0 {
-                                point[axis] = half[axis];
-                            }
-                        }
-                        for axis in 0..3 {
-                            if corner & (1 << axis) == 0 {
-                                let mut end = point;
-                                end[axis] = half[axis];
-                                line(point, end);
-                            }
-                        }
-                    }
+                    let half = Vec3::from(*size) * 0.5;
+                    draw_aabb(&mut line, -half, half);
                 }
                 ColliderGeometry::Sphere { radius } => {
+                    let radius = *radius;
                     for (u, v) in [(Vec3::X, Vec3::Z), (Vec3::X, Vec3::Y), (Vec3::Z, Vec3::Y)] {
                         arc(&mut line, Vec3::ZERO, u * radius, v * radius, 32);
                     }
                 }
                 ColliderGeometry::Capsule { radius, height } => {
+                    let (radius, height) = (*radius, *height);
                     let cap = Vec3::Y * (height * 0.5 - radius);
                     for sign in [-1., 1.] {
                         let center = cap * sign;
@@ -89,6 +77,15 @@ impl PhysicsLines {
                     for axis in [Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z] {
                         line(axis * radius - cap, axis * radius + cap);
                     }
+                }
+                ColliderGeometry::ConvexHull { vertices } => {
+                    draw_convex_hull(&mut line, vertices);
+                }
+                ColliderGeometry::TriangleMesh {
+                    vertices,
+                    triangles,
+                } => {
+                    draw_triangle_mesh(&mut line, vertices, triangles);
                 }
             }
         }
@@ -161,6 +158,108 @@ impl PhysicsLines {
         }
         self.line(point, point + normal * 0.5, normal_color);
     }
+}
+
+fn draw_aabb(line: &mut impl FnMut(Vec3, Vec3), mins: Vec3, maxs: Vec3) {
+    for corner in 0..8 {
+        let mut point = mins;
+        for axis in 0..3 {
+            if corner & (1 << axis) != 0 {
+                point[axis] = maxs[axis];
+            }
+        }
+        for axis in 0..3 {
+            if corner & (1 << axis) == 0 {
+                let mut end = point;
+                end[axis] = maxs[axis];
+                line(point, end);
+            }
+        }
+    }
+}
+
+fn draw_triangle_mesh(
+    line: &mut impl FnMut(Vec3, Vec3),
+    vertices: &[[f32; 3]],
+    triangles: &[[u32; 3]],
+) {
+    let mut edges = HashSet::with_capacity(triangles.len() * 3 / 2);
+    for &[a, b, c] in triangles {
+        for (i, j) in [(a, b), (b, c), (c, a)] {
+            let key = if i < j { (i, j) } else { (j, i) };
+            if edges.insert(key) {
+                if let (Some(&va), Some(&vb)) =
+                    (vertices.get(i as usize), vertices.get(j as usize))
+                {
+                    line(Vec3::from(va), Vec3::from(vb));
+                }
+            }
+        }
+    }
+}
+
+fn draw_convex_hull(line: &mut impl FnMut(Vec3, Vec3), vertices: &[[f32; 3]]) {
+    let Some(&first) = vertices.first() else {
+        return;
+    };
+    let mut mins = Vec3::from(first);
+    let mut maxs = mins;
+    for &v in &vertices[1..] {
+        let p = Vec3::from(v);
+        mins = mins.min(p);
+        maxs = maxs.max(p);
+    }
+    let extent = (maxs - mins).length();
+    if !extent.is_finite() || extent <= 1e-6 {
+        return;
+    }
+    if vertices.len() <= 24 {
+        let eps = extent * 1e-4;
+        let mut edges = HashSet::new();
+        for i in 0..vertices.len() {
+            let a = Vec3::from(vertices[i]);
+            for j in (i + 1)..vertices.len() {
+                let b = Vec3::from(vertices[j]);
+                for k in (j + 1)..vertices.len() {
+                    let c = Vec3::from(vertices[k]);
+                    let n = (b - a).cross(c - a);
+                    let len = n.length();
+                    if !len.is_finite() || len <= 1e-6 {
+                        continue;
+                    }
+                    let dir = n / len;
+                    let mut pos = false;
+                    let mut neg = false;
+                    for (m, &v) in vertices.iter().enumerate() {
+                        if m == i || m == j || m == k {
+                            continue;
+                        }
+                        let d = (Vec3::from(v) - a).dot(dir);
+                        if d > eps {
+                            pos = true;
+                        } else if d < -eps {
+                            neg = true;
+                        }
+                        if pos && neg {
+                            break;
+                        }
+                    }
+                    if !(pos && neg) {
+                        for (u, v) in [(i, j), (j, k), (k, i)] {
+                            let key = if u < v { (u, v) } else { (v, u) };
+                            if edges.insert(key) {
+                                line(Vec3::from(vertices[u]), Vec3::from(vertices[v]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !edges.is_empty() {
+            return;
+        }
+    }
+    draw_aabb(line, mins, maxs);
 }
 
 fn arc(line: &mut impl FnMut(Vec3, Vec3), center: Vec3, u: Vec3, v: Vec3, segments: usize) {

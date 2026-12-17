@@ -321,11 +321,11 @@ IOS_UNLOCK_WAIT_SECONDS=360 node qa/crowd-safari.mjs "$DEVICE_SITE" /tmp/ios-cro
 
 ### Когда объединять жёсткие части
 
-Команда `node tools/cli.mjs pack-rigid source.glb packed.glb` и инструмент
-MCP `asset_pack_rigid` создают отдельную модель. Каждая подвижная деталь
-становится костью. Совместимые материалы и атрибуты позволяют объединить
-треугольники в одну команду на проход. Анимационные каналы остаются на
-исходных узлах. Для редактирования сохраните исходник.
+Команда `mauri call asset_pack_rigid PROJECT '{"path":"source.glb","output":"packed.glb"}'`
+и MCP `asset_pack_rigid` с теми же полями создают отдельную модель внутри проекта.
+Каждая подвижная деталь становится костью. Совместимые материалы и атрибуты
+позволяют объединить треугольники в одну команду на проход. Анимационные каналы
+остаются на исходных узлах. Для редактирования сохраните исходник.
 
 При загрузке меша с признаком `extras.rigidJointBounds` движок восстанавливает
 границы частей в координатах костей. В каждом кадре он учитывает текущую позу
@@ -482,12 +482,11 @@ DG_STREET=1 DG_GPU_TIME=1 DG_SPLIT_SURVEYOR=1 node qa/crowd-bench.mjs DIST OUT w
 вариантов. Сборщик создаёт только новый файл.
 
 ```sh
-node tools/cli.mjs pack-skinned outfit.glb '[{"path":"lower.glb"},{"path":"upper.glb","tint":[0.4,0.7,1]}]'
+mauri call asset_pack_skinned PROJECT '{"parts":[{"path":"lower.glb"},{"path":"upper.glb","tint":[0.4,0.7,1]}],"output":"outfit.glb"}'
 ```
 
-В MCP используйте `asset_pack_skinned` с полями `parts` и `output` внутри
-проекта. В Node доступна функция `packSkinned([{bytes,tint},…])` из
-`tools/skinned-outfit.mjs`. Результат содержит output и stats. Сравните
+То же через MCP: `asset_pack_skinned` с полями `parts` и `output` (пути
+относительно корня проекта). Результат содержит `output` и `stats`. Сравните
 before и after, чтобы увидеть, сколько примитивов удалось объединить.
 
 Экспортируйте части из одного рига с одинаковым порядком узлов и костей,

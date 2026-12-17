@@ -1,25 +1,60 @@
 // One record per key: Web Storage atomically replaces an entry, even across tabs.
 // A quota error leaves the previous record intact.
-export function openSaveSlots(game, storage) {
-  const prefix = 'engine-sdk.slots.v1:' + encodeURIComponent(game) + ':';
-  const valid = slot => typeof slot === 'string' && /^[a-z0-9_-]{1,64}$/.test(slot);
-  const key = slot => {
-    if (!valid(slot)) throw Error('Use 1–64 lowercase letters, digits, dashes or underscores for a slot');
-    return prefix + slot;
-  };
+
+const SLOT_RE = /^[a-z0-9_-]{1,64}$/;
+
+export function validSlot(slot) {
+  return typeof slot === 'string' && SLOT_RE.test(slot);
+}
+
+export function slotsNamespace(game) {
+  return 'engine-sdk.slots.v1:' + encodeURIComponent(game) + ':';
+}
+
+export function requireSlot(slot) {
+  if (!validSlot(slot))
+    throw Error('Use 1–64 lowercase letters, digits, dashes or underscores for a slot');
+  return slot;
+}
+
+export function openSaveSlots(game, storageGetter) {
+  const prefix = slotsNamespace(game);
+  const key = slot => prefix + requireSlot(slot);
   return {
-    write(slot, text) { storage().setItem(key(slot), text); },
+    write(slot, text) { storageGetter().setItem(key(slot), text); },
     read(slot) {
-      const text = storage().getItem(key(slot));
+      const text = storageGetter().getItem(key(slot));
       if (text === null) throw Error('No save in slot ' + slot);
       return text;
     },
-    remove(slot) { storage().removeItem(key(slot)); },
+    remove(slot) { storageGetter().removeItem(key(slot)); },
     list() {
-      const db = storage(), slots = [];
+      const db = storageGetter(), slots = [];
       for (let i = 0; i < db.length; i++) {
         const k = db.key(i);
-        if (k?.startsWith(prefix) && valid(k.slice(prefix.length))) slots.push(k.slice(prefix.length));
+        if (k?.startsWith(prefix) && validSlot(k.slice(prefix.length))) slots.push(k.slice(prefix.length));
+      }
+      return slots.sort();
+    }
+  };
+}
+
+export function createMemorySlots(game) {
+  const prefix = slotsNamespace(game);
+  const data = new Map();
+  const key = slot => prefix + requireSlot(slot);
+  return {
+    write(slot, text) { data.set(key(slot), text); },
+    read(slot) {
+      const text = data.get(key(slot));
+      if (text === undefined) throw Error('No save in slot ' + slot);
+      return text;
+    },
+    remove(slot) { data.delete(key(slot)); },
+    list() {
+      const slots = [];
+      for (const k of data.keys()) {
+        if (k.startsWith(prefix) && validSlot(k.slice(prefix.length))) slots.push(k.slice(prefix.length));
       }
       return slots.sort();
     }

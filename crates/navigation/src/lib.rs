@@ -1,4 +1,5 @@
 //! Heightfield navigation. Coordinates are foot positions in world metres.
+pub mod bake;
 pub mod point;
 
 use engine_foundation::V3;

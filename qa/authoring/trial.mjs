@@ -1,14 +1,17 @@
 import {execFileSync,spawnSync} from 'node:child_process'
 import {createHash,randomUUID} from 'node:crypto'
 import {appendFile,copyFile,mkdir,readFile,realpath,writeFile,stat} from 'node:fs/promises'
-import {join,resolve,relative} from 'node:path'
+import {join,resolve,relative,isAbsolute} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {routes,tour} from './routes.mjs'
+import {nativeBinary} from '../../tools/fixtures/mauri.mjs'
 
 const [mode,dir,...args]=process.argv.slice(2)
 if(!dir)throw Error('Expected start|cli|conflict|grade DIRECTORY')
 const sdk=fileURLToPath(new URL('../../',import.meta.url))
 const base=resolve(dir),game=join(base,'game'),clone=join(base,'sdk')
+const mauriEnv={...process.env,MAURI_SDK:clone}
+const bin=()=>nativeBinary()
 const file=name=>join(base,name)
 const read=async name=>JSON.parse(await readFile(file(name),'utf8'))
 const save=(name,value,flag='w')=>writeFile(file(name),JSON.stringify(value,null,2)+'\n',{flag})
@@ -26,7 +29,7 @@ if(mode==='start'){
   git(clone,'checkout','--quiet','--detach',revision)
   const rubric=await digest(clone)
   if(rubric!==await digest(sdk))throw Error('Commit the rubric before starting')
-  execFileSync('npm',['ci','--ignore-scripts','--no-audit','--no-fund','--prefer-offline'],{cwd:join(clone,'tools'),stdio:'inherit'})
+  execFileSync('cargo',['build','--locked','--release','--manifest-path',join(clone,'tools/mauri/Cargo.toml')],{stdio:'inherit',env:mauriEnv})
   await mkdir(game)
   await mkdir(file('materials'))
   await copyFile(join(clone,'examples/switchpost/assets/surveyor.glb'),file('materials/original.glb'))
@@ -45,23 +48,36 @@ if(await stat(file('report.json')).catch(e=>{if(e.code!=='ENOENT')throw e}))thro
 if(mode==='cli'){
   const [command,...rest]=args
   const start=Date.now()
-  const result=spawnSync(process.execPath,[join(clone,'tools/cli.mjs'),command,game,...rest],
-    {encoding:'utf8',maxBuffer:32*1024*1024})
+  let argv
+  const event={command}
+  if(command==='call'){
+    const [name,json='{}']=rest
+    if(!name)throw Error('call requires TOOL_NAME [JSON]')
+    argv=[bin(),'call',name,game,json]
+    event.name=name
+    let payload
+    try{payload=JSON.parse(json)}catch{}
+    if(name==='asset_import'&&payload?.path){
+      try{
+        const src=isAbsolute(payload.path)?payload.path:resolve(game,payload.path)
+        event.sourceHash=hash(await readFile(src))
+      }catch{}
+      if(payload.name)event.importName=payload.name
+    }
+    if(name==='scene_apply'&&payload){
+      event.expected=payload.expectedRevision
+      event.dryRun=Boolean(payload.dryRun)
+      event.lamp=payload.operations?.some(o=>o.op==='patch'&&o.id==='lamp'&&o.values?.position?.[1]===2.4)&&!payload.dryRun
+    }
+    if(name==='scene_inspect')event.inspect=true
+  }else if(['new-rust','build','native','serve'].includes(command)){
+    argv=[bin(),command,game,...rest]
+  }else throw Error(`Unknown trial cli command: ${command}`)
+  const result=spawnSync(argv[0],argv.slice(1),{encoding:'utf8',maxBuffer:32*1024*1024,env:mauriEnv})
   if(result.error)throw result.error
-  const event={command,ms:Date.now()-start,ok:result.status===0}
-  if(command==='import'){
-    event.name=rest[1]
-    try{event.sourceHash=hash(await readFile(resolve(rest[0])))}catch{}
-  }
-  if(command==='scene'){
-    event.action=rest[0]
-    event.conflict=result.stderr.includes('Revision conflict')
-    try{
-      const edit=JSON.parse(rest[1])
-      event.expected=edit.expectedRevision
-      event.lamp=edit.operations?.some(o=>o.op==='patch'&&o.id==='lamp'&&o.values?.position?.[1]===2.4)&&!edit.dryRun
-    }catch{}
-  }
+  event.ms=Date.now()-start
+  event.ok=result.status===0
+  if(!event.ok)event.conflict=/Revision conflict/i.test(result.stderr)
   await log(event)
   process.stdout.write(result.stdout)
   process.stderr.write(result.stderr)
@@ -87,17 +103,18 @@ const test=async(key,fn)=>{
   try{checks[key]=Boolean(await fn())}catch(e){checks[key]=false;evidence[key]=String(e.message).slice(0,500)}
 }
 const clean=()=>git(clone,'rev-parse','HEAD')===trial.revision&&!git(clone,'status','--porcelain')
-const {buildProject}=await import('../../tools/project.mjs')
 const {runRoute}=await import('../../tools/route.mjs')
 const {queryScene}=await import('../../tools/scenes.mjs')
 const {sourceRevision}=await import('../../tools/revisions.mjs')
 const revision=await sourceRevision(game)
 let built=false
 await test('build',async()=>{
-  if(!clean()||!events.some(e=>e.command==='new'&&e.ok))return false
+  if(!clean()||!events.some(e=>e.command==='new-rust'&&e.ok))return false
   const manifest=await readFile(join(game,'Cargo.toml'),'utf8')
   if(!manifest.includes(relative(game,join(clone,'crates/core'))))return false
-  await buildProject(game)
+  const out=execFileSync(bin(),['build',game],{encoding:'utf8',env:mauriEnv})
+  const report=JSON.parse(out.trim())
+  if(!report.revision||!Array.isArray(report.files))return false
   built=true
   return clean()
 })
@@ -117,19 +134,19 @@ await test('reuse',async()=>{
 })
 await test('import',async()=>{
   const bad=hash(await readFile(file('materials/sign.glb'))),good=hash(await readFile(file('materials/original.glb')))
-  const failed=events.findIndex(e=>e.command==='import'&&e.name==='sign'&&!e.ok&&e.sourceHash===bad)
+  const failed=events.findIndex(e=>e.command==='call'&&e.name==='asset_import'&&e.importName==='sign'&&!e.ok&&e.sourceHash===bad)
   const receipt=await read('game/.engine-imports/sign.json')
-  return failed>=0&&events.slice(failed+1).some(e=>e.command==='import'&&e.name==='sign'&&e.ok&&e.sourceHash===good)&&
+  return failed>=0&&events.slice(failed+1).some(e=>e.command==='call'&&e.name==='asset_import'&&e.importName==='sign'&&e.ok&&e.sourceHash===good)&&
     hash(await readFile(join(game,'sources/sign.glb')))===good&&receipt.source==='sources/sign.glb'&&receipt.sha256===hash(await readFile(join(game,'assets/sign.glb')))&&
     (await entity('exhibit')).asset==='assets/sign.glb'
 })
 await test('conflict',async()=>{
   const i=events.findIndex(e=>e.challenge==='lamp')
   if(i<0)return false
-  const stale=events.findIndex((e,j)=>j>i&&e.lamp&&e.conflict&&e.expected===events[i].revision)
-  const inspect=events.findIndex((e,j)=>j>stale&&e.action==='inspect'&&e.ok)
+  const stale=events.findIndex((e,j)=>j>i&&e.name==='scene_apply'&&e.lamp&&e.conflict&&e.expected===events[i].revision)
+  const inspect=events.findIndex((e,j)=>j>stale&&e.name==='scene_inspect'&&e.ok)
   const lamp=await entity('lamp')
-  return stale>i&&inspect>stale&&events.slice(inspect+1).some(e=>e.lamp&&e.ok&&e.action==='apply')&&
+  return stale>i&&inspect>stale&&events.slice(inspect+1).some(e=>e.name==='scene_apply'&&e.lamp&&e.ok)&&
     lamp.position[1]===2.4&&JSON.stringify(lamp.color)===JSON.stringify(color)
 })
 for(const [name,steps] of Object.entries(routes))await test(name,async()=>{

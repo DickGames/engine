@@ -1,4 +1,4 @@
-// Launch the game through the SDK CLI and confine input and capture to its native window.
+// Launch the game through the Rust mauri binary and confine input and capture to its native window.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
@@ -6,9 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { nativeBinary } from "../tools/fixtures/mauri.mjs";
 
 if (process.platform !== "darwin") throw Error("This test requires macOS WindowServer");
 const root = fileURLToPath(new URL("../", import.meta.url));
+const bin = nativeBinary();
+const project = join(root, "examples/switchpost");
 const scratch = await mkdtemp(join(tmpdir(), "switchpost-native-"));
 const helper = join(scratch, "event");
 let game, player, closed, log = "";
@@ -21,7 +24,7 @@ try {
     left:["ArrowLeft","KeyA"], right:["KeyF"], up:["ArrowUp","KeyW"], down:["ArrowDown","KeyS"],
     interact:["Space","KeyE"], restart:["KeyR"],
   }));
-  game = spawn(process.execPath, ["tools/cli.mjs", "native", "examples/switchpost"], {
+  game = spawn(bin, ["native", project], {
     cwd: root, env: { ...process.env, ENGINE_SAVE_DIR: scratch }, stdio: ["ignore", "pipe", "pipe"],
   });
   for (const pipe of [game.stdout, game.stderr]) pipe.on("data", x => { log = (log+x).slice(-8192); });
@@ -38,9 +41,10 @@ try {
   }
   const event = (...args) => execFileSync(helper, [String(player), ...args.map(String)], { encoding: "utf8" }).trim();
   await until(() => {
-    const rows = execFileSync("ps", ["-axo","pid=,ppid=,command="], {encoding:"utf8"});
-    const matches = rows.split("\n").map(r=>r.trim().split(/\s+/));
-    player = matches.find(r=>r[1]===String(game.pid) && r[2]?.endsWith("/sdk-native-player"))?.[0];
+    const rows = execFileSync("ps", ["-axo","pid=,command="], {encoding:"utf8"});
+    const line = rows.split("\n").map(r=>r.trim()).find(r=>
+      r.includes("/sdk-native-player ") && r.includes(project));
+    player = line?.split(/\s+/, 1)[0];
     return player && event().includes("Двор обсерватории");
   }, 300_000, "Native window did not open");
   const titles = [];
@@ -68,7 +72,7 @@ try {
   await waitScore("playing",3);
   await key(3);
   await waitScore("won",4);
-  const result = {platform:"macOS Metal", method:"Launched the Switchpost project with tools/cli.mjs native. Loaded an isolated saved mapping (east → F). Sent F/A/S/E keyboard events to its window, closed the central gate during Ada's first delivery, and observed the native title after every arrival.", titles, capture};
+  const result = {platform:"macOS Metal", method:"Launched the Switchpost project with mauri native. Loaded an isolated saved mapping (east → F). Sent F/A/S/E keyboard events to its window, closed the central gate during Ada's first delivery, and observed the native title after every arrival.", titles, capture};
   await writeFile(join(root,"qa/results/switchpost-native.json"),JSON.stringify(result,null,2)+"\n");
   console.log(JSON.stringify(result));
 } finally {

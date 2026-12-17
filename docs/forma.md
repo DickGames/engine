@@ -34,18 +34,18 @@ Forma распространяется под GPL-3.0-or-later. Исполняе
 project=/path/to/game
 mkdir -p "$project/sources"
 cp qa/fixtures/frame.forma "$project/sources/frame.forma"
-node tools/cli.mjs import "$project" "$project/sources/frame.forma" frame
+mauri call asset_import "$project" '{"path":"sources/frame.forma","name":"frame"}'
 ```
 
 В описании объекта задайте `"shape":"mesh"` и `"asset":"assets/frame.glb"`. После изменения рецепта сборка игры проверяет хеш и повторяет импорт. Сохраните рецепт, подготовленный GLB и запись `.engine-imports/frame.json`. В записи есть версия генератора, хеши и метрики. Смена версии самой программы не запускает пересборку автоматически. При обновлении повторите импорт явно.
 
-Через [MCP Engine](../tools/README.md#author-through-mcp) запишите [рецепт](../qa/fixtures/frame.forma) командой `write_file` в `sources/frame.forma`. Передайте в `asset_import`:
+Через MCP (`mauri mcp "$project"`) запишите [рецепт](../qa/fixtures/frame.forma) командой `write_file` в `sources/frame.forma`. Либо из консоли:
 
-```json
-{"path":"sources/frame.forma","name":"frame","preview":true}
+```sh
+mauri call asset_import "$project" '{"path":"sources/frame.forma","name":"frame","preview":true}'
 ```
 
-Ответ содержит метрики подготовленного GLB и студийное изображение Forma. Без preview возвращаются только данные импорта. Для проверки в игре используйте `scene_apply`, `game_build`, `game_run`, `game_inspect` и `game_capture`. [Кадр тестовой сцены в Engine](../qa/results/forma-frame.png).
+Ответ содержит метрики подготовленного GLB и студийное изображение Forma. Без `preview` возвращаются только данные импорта. Для проверки в игре используйте `scene_apply`, `mauri build` / `game_build`, `game_run`, `game_inspect` и `game_capture`. [Кадр тестовой сцены в Engine](../qa/results/forma-frame.png).
 
 Импорт запускает `eval --strict --no-fs --scene`. Экспортируются все результирующие детали. Автономный рецепт воспроизводится по одному исходному файлу. Если нужны внешние файлы, подготовьте GLB отдельно и импортируйте его обычным путём. Ошибка генерации оставляет предыдущий ресурс и запись импорта. Ограничение чтения файлов в Forma не изолирует сборку чужого проекта. Запускайте инструменты на доверенных исходниках.
 
@@ -65,6 +65,8 @@ node tools/cli.mjs import "$project" "$project/sources/frame.forma" frame
 
 ```sh
 FORMA="$(command -v forma)" node --test tools/forma.test.mjs
+# Тест вызывает Rust-бинарник через import {nativeBinary} from './fixtures/mauri.mjs'.
+# При необходимости задайте MAURI_BIN=/абсолютный/путь/к/mauri.
 # Для сравнения нужен отдельный Python с bpy 5.1.2.
 python qa/forma-bench.py
 ```

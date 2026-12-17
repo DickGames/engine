@@ -1,0 +1,12 @@
+[package]
+name = "mauri-physics2-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Safe WASM ABI wrapper over mauri-2d Rapier2D physics"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mauri-2d = { path = "../two", features = ["physics"] }

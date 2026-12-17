@@ -1,0 +1,38 @@
+import {createFrame} from './sdk/2d/frame.mjs'
+import {createScene} from './sdk/2d/scene.mjs'
+import {createInstance} from './sdk/2d/instance.mjs'
+import {__BACKEND__ as createRenderer} from './sdk/2d/__FILE__.mjs'
+const project = Reflect.get(globalThis,'mauriProject')
+const items = project.scenes[project.start]
+const canvas = document.querySelector('canvas')
+if(!canvas) throw Error('Missing canvas')
+const atlas = document.createElement('canvas')
+atlas.width=atlas.height=16
+const ctx=atlas.getContext('2d')
+if(!ctx) throw Error('Missing atlas context')
+ctx.fillStyle='#ffd266'
+ctx.fillRect(0,0,16,16)
+const pages=__PAGES__
+const pageIds=new Map()
+for(const item of items){
+  const id=item.components.sprite?.asset
+  if(id && !pageIds.has(id)){
+    const image=new Image()
+    image.src=project.assets[id]
+    await image.decode()
+    pageIds.set(id,pages.length)
+    pages.push(image)
+  }
+}
+const renderer=await createRenderer(canvas,pages)
+const scene=createScene()
+const instance=createInstance(scene,items,{sprite(){}})
+const commands=createFrame(Math.max(items.length,1))
+instance.visit((node,opacity)=>{
+  const n=node.data
+  if(!n.components.sprite)return
+  const p=node.world()
+  commands.sprite(p.x,p.y,n.width*p.scaleX,n.height*p.scaleY,{opacity,rotation:p.rotation,page:pageIds.get(n.components.sprite.asset)??0})
+})
+renderer.draw(commands)
+Object.assign(globalThis,{game:{state:()=>({scene:project.start,objects:items}),dispose(){instance.dispose();scene.destroy();renderer.dispose()}}})

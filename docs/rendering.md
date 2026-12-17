@@ -143,7 +143,7 @@ LOD учитывает фактическую высоту кадра. Фикс�
 через `engine_embedded::quality`. Проверка плеера на двух размерах окна:
 
 ```sh
-node tools/cli.mjs build examples/puzzle
+mauri build examples/puzzle
 node qa/adaptive-player.mjs
 ```
 

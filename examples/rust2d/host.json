@@ -1,0 +1,16 @@
+{
+  "id": "island-demo",
+  "title": "island-demo",
+  "help": "Select boat → choose destination → confirm. Enter confirms or flaps · Esc cancels · R restarts · Tab switches game.",
+  "width": 320,
+  "height": 240,
+  "atlasWidth": 16,
+  "atlasHeight": 1,
+  "keys": {
+    "Space": 64,
+    "Enter": 64,
+    "Escape": 65,
+    "KeyR": 66,
+    "Tab": 67
+  }
+}

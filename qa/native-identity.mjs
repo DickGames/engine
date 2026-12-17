@@ -1,4 +1,4 @@
-// Use the actual authoring CLI for each launch, including its disposable cooked directory.
+// Use the Rust mauri binary for each launch, including its disposable cooked directory.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,realpath,rm,writeFile} from 'node:fs/promises';
@@ -6,10 +6,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
-import {newProject,sdk} from '../tools/project.mjs';
+import {nativeBinary} from '../tools/fixtures/mauri.mjs';
 
 if(process.platform!=='darwin') throw Error('This integration test uses macOS WindowServer');
 const report=process.argv[2];
+const bin=nativeBinary();
 const home=await realpath(await mkdtemp(join(tmpdir(),'sdk-native-identity-')));
 const store=join(home,'slots');
 const helper=join(home,'key');
@@ -30,7 +31,7 @@ impl GameLogic for Blank {
 }`;
 async function project(tag){
   const root=join(home,tag);
-  await newProject(root);
+  execFileSync(bin,['new-rust',root],{stdio:['ignore','pipe','pipe']});
   await mkdir(join(root,'scenes'));
   await mkdir(join(root,'prefabs'));
   await writeFile(join(root,'prefabs/marker.json'),JSON.stringify({version:1,entities:[{id:'tile'}]}));
@@ -47,7 +48,7 @@ async function until(fn, timeout=15000){
 }
 let active;
 async function launch(proj){
-  const p=spawn(process.execPath,[join(sdk,'tools/cli.mjs'),'native',proj.root],{
+  const p=spawn(bin,['native',proj.root],{
     env:{...process.env,ENGINE_SAVE_DIR:store},detached:true,stdio:['ignore','ignore','pipe']
   });
   const done=new Promise(resolve=>p.once('close',resolve));
@@ -55,7 +56,7 @@ async function launch(proj){
   p.stderr.on('data',chunk=>errors=(errors+chunk).slice(-16000));
   active={p,done};
   const processInfo=await until(()=>{
-    if(p.exitCode!==null) throw Error('CLI exited: '+errors);
+    if(p.exitCode!==null) throw Error('mauri exited: '+errors);
     const lines=execFileSync('ps',['-axo','pid=,command='],{encoding:'utf8'}).split('\n');
     const prefix='/sdk-native-player '+proj.root+'/.engine-cache/native/content-';
     const row=lines.find(line=>line.includes(prefix));
@@ -104,7 +105,7 @@ try {
   await until(()=>game.title().includes('Harbor A'));
   game.key(101);
   const title=await until(()=>{const s=game.title();return s.includes('Cove A') && s.endsWith('7') && s;});
-  const result={method:'macOS WindowServer + targeted keys; three node tools/cli.mjs native launches; two freshly scaffolded external projects',
+  const result={method:'macOS WindowServer + targeted keys; three mauri native launches; two freshly scaffolded external projects',
     cargoPackage:'blank-game',gamesWithDistinctIds:2,stageChangedOnRestart:true,restoredTitle:title,
     restoredScene:before.scene,restoredScore:before.state,secondGameScene:other.scene,secondGameScore:other.state,firstSlotUnchanged:true};
   if(report)await writeFile(report,JSON.stringify(result,null,2)+'\n');

@@ -5,9 +5,9 @@
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight-game
-node tools/cli.mjs build /tmp/daylight-game
-node tools/cli.mjs route /tmp/daylight-game /tmp/daylight-game/route.json '{"renderer":"webgl2"}'
-node tools/cli.mjs route /tmp/daylight-game /tmp/daylight-game/route.json '{"renderer":"auto"}'
+mauri build /tmp/daylight-game
+mauri call game_route /tmp/daylight-game "{\"renderer\":\"webgl2\",\"steps\":$(cat /tmp/daylight-game/route.json)}"
+mauri call game_route /tmp/daylight-game "{\"renderer\":\"auto\",\"steps\":$(cat /tmp/daylight-game/route.json)}"
 ```
 
 Проверьте фактический backend в обоих отчётах. Автоматический режим может
@@ -105,7 +105,7 @@ uniform, без копий сцены в CPU. Статичная карта пе
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight-map --lightmap
-node tools/cli.mjs build /tmp/daylight-map
+mauri build /tmp/daylight-map
 node tools/lightmap-acceptance.mjs /tmp/daylight-map/dist /tmp/daylight-images
 ```
 
@@ -129,7 +129,7 @@ node tools/lightmap-acceptance.mjs /tmp/daylight-map/dist /tmp/daylight-images
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight-room --lightmaps
-node tools/cli.mjs build /tmp/daylight-room
+mauri build /tmp/daylight-room
 node tools/lightmap-acceptance.mjs /tmp/daylight-room/dist /tmp/room-images --lightmaps
 ```
 
@@ -167,7 +167,7 @@ receiver задаёт итоговый идентификатор сущност
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight-uv --atlas
-node tools/cli.mjs build /tmp/daylight-uv
+mauri build /tmp/daylight-uv
 node tools/atlas-acceptance.mjs /tmp/daylight-uv/dist /tmp/uv-images
 ```
 
@@ -178,16 +178,16 @@ node tools/atlas-acceptance.mjs /tmp/daylight-uv/dist /tmp/uv-images
 
 ### Проверка расстояния между островами
 
-CLI и MCP scene_inspect принимают одинаковый параметр atlas. Проверка
+`mauri call scene_inspect` и MCP `scene_inspect` принимают одинаковый параметр atlas. Проверка
 раскрывает экземпляры и читает геометрию выбранной модели без запекания.
 Можно примерить другое разрешение без изменения сцены. По умолчанию берётся
 размер карты объекта или 16, если карты ещё нет.
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight-relief --dense-atlas
-node tools/cli.mjs scene /tmp/daylight-relief inspect '{"atlas":{"receiver":"left","resolution":4}}'
-node tools/cli.mjs scene /tmp/daylight-relief inspect '{"atlas":{"receiver":"left"}}'
-node tools/cli.mjs build /tmp/daylight-relief
+mauri call scene_inspect /tmp/daylight-relief '{"atlas":{"receiver":"left","resolution":4}}'
+mauri call scene_inspect /tmp/daylight-relief '{"atlas":{"receiver":"left"}}'
+mauri build /tmp/daylight-relief
 node tools/atlas-acceptance.mjs /tmp/daylight-relief/dist /tmp/relief-images
 ```
 
@@ -231,7 +231,7 @@ outside можно опустить. Без панорамы прежние sky 
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/shared-hdr --shared-hdr --lightmaps --reflections
-node tools/cli.mjs build /tmp/shared-hdr
+mauri build /tmp/shared-hdr
 node tools/lightmap-acceptance.mjs /tmp/shared-hdr/dist /tmp/shared-room --lightmaps
 node tools/reflection-acceptance.mjs /tmp/shared-hdr/dist /tmp/shared-metal
 ```
@@ -268,7 +268,7 @@ HDR-панорамы и для каждой запекаемой зоны. В з
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/side-light --shared-hdr --directional
-node tools/cli.mjs build /tmp/side-light
+mauri build /tmp/side-light
 node tools/directional-acceptance.mjs /tmp/side-light/dist /tmp/side-images
 ```
 
@@ -290,7 +290,7 @@ node tools/directional-acceptance.mjs /tmp/side-light/dist /tmp/side-images
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/face --shared-hdr --directional --window-probe
-node tools/cli.mjs build /tmp/face
+mauri build /tmp/face
 node tools/portrait-check.mjs /tmp/face/dist /tmp/portrait-report
 python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/portrait-report/site
 ```
@@ -346,7 +346,7 @@ RGBE без дополнительных поправок из метаданн�
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight-hdr --hdr
-node tools/cli.mjs build /tmp/daylight-hdr
+mauri build /tmp/daylight-hdr
 node tools/reflection-acceptance.mjs /tmp/daylight-hdr/dist /tmp/hdr-images
 ```
 
@@ -407,7 +407,7 @@ engine.setReflections(false). При размере 32 все уровни за�
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight-metal --reflections
-node tools/cli.mjs build /tmp/daylight-metal
+mauri build /tmp/daylight-metal
 node tools/reflection-acceptance.mjs /tmp/daylight-metal/dist /tmp/metal-images
 ```
 

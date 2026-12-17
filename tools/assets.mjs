@@ -1,12 +1,92 @@
 import { writeFile, readFile, mkdtemp, rm, realpath, readdir } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { atomicWrite, exists, inside, projectPath, run } from "./files.mjs";
+import { exists, inside, projectPath, run } from "./files.mjs";
+import { commitFiles } from "./file-transaction.mjs";
+import { preflightModelReimport } from "./asset-clips.mjs";
 
 import { cookGLB, cookVersion } from "./cook.mjs";
 const hash = (data) => createHash("sha256").update(data).digest("hex");
+const projectRel = (path) => path.split(sep).join("/");
+const lodSibling = (assetRel) => assetRel.replace(/\.glb$/i, ".lod1.glb");
+
+async function snapProjectFile(root, rel) {
+  const abs = await projectPath(root, rel);
+  if (!(await exists(abs))) return null;
+  return readFile(abs);
+}
+
+function requireReceiptAsset(asset) {
+  if (typeof asset !== "string" || !asset || asset.includes("\0"))
+    throw Error("Malformed import receipt asset path");
+  const path = projectRel(asset);
+  if (
+    isAbsolute(path) ||
+    path.includes("\\") ||
+    /[:?#%]/.test(path) ||
+    !path.toLowerCase().endsWith(".glb") ||
+    path === ".." ||
+    path.startsWith("../")
+  )
+    throw Error("Unsafe import receipt asset path");
+  return path;
+}
+
+async function loadImportReceipt(root, receiptRel) {
+  const abs = await projectPath(root, receiptRel);
+  if (!(await exists(abs))) return null;
+  let doc;
+  try {
+    doc = JSON.parse(await readFile(abs, "utf8"));
+  } catch {
+    throw Error("Malformed import receipt");
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc))
+    throw Error("Malformed import receipt");
+  return doc;
+}
+
+async function assertAssetUnclaimed(root, assetRel, id) {
+  const folder = await projectPath(root, ".engine-imports");
+  if (!(await exists(folder))) return;
+  for (const file of (await readdir(folder)).sort()) {
+    if (extname(file) !== ".json") continue;
+    const otherId = basename(file, ".json");
+    if (otherId === id) continue;
+    let doc;
+    try {
+      doc = JSON.parse(
+        await readFile(await projectPath(root, ".engine-imports/" + file), "utf8"),
+      );
+    } catch {
+      continue;
+    }
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
+    if (typeof doc.asset !== "string") continue;
+    let claimed;
+    try {
+      claimed = requireReceiptAsset(doc.asset);
+    } catch {
+      continue;
+    }
+    if (claimed === assetRel) {
+      const owner =
+        typeof doc.id === "string" && doc.id ? doc.id : otherId;
+      throw Error("Asset path claimed by import id " + owner);
+    }
+  }
+}
 const padded = (n) => Math.ceil(n / 4) * 4;
 const pythonScript = fileURLToPath(
   new URL("./export-blend.py", import.meta.url),
@@ -148,7 +228,14 @@ export async function importAsset(
   root,
   filename,
   name,
-  { saveReceipt = true, lod, preview = false } = {},
+  {
+    saveReceipt = true,
+    lod,
+    preview = false,
+    asset: assetPath,
+    importId,
+    settings,
+  } = {},
 ) {
   root = await realpath(root);
   filename = await realpath(filename);
@@ -158,7 +245,22 @@ export async function importAsset(
   name = name || basename(filename, ext);
   if (!/^[a-zA-Z0-9_-]+$/.test(name))
     throw Error("Asset name must use letters, digits, - or _");
-  const dest = await projectPath(root, "assets/" + name + ".glb");
+  const id = importId ?? name;
+  if (!/^[a-zA-Z0-9_-]+$/.test(id))
+    throw Error("Import id must use letters, digits, - or _");
+  const receiptRel = ".engine-imports/" + id + ".json";
+  // Receipt is source-of-truth for the current destination before defaulting.
+  const previous = saveReceipt
+    ? await loadImportReceipt(root, receiptRel)
+    : null;
+  const assetRel =
+    assetPath !== undefined
+      ? projectRel(assetPath)
+      : previous
+        ? requireReceiptAsset(previous.asset)
+        : projectRel("assets/" + name + ".glb");
+  const dest = await projectPath(root, assetRel);
+  await assertAssetUnclaimed(root, assetRel, id);
   if (preview && ext !== ".forma") throw Error("Model preview requires a .forma recipe");
   let model, scratch, generator, previewPng;
   try {
@@ -219,55 +321,77 @@ export async function importAsset(
       );
     const cooked = await cookGLB(model.out, { lod });
     model.out = cooked.out;
-    if (cooked.low)
-      await atomicWrite(
-        await projectPath(root, "assets/" + name + ".lod1.glb"),
-        cooked.low,
-      );
+    const lodRel = cooked.low
+      ? projectRel(
+          previous?.lodAsset != null
+            ? requireReceiptAsset(previous.lodAsset)
+            : lodSibling(assetRel),
+        )
+      : null;
     const result = {
       cookVersion,
       metrics: cooked.metrics,
       ...(generator ? { generator } : {}),
       ...(cooked.low
         ? {
-            lodAsset: "assets/" + name + ".lod1.glb",
+            lodAsset: lodRel,
             lodSha256: hash(cooked.low),
             lod,
           }
         : {}),
-      asset: "assets/" + name + ".glb",
+      asset: assetRel,
       bytes: model.out.length,
       sha256: hash(model.out),
     };
     const receipt = {
       version: 1,
+      id,
+      ...(settings !== undefined
+        ? { settings }
+        : previous?.settings !== undefined
+          ? { settings: previous.settings }
+          : {}),
       ...result,
-      source: relative(root, filename),
+      source: projectRel(relative(root, filename)),
       dependencies: [...model.dependencies].map(([p, sha256]) => ({
-        path: relative(root, p),
+        path: projectRel(relative(root, p)),
         sha256,
       })),
     };
-    if (!(await exists(dest)) || hash(await readFile(dest)) !== result.sha256)
-      await atomicWrite(dest, model.out);
+    const changes = [];
+    const mainBefore = await snapProjectFile(root, assetRel);
+    if (mainBefore === null || hash(mainBefore) !== result.sha256)
+      changes.push({ path: assetRel, before: mainBefore, after: model.out });
+    if (cooked.low) {
+      const lodBefore = await snapProjectFile(root, lodRel);
+      if (lodBefore === null || hash(lodBefore) !== result.lodSha256)
+        changes.push({ path: lodRel, before: lodBefore, after: cooked.low });
+    } else if (previous?.lodAsset) {
+      const oldLod = projectRel(previous.lodAsset);
+      const lodBefore = await snapProjectFile(root, oldLod);
+      if (
+        lodBefore !== null &&
+        (!previous.lodSha256 || hash(lodBefore) === previous.lodSha256)
+      )
+        changes.push({ path: oldLod, before: lodBefore, after: null });
+    }
     if (saveReceipt) {
-      const receiptPath = await projectPath(
-        root,
-        ".engine-imports/" + name + ".json",
+      const receiptBefore = await snapProjectFile(root, receiptRel);
+      const receiptAfter = Buffer.from(
+        JSON.stringify(receipt, null, 2) + "\n",
+        "utf8",
       );
-      if (!cooked.low && (await exists(receiptPath))) {
-        const previous = JSON.parse(await readFile(receiptPath, "utf8"));
-        const expected = "assets/" + name + ".lod1.glb";
-        if (previous.lodAsset === expected) {
-          const low = await projectPath(root, expected);
-          if (
-            (await exists(low)) &&
-            hash(await readFile(low)) === previous.lodSha256
-          )
-            await rm(low);
-        }
-      }
-      await atomicWrite(receiptPath, JSON.stringify(receipt, null, 2) + "\n");
+      if (receiptBefore === null || !receiptBefore.equals(receiptAfter))
+        changes.push({
+          path: receiptRel,
+          before: receiptBefore,
+          after: receiptAfter,
+        });
+    }
+    if (changes.length) {
+      if (mainBefore !== null || previous != null)
+        await preflightModelReimport(root, assetRel, model.out);
+      await commitFiles(root, changes);
     }
     return previewPng ? { ...result, previewPng } : result;
   } finally {
@@ -297,19 +421,21 @@ export async function refreshAssets(root) {
       if (!(await exists(low)) || hash(await readFile(low)) !== r.lodSha256)
         changed = true;
     }
-    for (const dep of r.dependencies) {
+    for (const dep of r.dependencies ?? []) {
       if (hash(await readFile(resolve(root, dep.path))) !== dep.sha256)
         changed = true;
     }
-    if (changed)
+    if (changed) {
+      const importId = typeof r.id === "string" && r.id ? r.id : basename(file, ".json");
       updated.push(
-        await importAsset(
-          root,
-          resolve(root, r.source),
-          basename(file, ".json"),
-          { lod: r.lod },
-        ),
+        await importAsset(root, resolve(root, r.source), importId, {
+          lod: r.lod ?? r.settings?.lod,
+          asset: projectRel(r.asset),
+          importId,
+          settings: r.settings,
+        }),
       );
+    }
   }
   return updated;
 }

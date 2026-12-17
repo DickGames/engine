@@ -14,3 +14,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 gltf = { version = "1.4", features = ["KHR_materials_unlit","extras"] }
 image = { version="=0.25.9", default-features=false, features=["png","jpeg"] }
+
+[dev-dependencies]
+mauri-gameplay = { path = "../gameplay" }
+pollster = "0.3"
+engine-physics = { path = "../physics" }
+engine-navigation = { path = "../navigation" }

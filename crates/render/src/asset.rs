@@ -1,4 +1,8 @@
 //! glTF source meshes stay in node-local coordinates so repeated nodes share GPU buffers.
+#[path = "pose_graph.rs"]
+pub mod pose_graph;
+#[path = "retarget.rs"]
+pub mod retarget;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::{
@@ -8,7 +12,7 @@ use gltf::{
 };
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
@@ -18,6 +22,7 @@ pub struct Vertex {
     pub weights: [f32; 4],
     pub atlas_uv: [f32;2],
 }
+#[derive(Clone, Debug, PartialEq)]
 pub struct Primitive {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
@@ -26,9 +31,14 @@ pub struct Primitive {
 #[derive(Clone, Copy)]
 pub struct Material {
     pub color: [f32; 4],
+    pub emissive: [f32; 3],
     pub base: Option<crate::texture::Map>,
     pub mr: Option<crate::texture::Map>,
     pub normal: Option<crate::texture::Map>,
+    pub base_uv: u8,
+    pub mr_uv: u8,
+    pub normal_uv: u8,
+    pub normal_scale: f32,
     pub roughness: f32,
     pub metallic: f32,
     pub unlit: bool,
@@ -40,9 +50,14 @@ impl Default for Material {
     fn default() -> Self {
         Self {
             color: [1.; 4],
+            emissive: [0.; 3],
             base: None,
             mr: None,
             normal: None,
+            base_uv: 0,
+            mr_uv: 0,
+            normal_uv: 0,
+            normal_scale: 1.,
             roughness: 1.,
             metallic: 0.,
             unlit: false,
@@ -50,6 +65,49 @@ impl Default for Material {
             blend: false,
             double_sided: false,
         }
+    }
+}
+impl Material {
+    /// Validate that all scalar parameters are finite and UV sets are within 0..=1.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.base_uv > 1 || self.mr_uv > 1 || self.normal_uv > 1 {
+            return Err("Material UV set must be 0 or 1".into());
+        }
+        if !self.color.iter().all(|v| v.is_finite())
+            || !self.emissive.iter().all(|v| v.is_finite() && *v >= 0.)
+            || !self.roughness.is_finite()
+            || !self.metallic.is_finite()
+            || !self.normal_scale.is_finite()
+            || !self.cutoff.is_finite()
+        {
+            return Err("Material contains non-finite or invalid scalar values".into());
+        }
+        Ok(())
+    }
+
+    /// Pack shader uniform rows matching `struct Mat` in `shader.wgsl`.
+    pub fn uniform_data(&self) -> [[f32; 4]; 4] {
+        [
+            self.color,
+            [
+                self.roughness,
+                self.metallic,
+                self.unlit as u8 as f32,
+                self.cutoff,
+            ],
+            [
+                self.normal.is_some() as u8 as f32,
+                self.base_uv as f32,
+                self.mr_uv as f32,
+                self.normal_uv as f32,
+            ],
+            [
+                self.emissive[0],
+                self.emissive[1],
+                self.emissive[2],
+                self.normal_scale,
+            ],
+        ]
     }
 }
 pub struct Image {
@@ -157,7 +215,7 @@ impl Skeleton {
 
 /// One transient pose workspace per renderer, reused across characters and frames.
 #[derive(Default)]
-pub(crate) struct PoseScratch {
+pub struct PoseScratch {
     matrices: Vec<Mat4>,
     local: Vec<Trs>,
     sample: Vec<Trs>,
@@ -344,23 +402,46 @@ impl Asset {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let uv_set = |coord: u32| -> Result<u8, String> {
+            match coord {
+                0 | 1 => Ok(coord as u8),
+                _ => Err(format!(
+                    "Unsupported TEXCOORD_{coord}; only TEXCOORD_0 and TEXCOORD_1 are supported"
+                )),
+            }
+        };
         let mut materials = Vec::new();
         for mat in doc.materials() {
             let p = mat.pbr_metallic_roughness();
             let base = p.base_color_texture();
             let mr = p.metallic_roughness_texture();
             let normal = mat.normal_texture();
-            if base.as_ref().is_some_and(|t| t.tex_coord() != 0)
-                || mr.as_ref().is_some_and(|t| t.tex_coord() != 0)
-                || normal.as_ref().is_some_and(|t| t.tex_coord() != 0)
-            {
-                return Err("Only TEXCOORD_0 supported".into());
-            }
-            materials.push(Material {
+            let base_uv = base
+                .as_ref()
+                .map(|t| uv_set(t.tex_coord()))
+                .transpose()?
+                .unwrap_or(0);
+            let mr_uv = mr
+                .as_ref()
+                .map(|t| uv_set(t.tex_coord()))
+                .transpose()?
+                .unwrap_or(0);
+            let normal_uv = normal
+                .as_ref()
+                .map(|t| uv_set(t.tex_coord()))
+                .transpose()?
+                .unwrap_or(0);
+            let normal_scale = normal.as_ref().map_or(1., |t| t.scale());
+            let material = Material {
                 color: p.base_color_factor(),
+                emissive: mat.emissive_factor(),
                 base: base.map(|t| crate::texture::Map::from_gltf(t.texture())),
                 mr: mr.map(|t| crate::texture::Map::from_gltf(t.texture())),
                 normal: normal.map(|t| crate::texture::Map::from_gltf(t.texture())),
+                base_uv,
+                mr_uv,
+                normal_uv,
+                normal_scale,
                 roughness: p.roughness_factor(),
                 metallic: p.metallic_factor(),
                 unlit: mat.unlit(),
@@ -371,7 +452,9 @@ impl Asset {
                 },
                 blend: mat.alpha_mode() == gltf::material::AlphaMode::Blend,
                 double_sided: mat.double_sided(),
-            });
+            };
+            material.validate()?;
+            materials.push(material);
         }
         let default = materials.len();
         materials.push(Material::default());
@@ -409,15 +492,48 @@ impl Asset {
                 {
                     return Err("Invalid triangle indices".into());
                 }
-                for (v, x) in vertices.iter_mut().zip(
-                    r.read_tex_coords(0)
-                        .into_iter()
-                        .flat_map(|it| it.into_f32()),
-                ) {
-                    v.uv = x;
+                let mut has_uv0 = false;
+                if let Some(coords) = r.read_tex_coords(0) {
+                    has_uv0 = true;
+                    let mut count = 0;
+                    for (v, x) in vertices.iter_mut().zip(coords.into_f32()) {
+                        if !x[0].is_finite() || !x[1].is_finite() {
+                            return Err("Non-finite TEXCOORD_0".into());
+                        }
+                        v.uv = x;
+                        count += 1;
+                    }
+                    if count != vertices.len() {
+                        return Err("Invalid TEXCOORD_0 count".into());
+                    }
                 }
-                if let Some(coords)=r.read_tex_coords(1){
-                    for (v,x) in vertices.iter_mut().zip(coords.into_f32()){v.atlas_uv=x;}
+                let mut has_uv1 = false;
+                if let Some(coords) = r.read_tex_coords(1) {
+                    has_uv1 = true;
+                    let mut count = 0;
+                    for (v, x) in vertices.iter_mut().zip(coords.into_f32()) {
+                        if !x[0].is_finite() || !x[1].is_finite() {
+                            return Err("Non-finite TEXCOORD_1".into());
+                        }
+                        v.atlas_uv = x;
+                        count += 1;
+                    }
+                    if count != vertices.len() {
+                        return Err("Invalid TEXCOORD_1 count".into());
+                    }
+                }
+                let material = p.material().index().unwrap_or(default);
+                let mat = &materials[material];
+                let needs_uv = |set: u8| {
+                    (mat.base.is_some() && mat.base_uv == set)
+                        || (mat.mr.is_some() && mat.mr_uv == set)
+                        || (mat.normal.is_some() && mat.normal_uv == set)
+                };
+                if needs_uv(0) && !has_uv0 {
+                    return Err(format!("Mesh {} primitive missing TEXCOORD_0", m.index()));
+                }
+                if needs_uv(1) && !has_uv1 {
+                    return Err(format!("Mesh {} primitive missing TEXCOORD_1", m.index()));
                 }
                 for (v, x) in vertices.iter_mut().zip(
                     r.read_colors(0)
@@ -465,7 +581,7 @@ impl Asset {
                 primitives.push(Primitive {
                     vertices,
                     indices,
-                    material: p.material().index().unwrap_or(default),
+                    material,
                 });
             }
             meshes.push(ids);

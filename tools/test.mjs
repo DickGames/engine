@@ -12,10 +12,13 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
 import { importAsset, refreshAssets } from "./assets.mjs";
 import { newProject, serve } from "./project.mjs";
 import { normalizeInput } from "./preview.mjs";
 import { projectPath, run } from "./files.mjs";
+import { nativeBinary } from "./fixtures/mauri.mjs";
 
 async function temporary(t) {
   const dir = await realpath(
@@ -213,16 +216,50 @@ test("scene batches validate components, conflict on stale revision and leave fi
 });
 
 test("cancel a background job; retain terminal state and log cursor", async (t) => {
-  const { jobManager } = await import("./jobs.mjs");
   const root = await temporary(t);
-  const jobs = jobManager(root);
-  t.after(() => jobs.close());
-  const first = await jobs.start({ operation: "test" });
-  jobs.cancel(first.job);
-  for (let i = 0; i < 100 && jobs.status(first.job).state !== "cancelled"; i++)
+  const bin = nativeBinary();
+  const created = spawnSync(bin, ["new-rust", root], {
+    encoding: "utf8",
+    timeout: 60000,
+  });
+  assert.equal(created.status, 0, created.stderr);
+  const child = spawn(bin, ["mcp", root], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  t.after(() => child.kill());
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  async function call(name, args = {}) {
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: ++id,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }) + "\n",
+    );
+    const line = await lines.next();
+    assert.equal(line.done, false);
+    const reply = JSON.parse(line.value);
+    assert.equal(reply.id, id);
+    assert.ok(!reply.error, JSON.stringify(reply.error));
+    assert.ok(!reply.result?.isError, reply.result?.content?.[0]?.text);
+    return JSON.parse(reply.result.content[0].text);
+  }
+  // build stays active long enough to cancel; empty-dir test races completion
+  const first = await call("job_start", { operation: "build" });
+  await call("job_cancel", { job: first.job });
+  let status;
+  for (let i = 0; i < 100; i++) {
+    status = await call("job_status", { job: first.job });
+    if (status.state === "cancelled") break;
     await new Promise((r) => setTimeout(r, 20));
-  assert.equal(jobs.status(first.job).state, "cancelled");
-  assert.equal(jobs.status(first.job, jobs.status(first.job).cursor).log, "");
+  }
+  assert.equal(status.state, "cancelled");
+  assert.equal(
+    (await call("job_status", { job: first.job, cursor: status.cursor })).log,
+    "",
+  );
 });
 
 test("lossless cook preserves oriented triangles, UV and joint seams, skeleton and clip; rejects unsupported content", async (t) => {

@@ -1,0 +1,11 @@
+[workspace]
+
+[package]
+name = "engine-persistence-postgres"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+engine-persistence = { path = "../../crates/persistence" }
+postgres = "0.19"

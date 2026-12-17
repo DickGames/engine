@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
+import { nativeBinary } from "./fixtures/mauri.mjs";
+import { districtRelease } from "../web/districts.mjs";
+import { cookGLB } from "./cook.mjs";
 import { gridModel } from "./test-model.mjs";
 const root = await mkdtemp(join(tmpdir(), "engine-agent-project-"));
-const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
-const child = spawn(process.execPath, [cli, "mcp", root], {
+const bin = nativeBinary();
+const child = spawn(bin, ["mcp", root], {
   stdio: ["pipe", "pipe", "inherit"],
 });
 const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -96,7 +97,21 @@ try {
     path: "sources/token.gltf",
     name: "token",
   });
-  assert.ok(cooked.metrics.before.vertices > cooked.metrics.after.vertices);
+  assert.equal(
+    cooked.metrics.before.vertices,
+    cooked.metrics.after.vertices,
+    "Rust import preserves geometry unless lod is set",
+  );
+  const packedGlb = await readFile(join(root, cooked.asset));
+  const { metrics: cookedPipeline } = await cookGLB(packedGlb);
+  assert.ok(
+    cookedPipeline.before.vertices > cookedPipeline.after.vertices,
+    "cook weld reduces duplicate vertices on the same GLB",
+  );
+  assert.equal(
+    cookedPipeline.before.vertices,
+    cooked.metrics.after.vertices,
+  );
   await call("write_file", {
     path: "scenes/finish.json",
     content: JSON.stringify({
@@ -187,6 +202,12 @@ try {
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  const districts = join(root, "dist", "districts");
+  const manifest = JSON.parse(await readFile(join(districts, "manifest.json"), "utf8"));
+  const release = await districtRelease(manifest);
+  const archived = await readFile(join(districts, "objects", release.manifest));
+  assert.equal(archived.length, release.bytes);
+  assert.deepEqual(JSON.parse(archived), manifest);
   const route=await call("game_route",{
     renderer:"webgl2",width:640,height:360,
     steps:Array.from({length:10},()=>[
@@ -195,20 +216,34 @@ try {
     ]).flat(),
   });
   assert.equal(route.passed,true,JSON.stringify(route.failure));
-  assert.equal(route.revision.sessionStatus,"matching");
+  assert.equal(route.revision.buildStatus,"matching");
   assert.ok(route.timing.longestMainSpan);
-  const samples=JSON.parse(await readFile(join(root,route.memory.path),"utf8"));
-  assert.equal(samples.length,21);
-  const returns=samples.filter(s=>s.index%2===1);
-  assert.equal(returns.length,10);
-  for (const point of returns) {
-    assert.equal(point.assets.filter(a=>!a.builtin).length,0);
-    assert.deepEqual(point.assets.find(a=>a.builtin==="sphere").owners,["finish"]);
-    assert.deepEqual(point.assets,returns[0].assets);
-    assert.equal(point.instanceCacheCpuCapacityBytes,returns[0].instanceCacheCpuCapacityBytes);
-  }
-  for (const point of samples.filter(s=>s.index>=0 && s.index%2===0))
-    assert.ok(point.assets.some(a=>!a.builtin && a.owners.includes("player")));
+  const memory = JSON.parse(
+    await readFile(join(root, route.memory.path), "utf8"),
+  );
+  assert.ok(memory.before?.assets && memory.after?.assets);
+  assert.ok(
+    memory.before.assets.some(
+      (a) => !a.builtin && a.owners.includes("player"),
+    ),
+    "route starts with the player mesh resident",
+  );
+  assert.equal(
+    memory.after.assets.filter((a) => !a.builtin).length,
+    0,
+    "custom assets drop after alternating district transitions",
+  );
+  assert.deepEqual(
+    memory.after.assets.find((a) => a.builtin === "sphere")?.owners,
+    ["finish"],
+  );
+  assert.equal(
+    memory.after.instanceCacheCpuCapacityBytes,
+    memory.before.instanceCacheCpuCapacityBytes,
+  );
+  const comparison = route.memory.comparison;
+  assert.equal(typeof comparison.modelBytes, "number");
+  assert.equal(typeof comparison.unownedCount, "number");
   const failedRoute=await call("game_route",{steps:[
     {ticks:1,checks:[{entity:"missing",path:["visible"],equals:true}]},
   ]});

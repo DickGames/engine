@@ -7,10 +7,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test ./test.mjs ./web-size.test.mjs ./web-library.test.mjs ./forma.test.mjs ./rigid-outfit.test.mjs ./skinned-outfit.test.mjs ./vegetation.test.mjs ./route.test.mjs ./route-compare.test.mjs ./district-groups.test.mjs ../qa/crowd-safari.test.mjs ./scene-batch.test.mjs ./timeline.test.mjs ./scene-cache.test.mjs ./districts.test.mjs ./probe-bake.test.mjs ../web/page-worker.test.mjs ../web/resource-stream.test.mjs ../web/outfit-plan.test.mjs ../web/appearance-pool.test.mjs ../qa/crowd-runner.test.mjs ../qa/authoring/summary.test.mjs"
-  },
-  "bin": {
-    "game-engine": "./cli.mjs"
+    "test:gameplay": "bash ../qa/check-gameplay.sh",
+    "test:2d": "bash ../qa/check-2d.sh",
+    "test": "node --test ../web/gameplay/*.test.mjs ../web/2d/*.test.mjs ../examples/*/*.test.mjs ./map2d.test.mjs ./edit2d.test.mjs ./content2d.test.mjs ./project2d.test.mjs ./rust2d.test.mjs ./rig2d.test.mjs ./texture2d.test.mjs ./batch2d.test.mjs ./watch2d.test.mjs ./registry2d.test.mjs ./spine2d.test.mjs ./two.test.mjs ./sprite-atlas.test.mjs ./test.mjs ./web-size.test.mjs ./web-library.test.mjs ./forma.test.mjs ./rigid-outfit.test.mjs ./skinned-outfit.test.mjs ./vegetation.test.mjs ./route.test.mjs ./route-compare.test.mjs ./district-groups.test.mjs ../qa/crowd-safari.test.mjs ./scene-batch.test.mjs ./timeline.test.mjs ./scene-cache.test.mjs ./districts.test.mjs ./probe-bake.test.mjs ../web/page-worker.test.mjs ../web/resource-stream.test.mjs ../web/outfit-plan.test.mjs ../web/appearance-pool.test.mjs ../qa/crowd-runner.test.mjs ../qa/authoring/summary.test.mjs"
   },
   "dependencies": {
     "@gltf-transform/core": "4.5.1",
@@ -18,7 +17,10 @@
     "@gltf-transform/functions": "4.5.1",
     "@msgpack/msgpack": "3.1.3",
     "ajv": "8.20.0",
+    "esbuild": "0.28.2",
     "meshoptimizer": "1.3.0",
-    "playwright-core": "1.65.1"
+    "playwright-core": "1.65.1",
+    "sharp": "0.35.6",
+    "typescript": "5.9.3"
   }
 }

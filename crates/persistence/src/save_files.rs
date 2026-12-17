@@ -6,6 +6,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use crate::slots::{validate_slot, SlotStore};
+
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub struct FileSlots(PathBuf);
@@ -14,22 +16,16 @@ impl FileSlots {
     pub fn new(directory: impl AsRef<Path>) -> Self {
         Self(directory.as_ref().to_owned())
     }
+
     fn path(&self, slot: &str) -> io::Result<PathBuf> {
-        if slot.is_empty()
-            || slot.len() > 64
-            || !slot
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Use 1–64 lowercase letters, digits, dashes or underscores for a slot",
-            ));
-        }
+        validate_slot(slot)?;
         // Prefix keeps reserved Windows names (e.g. "aux") usable as slots.
         Ok(self.0.join(format!("slot-{slot}.json")))
     }
-    pub fn write(&self, slot: &str, text: &str) -> io::Result<()> {
+}
+
+impl SlotStore for FileSlots {
+    fn write(&self, slot: &str, text: &str) -> io::Result<()> {
         let target = self.path(slot)?;
         fs::create_dir_all(&self.0)?;
         let (tmp, mut file) = loop {
@@ -56,16 +52,19 @@ impl FileSlots {
         }
         result
     }
-    pub fn read(&self, slot: &str) -> io::Result<String> {
+
+    fn read(&self, slot: &str) -> io::Result<String> {
         fs::read_to_string(self.path(slot)?)
     }
-    pub fn remove(&self, slot: &str) -> io::Result<()> {
+
+    fn remove(&self, slot: &str) -> io::Result<()> {
         match fs::remove_file(self.path(slot)?) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             result => result,
         }
     }
-    pub fn list(&self) -> io::Result<Vec<String>> {
+
+    fn list(&self) -> io::Result<Vec<String>> {
         let entries = match fs::read_dir(&self.0) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),

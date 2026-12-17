@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "harbor-convoy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib","rlib"]
+
+[dependencies]
+dg-match-sdk = { path = "../../../arena/sdk/rust" }
+serde = { version = "1", default-features = false, features = ["derive","alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

@@ -1,0 +1,25 @@
+[package]
+name = "mauri-2d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Compact 2D frame buffer, fixed clock, camera, atlas clips, and resource table"
+
+[dependencies]
+rapier2d = { version = "=0.22.0", default-features = false, features = ["dim2","f32"], optional = true }
+
+[features]
+physics = ["dep:rapier2d"]
+default = []
+native = ["dep:wgpu", "dep:winit", "dep:bytemuck"]
+
+[target.'cfg(not(target_arch="wasm32"))'.dependencies]
+wgpu = { version = "=26.0.1", optional = true }
+winit = { version = "0.30", optional = true }
+bytemuck = { version = "1", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(not(target_arch="wasm32"))'.dev-dependencies]
+pollster = "0.3"

@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { NodeIO } from "@gltf-transform/core";
 import { packSkinned } from "./skinned-outfit.mjs";
 import { splitSurveyor } from "../qa/split-surveyor.mjs";
+import { nativeBinary } from "./fixtures/mauri.mjs";
 
 const io = new NodeIO(),
   parts = splitSurveyor(
@@ -70,15 +70,16 @@ test("CLI and project-scoped MCP produce identical files without overwriting", a
   const paths = parts.map((_, i) => ({ path: i + ".glb" }));
   for (const [i, p] of paths.entries())
     await writeFile(join(cwd, p.path), parts[i].bytes);
-  const run = (args, input) =>
+  const bin = nativeBinary();
+  const runCall = (args) =>
     spawnSync(
-      process.execPath,
-      [fileURLToPath(new URL("./cli.mjs", import.meta.url)), ...args],
-      { cwd, input, encoding: "utf8", timeout: 10000 },
+      bin,
+      ["call", "asset_pack_skinned", ".", JSON.stringify(args)],
+      { cwd, encoding: "utf8", timeout: 120000 },
     );
-  const args = ["pack-skinned", "cli.glb", JSON.stringify(paths)];
-  assert.equal(run(args).status, 0);
-  assert.notEqual(run(args).status, 0);
+  const packArgs = { parts: paths, output: "cli.glb" };
+  assert.equal(runCall(packArgs).status, 0);
+  assert.notEqual(runCall(packArgs).status, 0);
   const input =
     ["mcp.glb", "../escape.glb"]
       .map((output, i) =>
@@ -93,7 +94,12 @@ test("CLI and project-scoped MCP produce identical files without overwriting", a
         }),
       )
       .join("\n") + "\n";
-  const result = run(["mcp", "."], input);
+  const result = spawnSync(bin, ["mcp", "."], {
+    cwd,
+    input,
+    encoding: "utf8",
+    timeout: 120000,
+  });
   const error = result.stdout
     .trim()
     .split("\n")

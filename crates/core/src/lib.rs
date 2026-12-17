@@ -20,12 +20,13 @@ pub use engine_navigation::point;
 mod query;
 pub use query::Component;
 mod prefab;
+pub mod zones;
 pub use engine_persistence::district_state;
 mod district_support;
 mod save;
 pub use prefab::{PrefabInstance, PrefabPose};
 mod scene;
-pub use engine_persistence::{SaveDocument, SaveValue};
+pub use engine_persistence::{MemorySlots, SaveDocument, SaveValue, SlotStore};
 #[cfg(not(target_arch = "wasm32"))]
 pub use engine_persistence::FileSlots;
 pub use scene::*;

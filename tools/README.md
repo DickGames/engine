@@ -1,30 +1,117 @@
 # Create a game
 
-The project tools use Node.js 22+, Rust stable, the `wasm32-unknown-unknown` target and wasm-bindgen CLI 0.2.108. Chromium is needed for automated previews. A running game only needs the files in its web export.
+## Standalone 2D authoring
+
+The [Rust binary](../docs/rust-cli.md) includes the JS/TS starter modules. With a prebuilt `mauri`, a browser is the only other program needed to view this example.
+
+```sh
+mauri new ../harbor --lang ts --renderer canvas
+mauri validate ../harbor
+mauri run ../harbor
+```
+
+For MCP, set the executable to the same absolute binary path and pass `["mcp", "/absolute/path/to/harbor"]`. The client starts the stdio process. See [supported operations and migration order](../docs/rust-cli.md). Contributors building from the Engine root can run `cargo +stable build --release --locked --manifest-path tools/mauri/Cargo.toml`. The executable is under `tools/mauri/target/release/`.
+
+## Rust and 3D with mauri
+
+Set `MAURI_SDK` to the absolute path of this Engine checkout if you keep the binary elsewhere. Rust web builds require stable Cargo, the wasm32-unknown-unknown target and wasm-bindgen CLI 0.2.108. Native builds use the desktop toolchain. Run these commands from the Engine root.
+
+```sh
+export MAURI_SDK="$PWD"
+mauri new-rust ../my-game
+mauri call game_test ../my-game
+mauri build-rust ../my-game
+mauri call scene_inspect ../my-game '{"id":"player"}'
+mauri call game_route ../my-game '{"renderer":"webgpu","steps":[{"ticks":12}]}'
+mauri native ../my-game
+```
+
+Use `mauri tools` to list request schemas and `mauri call NAME DIR JSON` for a single operation. Keep a single MCP session open for browser input, background jobs and subsequent captures. Catalog names match MCP tool names ([catalog.json](mauri/catalog.json), [operations](mauri/src/operations.rs)). The [migration inventory](../docs/rust-cli-inventory.md) tracks verification status.
+
+Rust web exports need stable Cargo, the `wasm32-unknown-unknown` target and wasm-bindgen CLI 0.2.108. Chromium is needed for automated previews. A running game only needs the files in its web export.
 
 ```sh
 rustup target add wasm32-unknown-unknown --toolchain stable
 cargo +stable install wasm-bindgen-cli --version 0.2.108 --locked
-npm ci --prefix tools
-node tools/cli.mjs new ../my-game
-node tools/cli.mjs run ../my-game
+export MAURI_SDK="$PWD"
+mauri new-rust ../my-game
+mauri call game_test ../my-game
+mauri build-rust ../my-game
+mauri serve ../my-game
 ```
 
-Open the loopback URL printed by `run`. Edit the objects and camera in `scene.json` and the rules in `src/logic.rs`. Run `node tools/cli.mjs test ../my-game` for project Rust tests. Rebuild after an edit, then reload the browser. Use `build` for export and `serve` to serve an existing export on a free port. A port can be passed after the project directory. The exported `dist/` works on a static HTTP server. Serve WASM as `application/wasm`. WebGPU requires localhost or HTTPS.
+Open the loopback URL printed by `serve`. Edit the objects and camera in `scene.json` and the rules in `src/logic.rs`. Rebuild after an edit, then reload the browser. Use `mauri build-rust` for export and `mauri serve` to serve an existing export on a free port (`--port` after the project directory). The exported `dist/` works on a static HTTP server. Serve WASM as `application/wasm`. WebGPU requires localhost or HTTPS.
 
 The generated project's Cargo manifest references this SDK's core crate by relative path. Keep the checkout alongside the project or update that dependency when moving it. Set `WASM_BINDGEN` if the pinned executable is outside PATH. Set `CARGO_TARGET_DIR` to share compilation artifacts across projects.
 
-For a desktop window running your own game logic, run `node tools/cli.mjs native ../my-game`. For a 960×540 offscreen PNG after one fixed tick, use `node tools/cli.mjs native ../my-game --capture first.png` with a new output filename. MCP `game_native_capture` returns the PNG, backend and a fresh path under captures/. This checks the native scene renderer without opening a window. The generated Cargo host lives under the project build cache. Desktop platform coverage is listed in [platforms](../docs/platforms.md).
+For a desktop window running your own game logic, run `mauri native ../my-game`. For a 960×540 offscreen PNG after one fixed tick, use `mauri call game_native_capture ../my-game` (writes under `captures/` and returns the PNG, backend and path). This checks the native scene renderer without opening a window. The generated Cargo host lives under the project build cache. Desktop platform coverage is listed in [platforms](../docs/platforms.md).
+
+### Optional JavaScript QA in this checkout
+
+Authoring uses only the Rust binary. Repository tests under `qa/` and some `tools/*.test.mjs` files are optional and need Node.js. They resolve the executable with `import {nativeBinary} from '../tools/fixtures/mauri.mjs'` (use a relative path from each script to [fixtures/mauri.mjs](fixtures/mauri.mjs)) or `MAURI_BIN`. `npm ci --prefix tools` installs dependencies for those JS unit tests, not for day-to-day CLI or MCP use.
+
+## Project transactions and captures
+
+The binary holds an OS file lock per project while writing. Build `mauri` first or set `MAURI_BIN`. The empty `.engine-cache/mauri.lock` file can remain after release. Never delete it to break a live lock. Recovery data lives in `.engine-cache/file-transaction.journal`. Keep the journal if recovery detects a conflict. SQLite remains a dependency of the separate district simulator.
+
+| CLI | MCP tool | Inputs |
+|---|---|---|
+| `mauri call asset_links DIR JSON` | `asset_links` | Inspect or move a GLB and its references |
+| `mauri call asset_links2d DIR JSON` | `asset_links2d` | Inspect or move media referenced in a 2D project |
+| `mauri recover-project DIR` | `project_recover` | Recover an interrupted edit, no options |
+| `mauri call lifetime_report DIR JSON` | `lifetime_report` | Project-relative `path` to a capture with resource and subscription snapshots |
+| `mauri call frame_report DIR JSON` | `frame_report` | Project-relative `path` to a [zone capture](../examples/zone-trip/README.md) |
+
+For both asset tools start with `{"op":"inspect","source":"assets/a.png"}` using the appropriate file type. Pass the returned revision as `expectedRevision` along with `op: "move"`, `source`, `to` and `dryRun: true`. Review the affected documents before repeating with `dryRun: false`. Inspect again on conflict.
+
+## Standalone 2D
+
+Run the [local 2D checks](../docs/2d-verification.md) from the Engine root with a built `mauri`. Use the same project directory and JSON object for `mauri call` / convenience commands and MCP.
+
+| CLI | MCP | Purpose |
+|---|---|---|
+| `mauri project2d` / `mauri call project_2d` | `project_2d` | Create, inspect, edit, import, run and capture a scene project |
+| `mauri call game_2d` | `game_2d` | Inspect dependencies, build, run actions and capture a frame |
+| `mauri call tile_map` | `tile_map` | Inspect or change a tile, undo, check a path and capture a map |
+| `mauri call sprite_atlas` | `sprite_atlas` | Pack PNG pages with frame metadata |
+
+```sh
+mauri call game_2d . '{"op":"build","entry":"examples/tap/main.ts","micro":true,"out":"target/tap-ts"}'
+mauri call tile_map . '{"op":"inspect","path":"examples/breakwater/islands.tilemap.json","layer":"sea","index":49}'
+```
+
+### Create and verify a 2D project
+
+Use a new directory. The generated project stores its entry, dimensions, renderer and resource IDs in `project.2d.json`. The starting scene is `level.scene.json`. Choose `js` or `ts` and one of `canvas`, `webgl2` or `webgpu`.
+
+```sh
+mauri project2d ../harbor '{"op":"create","id":"harbor","language":"ts","renderer":"canvas"}'
+mauri project2d ../harbor '{"op":"inspect","node":"beacon"}'
+mauri project2d ../harbor '{"op":"validate"}'
+mauri project2d ../harbor '{"op":"import"}'
+mauri project2d ../harbor '{"op":"snapshot","textureFormat":"webp"}'
+```
+
+Use the revision returned by `inspect` as `expectedRevision` for `apply`. Each change has a node path and a `set` object. Try `dryRun` first to check the change without writing it. Pass the returned `undo` object back to the same command to restore the source. See [the executable MCP walkthrough](../qa/project-2d.mjs).
+
+Register an image with an ID in the manifest's `assets` map. Assign the ID to `components.sprite.asset` on a node or prefab. Import writes a local `.mauri2d` dependency index and content cache. The builder embeds referenced resources. The optional `textureFormat` selects lossless WebP or PNG for embedded textures. See [the strict TypeScript and texture test](../qa/types-2d.mjs).
+
+Stage a selection in a fresh directory and print the API from its declarations.
+
+```sh
+node tools/web-library.mjs ../harbor-sdk --types 2d/frame 2d/paint 2d/camera
+node tools/reference2d.mjs ../harbor-sdk
+```
 
 ## Import art
 
-For procedural models, import a self-contained `.forma` recipe using the same CLI or MCP `asset_import`. Install the external Forma executable on the authoring machine and set `FORMA` if it is outside PATH. MCP can return a studio PNG with `preview: true`. The game uses the cooked GLB. See the [setup, example and measurements](../docs/forma.md).
+For procedural models, import a self-contained `.forma` recipe with `mauri call asset_import` or MCP `asset_import`. Install the external Forma executable on the authoring machine and set `FORMA` if it is outside PATH. MCP can return a studio PNG with `preview: true`. The game uses the cooked GLB. See the [setup, example and measurements](../docs/forma.md).
 
 Keep original files and their dependencies under the project's `sources/` directory to make the authoring project portable.
 
 ```sh
-node tools/cli.mjs import ../my-game ../my-game/sources/robot.gltf robot
-node tools/cli.mjs import ../my-game ../my-game/sources/vehicle.blend vehicle
+mauri call asset_import ../my-game '{"path":"sources/robot.gltf","name":"robot"}'
+mauri call asset_import ../my-game '{"path":"sources/vehicle.blend","name":"vehicle"}'
 ```
 
 Use `"shape":"mesh","asset":"assets/robot.glb"` on a scene entity. GLB and glTF 2.0 imports bake buffers and referenced images into a portable GLB. glTF sidecar paths are relative to the model's directory. Blender import runs background Blender with script auto-execution disabled, exports GLB, and records linked dependencies. Set `BLENDER` to an executable for a non-standard installation. The renderer supports ordinary embedded PNG/JPEG textures. Meshopt-compressed streams require prior decompression.
@@ -33,14 +120,15 @@ Commit `.engine-imports/` with project sources. Each record stores dependency an
 
 ## Author through MCP
 
-Point a local MCP stdio client at Node with an absolute CLI and project directory. The folder must exist and can be empty.
+Point the MCP stdio client at the standalone executable and an absolute project directory. The folder must exist and can be empty.
 
 ```json
 {
   "mcpServers": {
     "game": {
-      "command": "node",
-      "args": ["/absolute/path/to/engine-sdk/tools/cli.mjs", "mcp", "/absolute/path/to/my-game"]
+      "command": "/absolute/path/to/mauri",
+      "args": ["mcp", "/absolute/path/to/my-game"],
+      "env": {"MAURI_SDK": "/absolute/path/to/engine"}
     }
   }
 }
@@ -57,9 +145,11 @@ The development tools execute the project's Rust build scripts and tests with th
 ## Repeat a playthrough
 
 ```sh
-node tools/cli.mjs build examples/puzzle
-node tools/cli.mjs play examples/puzzle tools/puzzle-replay.json /tmp/puzzle-result.png
+mauri call game_build examples/puzzle
+mauri call game_route examples/puzzle '{"steps":<contents of tools/puzzle-replay.json>}'
 ```
+
+Each replay entry is a route step with `ticks` and `input`. Add `"capture":true` on a step to save a PNG under `captures/route-*/`. The route report lists paths and final state.
 
 Each replay entry specifies `ticks` and `input`. The process emits JSON containing final state, renderer backend and browser errors. Compare the game tick, entities and HUD in automated tests. Use screenshots to inspect labels and placement.
 
@@ -68,22 +158,22 @@ npm test --prefix tools
 node tools/agent-e2e.mjs
 ```
 
-The first command includes a real Blender source and external texture reimport test when `BLENDER` is set. The second creates an independent external project and a custom glTF over MCP, adds a typed component, edits its Rust rule, verifies a stale revision is rejected and builds through the job API. It launches WebGL 2, moves the custom mesh onto a sensor, checks that the door opened, captures a PNG and triggers a transition into a second scene that unloads the first asset.
+Both are optional checkout QA and require Node plus a built `mauri` (or `MAURI_BIN`). The first includes a real Blender source and external texture reimport test when `BLENDER` is set. The second drives MCP on the Rust binary: it creates an independent external project and a custom glTF, adds a typed component, edits its Rust rule, verifies a stale revision is rejected and builds through the job API. It launches WebGL 2, moves the custom mesh onto a sensor, checks that the door opened, captures a PNG and triggers a transition into a second scene that unloads the first asset.
 
 ## Review and undo an agent edit
 
 The CLI accepts the same JSON arguments as MCP. From the SDK root, use
-`node tools/cli.mjs scene DIR inspect '{"id":"player"}'` to get one entity and its document revision.
+`mauri call scene_inspect DIR '{"id":"player"}'` to get one entity and its document revision.
 Use `expanded:true` to look up a compiled ID. Edit the source document that owns the property.
 
-1. Pass the batch below to `scene_apply` (CLI `scene DIR apply JSON`) with `dryRun:true`. Review changes and proposedRevision. Validation includes scene composition. Build and gameplay checks remain separate.
+1. Pass the batch below to `scene_apply` (`mauri call scene_apply DIR JSON`) with `dryRun:true`. Review changes and proposedRevision. Validation includes scene composition. Build and gameplay checks remain separate.
 2. Repeat without dryRun using the same expectedRevision. Save the returned checkpoint. On conflict inspect again.
-3. Use `game_revision` (CLI `scene DIR status` for disk only). Rebuild if buildStatus is stale. Restart game_run if sessionStatus is stale. game_capture returns PNG first and revision metadata second. Unknown means no recorded revision.
-4. Call `scene_undo` (CLI `scene DIR undo JSON`) with `{"checkpoint":"..."}`. It restores the original bytes only if the current file matches the committed revision. Its returned checkpoint can redo the edit. Local checkpoints live under .engine-cache/undo until removed. They cover one scene document and exclude asset files.
+3. Use `mauri call game_revision DIR` for disk-only export and session status. Rebuild if buildStatus is stale. Restart `game_run` if sessionStatus is stale. `game_capture` returns PNG first and revision metadata second. Unknown means no recorded revision.
+4. Call `scene_undo` (`mauri call scene_undo DIR JSON`) with `{"checkpoint":"..."}`. It restores the original bytes only if the current file matches the committed revision. Its returned checkpoint can redo the edit. Local checkpoints live under .engine-cache/undo until removed. They cover one scene document and exclude asset files.
 
 Matching compares tracked project inputs (scene, project JSON and schemas, Cargo.toml, src, sources, assets, scenes, prefabs). SDK changes, external dependencies, tool versions, manual dist edits and runtime state are outside this check. Session metadata refers to the export at launch. Hashing reads project files on demand. Avoid simultaneous external file writes during edits and builds.
 
-Run `python3 qa/agent-forma.py` with Forma, Chrome and the Web toolchain to reproduce the full MCP exercise.
+Run `python3 qa/agent-forma.py` with Forma, Chrome, a built `mauri`, and `MAURI_BIN` set to reproduce the full MCP exercise.
 
 ## Scene transactions, resources and jobs
 
@@ -110,7 +200,7 @@ Long operations can use `job_start` with `operation` set to `build`, `test` or `
 The offline importer welds vertices with identical attributes and reorders indices for the GPU vertex cache and fetch order. UV splits, hard normals, colors, skin weights and joint indices participate in welding. It preserves triangle ordering for models with alpha-blended materials. The stages use glTF Transform and meshoptimizer. [glTF Transform weld](https://gltf-transform.dev/modules/functions/functions/weld) · [meshoptimizer encoder and simplifier](https://github.com/zeux/meshoptimizer/tree/master/js)
 
 ```sh
-node tools/cli.mjs import ../my-game ../my-game/sources/cliff.gltf cliff --lod 0.5
+mauri call asset_import ../my-game '{"path":"sources/cliff.gltf","name":"cliff","lod":0.5}'
 ```
 
 This produces `assets/cliff.glb` and `assets/cliff.lod1.glb`. Set the distance in world units for an automatic per-instance switch on web and native.
@@ -121,7 +211,7 @@ This produces `assets/cliff.glb` and `assets/cliff.lod1.glb`. Set the distance i
 
 The player starts with the selected visible tier. In this example, a receding object switches beyond 27.5 units and an approaching object switches below 22.5. Distance uses the entity's world origin and camera eye. During a web fetch, the previous mesh stays visible. The host releases it after the last visible instance stops using it. Crossing a threshold can briefly allocate both models, including their textures. Different instances at different distances may need both models at the same time. Loading is serial in the browser and synchronous in the native player. The geometry switch is discrete. For very large objects choose an origin and threshold that fit their silhouettes.
 
-`node tools/lod-e2e.mjs` checks the startup request, both hysteresis directions, visible fallback during an artificially delayed request, shared assets, triangle counts, released GPU buffers and centre/background pixels on WebGPU and WebGL 2.
+Optional checkout QA: `node tools/lod-e2e.mjs` (Node, `MAURI_BIN`) checks the startup request, both hysteresis directions, visible fallback during an artificially delayed request, shared assets, triangle counts, released GPU buffers and centre/background pixels on WebGPU and WebGL 2.
 
 The ratio requests a triangle count subject to an error limit of 0.5% and locked borders. Small or seam-heavy geometry can retain most triangles. The optional LOD path currently supports rigid opaque geometry. The full-detail path handles skins and clips.
 
@@ -131,7 +221,7 @@ The optional project-root `ui.json` describes custom HUD panels, progress meters
 
 ## Prefabs and nested scenes
 
-Use `instances` to place reusable documents from `prefabs/` or `scenes/`. `node tools/cli.mjs compose DIR [scene.json]` prints the exact entities the runtime will receive. Both web build and native launch compile scene composition. MCP `scene_inspect` accepts `expanded:true`. See [Authoring, overrides and runtime spawning](../docs/prefabs.md).
+Use `instances` to place reusable documents from `prefabs/` or `scenes/`. `mauri compose DIR [scene.json]` prints the exact entities the runtime will receive. Both web build and native launch compile scene composition. MCP `scene_inspect` accepts `expanded:true`. See [Authoring, overrides and runtime spawning](../docs/prefabs.md).
 
 ## Procedural trees
 
@@ -153,8 +243,8 @@ or export them with the scene. No per-frame generation is required.
 
 ## Flat room layout
 
-Run `node tools/cli.mjs layout plan.json` or pass the same object to MCP
-`room_layout`. Use metres on XZ. Bounds constrain the actor centre. Fixed
+Pass the layout JSON to `mauri call room_layout DIR` or MCP
+`room_layout` (for example `mauri call room_layout . '{"bounds":[0,0,5,4],...}'`). Use metres on XZ. Bounds constrain the actor centre. Fixed
 obstacles may extend through the wall. Each item tries its ordered candidates.
 The solver backtracks when a placement overlaps another footprint or breaks
 connectivity from the first point. For validation supply one candidate per item.
@@ -186,8 +276,8 @@ waits or testing arbitrary rotations.
 
 ### Run the same route in a native host
 
-Pass `{"renderer":"native"}` to CLI route or set renderer to native in MCP
-game_route. This compiles the project as a native game, cooks its current
+Pass `{"renderer":"native"}` to `mauri call game_route` or set `renderer` to `native` in MCP
+`game_route`. This compiles the project as a native game, cooks its current
 scene and advances one persistent Rust runtime at 60 Hz. No browser build
 or desktop window is required. State checks, movement, support probes,
 controller hits, input commands and camera overrides use the same route
@@ -200,10 +290,12 @@ storage or actual frame pacing. Rendering a checkpoint initializes its
 own renderer, so capture duration is unsuitable for performance comparisons.
 
 ```sh
-node tools/cli.mjs route GAME steps.json '{"renderer":"native"}'
-node tools/cli.mjs build GAME
+mauri call game_route GAME '{"renderer":"native","steps":<steps.json contents>}'
+mauri call game_build GAME
 python3 qa/native-route-parity.py GAME steps.json OUTPUT
 ```
+
+`native-route-parity.py` expects `MAURI_BIN` or a `mauri` on PATH.
 
 The comparison needs Pillow and Chrome. It checks that the browser export
 matches the native project sources, compares arrival ticks, support counts
@@ -215,7 +307,7 @@ comparison.json for the first mismatched waypoint and both failure reports.
 
 ### Check a route in a fresh browser
 
-Build the project first. Run `node tools/cli.mjs route DIR steps.json` or pass
+Build the project first. Run `mauri call game_route DIR '{"steps":[...]}'` or pass
 the same array as `steps` to MCP `game_route`. The existing interactive session
 stays open. Each step sets fresh input and advances the specified number of
 60 Hz ticks. Checks read the resulting game state by exact property path,
@@ -237,7 +329,7 @@ older export. Replay requires the same export and initial game conditions.
 
 ### Edit linked scenes together
 
-Use MCP `scene_batch` or `scene DIR batch JSON`. Supply an `edits` array of
+Use MCP `scene_batch` or `mauri call scene_batch DIR JSON`. Supply an `edits` array of
 existing scene or prefab paths, each with its own `expectedRevision` and
 `operations` as in scene_apply. Set top-level `dryRun:true` for the grouped
 diff. All project scenes and prefabs are composed against the proposed files
@@ -289,8 +381,7 @@ Route screenshots hide overlays by default. Set includeUI:true on a step to insp
 
 ## Stacked floors
 
-Run `node tools/cli.mjs layout qa/fixtures/two-floors.json` or send
-[the same input](../qa/fixtures/two-floors.json) to MCP `building_layout`.
+Pass [the same input](../qa/fixtures/two-floors.json) to `mauri call building_layout .` or MCP `building_layout`.
 Each floor has a unique ID, elevation y and flat room inputs. Use floor/point
 for start and landing references. The planner places furniture separately on
 each floor, then connects reachable waypoints through explicit bidirectional
@@ -313,7 +404,7 @@ obstructions. No objects are removed by the planner.
 ### Walk a planned path in the game
 
 Copy a building_layout result's `paths[i].path` into a game_route step.
-The same JSON array works with `node tools/cli.mjs route GAME steps.json`.
+The same JSON array works with `mauri call game_route GAME '{"steps":[...]}'`.
 
 ```json
 [{"ticks":400,"walk":{"actor":"player","pivotY":0.7,"radius":0.055,
@@ -361,6 +452,8 @@ node tools/walk-acceptance.mjs GAME OUTPUT
 node tools/support-acceptance.mjs ANOTHER_EMPTY_GAME OUTPUT
 ```
 
+These acceptance scripts are optional Node QA and call the Rust binary via `MAURI_BIN` / `nativeBinary()`.
+
 ### Spatial scene edits
 
 Use `scene_inspect` with `{"expanded":true,"near":"east/cup","limit":10}` to
@@ -383,7 +476,7 @@ Inside the prefab document use
 for an upright box support, or `relative` for a world-axis offset between
 root origins. Revert clears all overrides for that local entity.
 
-For a read-only placement proposal pass this to scene_inspect or CLI scene inspect.
+For a read-only placement proposal pass this to `scene_inspect` or `mauri call scene_inspect DIR`.
 
 ```json
 {"expanded":true,"placement":{"ids":["west/seat","west/back"],"floor":"floor","reserved":[{"min":[-0.4,0,-2],"max":[0.4,2,3]}],"step":0.1,"radius":3,"gap":0.05}}
@@ -433,7 +526,7 @@ for replay producers and consumers. Check your own scenes against the
 
 ### Check rendered distances
 
-CLI route and MCP game_route accept `distances` on browser steps. For example,
+`mauri call game_route` and MCP `game_route` accept `distances` on browser steps. For example,
 this Switchpost step checks the right hand against the other actor's origin.
 
 ```json
@@ -450,12 +543,12 @@ that backend, `webgl2` to request WebGL2 or `auto` for automatic selection.
 
 ### Compare two route runs
 
-Pass the relative `report` paths from two game_route calls to MCP
+Pass the relative `report` paths from two `game_route` calls to MCP
 `game_compare` as `before` and `after`. Optionally include the `changes`
-array from scene_apply. The equivalent CLI command is
+array from `scene_apply`. The equivalent CLI call is
 
 ```sh
-node tools/cli.mjs compare PROJECT captures/route-A/report.json captures/route-B/report.json
+mauri call game_compare PROJECT '{"before":"captures/route-A/report.json","after":"captures/route-B/report.json"}'
 ```
 
 Open the returned HTML under the project's captures directory. It embeds
@@ -463,11 +556,11 @@ the frames and supplied change list. Check the replay warning and revisions.
 Frames pair only when both step index and simulation tick match. Missing
 frames stay visible as gaps. The supplied changes are caller annotations.
 The report can contain private scene data and stays outside the web export.
-Run `node tools/cli.mjs serve PROJECT` to play the latest export locally.
+Run `mauri serve PROJECT` to play the latest export locally.
 
 ### Packing animated rigid parts
 
-Use `node tools/cli.mjs pack-rigid source.glb packed.glb` or the MCP tool
+Use `mauri call asset_pack_rigid PROJECT '{"path":"source.glb","output":"packed.glb"}'` or MCP
 `asset_pack_rigid` with project-relative `path` and `output`. The destination
 must be new. Compare both files before choosing which one to import.
 
@@ -496,3 +589,48 @@ can share draws across instances. A packed skin can cost more at high counts.
 The reported submission time includes JavaScript serialization and statistics
 readback. It is not a GPU timer. The summary checks inputs and triangle counts
 and reports differences without silently accepting a visual tolerance.
+
+### Watch, edit and extend a 2D project
+
+From the Engine root use `mauri project2d DIR JSON` or `mauri call project_2d DIR JSON` with the same object as MCP `project_2d`. [Module examples](../docs/2d-modules.md) and [acceptance](../docs/2d-continuation.md) cover the standalone paths.
+
+* `mauri watch2d DIR` monitors the entry point, manifest, scenes and declared assets. It emits one JSON object per event with revisions, changed files and affected resources. Errors go to stderr. The caller decides when to refresh the running game. [Hot reload test](../qa/hot-asset.mjs) shows the browser side.
+* Use `op: "batch"` with `edits` containing one entry per scene file. Pass the relative filename in `scene`, the SHA-256 of its exact bytes as `expectedRevision` and an array of `changes`. Change operations support `{node,set}`, `{insert,parent}`, `{node,remove:true}` and `{node,components:{merge,remove}}`. Only explicit stored nodes are writable. Set `dryRun:true` for validation. Submit the returned `undo` object after a write to revert, then submit the next undo to redo. [MCP example](../qa/project-batch.mjs) covers stale revisions. Each write uses a temporary file. Rollback after a write failure does not guarantee recovery from process termination. Serialize writers.
+* Use `{"op":"registry","action":"discover"}` to list local `extensions/<id>/plugin.json` manifests. Supply `{"id":"weather","api":1,"requires":[],"entry":"index.mjs"}` with a named `setup` export in the entry. `{"op":"registry","action":"enable","packages":["weather"]}` includes dependencies, writes `.mauri2d/registry.lock.json` and generates `.mauri2d/registry.mjs`. Import its `plugins` array and pass it to `createExtensions().install(plugins)`. Use `inspect` for entry hash verification and `disable` to remove a package with its dependents. This is trusted local code. Transitive imports are outside the entry hash.
+* Generate the guide with `node tools/guides2d.mjs > docs/2d-modules.md` and run `node qa/module-examples.mjs` to check syntax and named exports. Generate API signatures from a typed library directory with `node tools/reference2d.mjs DIR`.
+
+## Gameplay modules and NPC diagnostics
+
+The [gameplay roadmap](../docs/gameplay-roadmap.md) and [coverage matrix](../docs/gameplay-results.md) track what is implemented. Run from the Engine root with the sibling Multiplayer SDK checkout for the Protobuf fixture. The tools accept JSON data, do not import scripts from the inspected game, and do not write simulation state to disk.
+
+```sh
+node tools/web-library.mjs target/my-agent --types gameplay/actions gameplay/perception gameplay/planner
+node tools/reference2d.mjs target/my-agent gameplay
+mauri call gameplay . '{"op":"action.simulate","data":{"plans":{"ada":{"action":"serve","ticks":2,"locks":["desk"]}},"ticks":1}}'
+mauri call gameplay . '{"op":"npc.plan","data":{"facts":{"hungry":true},"goal":{"hungry":false},"actions":[{"id":"eat","requires":{"hungry":true},"effects":{"hungry":false}}]}}'
+mauri call starter . '{}'
+mauri call starter . '{"name":"rts","out":"my-outpost"}'
+mauri call gameplay . '{"op":"convoy.trace","data":{"inputs":[[1,1],[0,0]]}}'
+bash qa/check-gameplay.sh
+bash qa/check-continuation.sh
+bash qa/gameplay-hosts.sh
+```
+
+`web-library.mjs` and `reference2d.mjs` are optional TypeScript staging helpers (Node). The `qa/*.sh` scripts expect `MAURI_BIN` or a built binary.
+
+Use a fresh output directory for each library build. Import individual ESM files by name. The supplied TypeScript declarations do not add runtime dependencies. The [SDK check](../qa/gameplay-sdk.mjs) compiles and runs a one-module TypeScript consumer.
+
+MCP `gameplay` and `mauri call gameplay` take the same object. Pass `{op, data}`. Operation examples including failure paths are in [the CLI and MCP checks](../qa/gameplay-tools.mjs).
+
+- Use `action.simulate`, `action.explain` and `action.cancel` on actor plans or a returned snapshot. The scheduler starts at tick 1. A completed step frees all its locks immediately. Its actor starts the next step on the following tick.
+- Use `npc.perception` with an observer, targets, occluded IDs and optional previous memory. Use `npc.explain` for ranked choices, `npc.plan` for a bounded goal search and `world.simulate` to advance a schedule.
+- Pass definitions, entities and id to `entity.inspect`. Send its snapshot and revision as `snapshot` and `expectedRevision`, plus definitions, id and change, to `entity.patch`. To undo use `entity.undo` with the new snapshot and revision, definitions, id and the returned `previous`. The caller owns persistence and must verify its stored revision before replacing a shared state.
+- Use `stat.explain`, `inventory.inspect`, `market.preview` and `quest.inspect` on copies of state. Decisions that affect a match must be validated again by the host.
+
+### Starter projects and integrated gameplay checks
+
+Use `mauri call starter . '{}'` to list the twelve projects in the CLI or MCP. Pass `name` and `out` to create a directory below the project root. The parent must exist. Existing paths and symlinks are rejected. Open the bundled index.html directly. To edit, serve source.html over localhost and modify main.mjs, the selected rules file and shell.mjs. The two HTML files use different entry points. Rebuild a standalone copy after edits with `mauri call game_2d my-outpost '{"op":"build","entry":"main.mjs","template":"source.html","out":"dist"}'`.
+
+The [gameplay tests](../qa/gameplay-tools.mjs) include matching CLI and MCP requests. Use `mission.preview` with config, optional snapshot and intent. The host must supply authenticated identity for real moves, as in [watch](../examples/gameplay/watch.mjs). Use `npc.history` with actor definitions, a mind board snapshot and an optional query. Use `convoy.trace` with at most 50 input pairs, optional start state and optional expected frames to locate the first mismatch.
+
+The continuation checks use Node 24 with node:sqlite and a local Chrome installation. Set `CONVOY_ARENA=1` to include the isolated server fixture. It requires sibling Arena and Multiplayer SDK checkouts, the wasm32-wasip2 target, PostgreSQL tools and the local postgres:17-alpine Docker image. No production environment or registry is used. The [coverage matrix](../docs/gameplay-results.md) describes the tested boundaries.

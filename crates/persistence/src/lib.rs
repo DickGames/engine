@@ -50,3 +50,14 @@ mod save_files;
 #[cfg(not(target_arch="wasm32"))]
 pub use save_files::FileSlots;
 pub mod district_state;
+
+mod slots;
+pub use slots::{validate_slot, MemorySlots, SlotStore};
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+mod sqlite;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+pub use sqlite::SqliteSlots;
+
+pub mod world_store;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+pub mod world_sqlite;

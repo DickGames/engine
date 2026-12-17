@@ -1,0 +1,13 @@
+[package]
+name = "mauri-grid2"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Deterministic weighted grid Dijkstra (field) with a WASM packet ABI"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["packet"]
+packet = []

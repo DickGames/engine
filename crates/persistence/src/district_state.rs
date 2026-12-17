@@ -222,10 +222,9 @@ fn due(r: &Record, rate: Rate, now: u64) -> Option<(u64, Option<String>)> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl crate::FileSlots {
+pub trait DistrictSlots: crate::SlotStore {
     /// Single-writer migration. Keep the original bytes in a separate rollback slot.
-    pub fn migrate_district(
+    fn migrate_district(
         &self,
         slot: &str,
         backup: &str,
@@ -251,3 +250,5 @@ impl crate::FileSlots {
         Ok(next)
     }
 }
+
+impl<T: crate::SlotStore + ?Sized> DistrictSlots for T {}

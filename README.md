@@ -1,5 +1,7 @@
 # Mauri Engine
 
+[SDK overview](docs/sdk-overview.md) · [Standalone 2D and 3D CLI and MCP](docs/rust-cli.md) · [Save slots and district storage](docs/storage.md) · [Quick start](tools/README.md#create-a-game)
+
 A Rust game engine for native and browser games. Run a fixed-step simulation without a renderer, or use the viewer and rendering crates for interactive scenes.
 
 [Subsystem packages and headless verification](docs/modules.md)

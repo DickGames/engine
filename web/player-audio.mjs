@@ -1,11 +1,29 @@
 // Project-scoped sound playback, independent of the built-in HUD.
+import {createSpatialAudio} from './spatial-audio.mjs';
+
+const SFX_BUS = 'sfx';
+const MUTE_REASON = 'mute';
+
 export function createPlayerAudio(root, saveKey, storage) {
-  let audio, muted = false, generation = 0;
+  let audio, spatial, muted = false, generation = 0;
   const key = 'engine-sdk.v1.' + saveKey;
   try { muted = JSON.parse(storage().getItem(key) || '{}').muted === true; } catch {}
+  function ensureSpatial() {
+    if (!audio || spatial) return;
+    spatial = createSpatialAudio(audio, {voiceLimit: 12});
+    spatial.bus(SFX_BUS);
+  }
   function unlock() {
     if (muted || !window.AudioContext) return;
-    try { audio ??= new AudioContext(); if (audio.state === 'suspended') void audio.resume().catch(()=>{}); } catch {}
+    if (!audio) {
+      try {
+        audio = new window.AudioContext();
+      } catch {
+        return;
+      }
+    }
+    if (audio.state === 'suspended') void audio.resume().catch(()=>{});
+    ensureSpatial();
   }
   function cue(hz) {
     if (!audio || audio.state !== 'running' || muted) return;
@@ -18,12 +36,14 @@ export function createPlayerAudio(root, saveKey, storage) {
     osc.onended = () => { osc.disconnect(); gain.disconnect(); };
     osc.start(time); osc.stop(time + .11);
   }
-  const clips = new Map(), pending = new Map(), voices = new Set();
+  const clips = new Map(), pending = new Map();
   const abort = new AbortController();
   const budget = 8 * 1024 * 1024;
   let resident = 0;
   async function playSound(event) {
-    if (!audio || audio.state !== 'running' || muted || voices.size >= 12) return;
+    if (!audio || audio.state !== 'running' || muted) return;
+    ensureSpatial();
+    if (!spatial || spatial.active >= 12) return;
     const stamp = generation;
     const url = new URL(event.name, root);
     if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) return;
@@ -49,29 +69,24 @@ export function createPlayerAudio(root, saveKey, storage) {
       }
       clip = await pending.get(url.href);
     }
-    if (!clip || stamp !== generation || muted || abort.signal.aborted || voices.size >= 12) return;
+    if (!clip || stamp !== generation || muted || abort.signal.aborted) return;
+    if (!spatial || spatial.active >= 12) return;
     clips.delete(url.href); clips.set(url.href, clip);
-    const source = audio.createBufferSource();
-    source.buffer = clip.decoded;
-    let spatial;
-    if (event.position) {
-      spatial = audio.createPanner();
-      spatial.panningModel = 'equalpower';
-      spatial.setPosition(...event.position);
-      source.connect(spatial).connect(audio.destination);
-    } else source.connect(audio.destination);
-    voices.add(source);
-    source.onended = () => { voices.delete(source); source.disconnect(); spatial?.disconnect(); };
-    source.start();
+    const playOptions = event.position ? {position: event.position} : {};
+    spatial.play(SFX_BUS, clip.decoded, playOptions);
   }
 
   function stop() {
     generation++;
-    for (const voice of voices) voice.stop();
-    voices.clear();
+    spatial?.stop(0);
   }
   return {
     cue, unlock, stop,
+    scene(id) {
+      if (!audio) return null;
+      ensureSpatial();
+      return spatial.scene(id);
+    },
     get muted() { return muted; },
     setMuted(value) {
       muted = !!value;
@@ -79,26 +94,38 @@ export function createPlayerAudio(root, saveKey, storage) {
         const saved = JSON.parse(storage().getItem(key) || '{}');
         storage().setItem(key, JSON.stringify({...saved, muted}));
       } catch {}
-      if (muted) stop();
-      else unlock();
+      if (muted) {
+        stop();
+        spatial?.pause(MUTE_REASON);
+      } else {
+        spatial?.resume(MUTE_REASON);
+        unlock();
+      }
     },
     update(frame) {
-      if (audio?.state !== 'running' || muted) return;
-      if (voices.size || frame.game_events?.some(e => e.kind === 'play_sound')) {
-        const {eye,target} = frame.camera;
-        audio.listener.setPosition(...eye);
+      if (audio?.state !== 'running' || muted) return Promise.resolve();
+      const wantsListener = spatial && (spatial.active || frame.game_events?.some(e => e.kind === 'play_sound'));
+      if (wantsListener) {
+        const {eye, target} = frame.camera;
         const forward = target.map((n,i)=>n-eye[i]);
         const norm = Math.hypot(...forward)||1;
-        audio.listener.setOrientation(...forward.map(n=>n/norm), 0, 1, 0);
+        spatial.listener(eye, forward.map(n=>n/norm), [0, 1, 0]);
       }
+      const tasks = [];
       for (const event of frame.game_events || []) {
-        if (event.kind === 'play_sound') void playSound(event).catch(error => {
-          if (!abort.signal.aborted) console.warn('Audio clip:', event.name, error.message);
-        });
+        if (event.kind === 'play_sound') {
+          tasks.push(playSound(event).catch(error => {
+            if (!abort.signal.aborted) console.warn('Audio clip:', event.name, error.message);
+          }));
+        }
       }
+      return Promise.all(tasks);
     },
     dispose() {
-      abort.abort(); stop(); clips.clear(); pending.clear();
+      abort.abort(); stop();
+      spatial?.dispose();
+      spatial = undefined;
+      clips.clear(); pending.clear();
       if (audio) void audio.close().catch(()=>{});
     }
   };

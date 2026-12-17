@@ -11,11 +11,13 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from mauri_binary import mauri
+
 SDK = Path(__file__).resolve().parents[1]
 FALLBACK = SDK / "qa/package-licenses"
 CACHE_DIRS = {".git", ".engine-cache", ".godot", "node_modules", "target", "dist",
               "__pycache__", ".edit-lock", "Library", "Logs", "Temp", "UserSettings", "obj"}
-ROOT_DIRS = {".github", "crates", "docs", "examples", "qa", "tools", "web"}
+ROOT_DIRS = {".github", "adapters", "crates", "docs", "examples", "qa", "tools", "web"}
 TARGET = "wasm32-unknown-unknown"
 DEMOS = ("puzzle", "arcade", "relay", "switchpost")
 GAMES = ("blank", *DEMOS)
@@ -138,8 +140,12 @@ def web_entries(project, entries, sdk=SDK):
         flags.append(f"--remap-path-prefix={project}=/game")
     if os.environ.get("CARGO_TARGET_DIR"):
         flags.append(f"--remap-path-prefix={Path(os.environ['CARGO_TARGET_DIR']).resolve()}=/cargo-target")
-    env = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
-    subprocess.run(["node", str(sdk / "tools/cli.mjs"), "build", str(project)], check=True, cwd=sdk, env=env)
+    env = {
+        **os.environ,
+        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags),
+        "MAURI_SDK": str(sdk),
+    }
+    subprocess.run([mauri(sdk), "build", str(project)], check=True, cwd=sdk, env=env)
     dist = project / "dist"
     for path in sorted(dist.rglob("*")):
         if not path.is_file() or path.name in {".engine-export", ".DS_Store"}:
@@ -172,6 +178,28 @@ def archive(out, name, entries):
         tmp.unlink(missing_ok=True)
 
 
+def build_mauri(checkout, env):
+    subprocess.run(
+        [
+            "cargo",
+            "+stable",
+            "build",
+            "--locked",
+            "--release",
+            "--manifest-path",
+            "tools/mauri/Cargo.toml",
+        ],
+        cwd=checkout,
+        check=True,
+        env=env,
+    )
+    name = "mauri.exe" if os.name == "nt" else "mauri"
+    binary = checkout / "tools" / "mauri" / "target" / "release" / name
+    if not binary.is_file():
+        raise FileNotFoundError(f"release mauri missing after build: {binary}")
+    return binary
+
+
 def build_at_fixed_path(parent, kind, out):
     parent = parent.resolve()
     if parent == SDK or SDK in parent.parents:
@@ -185,9 +213,14 @@ def build_at_fixed_path(parent, kind, out):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             dest.chmod(0o755 if executable else 0o644)
-        subprocess.run(["npm", "ci", "--prefix", "tools"], cwd=checkout, check=True)
-        subprocess.run([sys.executable, str(checkout / "qa/package.py"), kind, "--out", str(out.resolve())],
-                       cwd=checkout, check=True)
+        env = {**os.environ, "MAURI_SDK": str(checkout)}
+        env["MAURI_BIN"] = str(build_mauri(checkout, env))
+        subprocess.run(
+            [sys.executable, str(checkout / "qa/package.py"), kind, "--out", str(out.resolve())],
+            cwd=checkout,
+            check=True,
+            env=env,
+        )
     finally:
         shutil.rmtree(checkout)
 
@@ -205,6 +238,7 @@ def main():
         archive(args.out, "engine-sdk-source.zip", dict(source_files()))
     if args.kind != "source":
         os.environ["PATH"] = str(Path.home() / ".cargo/bin") + os.pathsep + os.environ["PATH"]
+        os.environ["MAURI_SDK"] = str(SDK)
         for game in (DEMOS if args.kind == "all" else (args.kind,)):
             archive(args.out, "engine-sdk-" + game + "-web.zip", game_files(game))
 

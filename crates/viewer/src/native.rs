@@ -1,4 +1,5 @@
 //! Native window and deterministic offscreen capture. Accepts any project's GameLogic.
+use engine_core::SlotStore;
 use engine_core::{FileSlots, GameLogic, Input, Runtime, SaveDocument};
 use engine_render::{Frame, Renderer};
 use std::{
@@ -29,6 +30,58 @@ fn canonical_dir(path: &Path) -> Result<PathBuf, String> {
     }
     .canonicalize()
     .map_err(|e| e.to_string())
+}
+
+/// Checkpoint store selection for the native host. Settings stay on disk separately.
+mod checkpoint {
+    use super::*;
+
+    pub(super) fn player_directory(game_id: &str) -> Result<PathBuf, String> {
+        let base = if let Some(path) = std::env::var_os("ENGINE_SAVE_DIR") {
+            PathBuf::from(path)
+        } else if cfg!(target_os = "windows") {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA for saves")?)
+                .join("EngineSDK")
+        } else if cfg!(target_os = "macos") {
+            PathBuf::from(std::env::var_os("HOME").ok_or("Missing HOME for saves")?)
+                .join("Library/Application Support/EngineSDK")
+        } else {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
+                .ok_or("Missing user data directory for saves")?
+                .join("engine-sdk")
+        };
+        // Encode bytes so names from different games never collide on case-insensitive volumes.
+        let id: String = game_id.bytes().map(|b| format!("{b:02x}")).collect();
+        Ok(base.join(id))
+    }
+
+    /// Prefer a caller-supplied store; otherwise use the default per-game file directory.
+    pub(super) fn select(
+        game_id: &str,
+        custom: Option<Box<dyn SlotStore>>,
+    ) -> Result<Box<dyn SlotStore>, String> {
+        Ok(match custom {
+            Some(slots) => slots,
+            None => Box::new(FileSlots::new(player_directory(game_id)?)),
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::select;
+        use engine_core::{MemorySlots, SlotStore};
+
+        #[test]
+        fn selects_memory_slots_without_window() {
+            let memory = MemorySlots::default();
+            memory.write("quick", "{\"tick\":1}").unwrap();
+            let backend = select("demo.game", Some(Box::new(memory))).unwrap();
+            assert_eq!(backend.read("quick").unwrap(), "{\"tick\":1}");
+            assert_eq!(backend.list().unwrap(), vec!["quick".to_owned()]);
+        }
+    }
 }
 #[derive(Default)]
 struct Assets {
@@ -297,6 +350,7 @@ struct Host<G: GameLogic> {
     project_root: PathBuf,
     scene_file: PathBuf,
     game_id: String,
+    checkpoints: Box<dyn SlotStore>,
     resources: Assets,
     #[cfg(target_os = "macos")]
     audio: crate::native_audio::NativeAudio,
@@ -338,31 +392,10 @@ impl<G: GameLogic> Host<G> {
         self.last = None;
         Ok(())
     }
-    fn slots(&self) -> Result<FileSlots, String> {
-        Ok(FileSlots::new(self.player_directory()?))
-    }
     fn settings_slots(&self) -> Result<FileSlots, String> {
-        Ok(FileSlots::new(self.player_directory()?.join("settings")))
-    }
-    fn player_directory(&self) -> Result<PathBuf, String> {
-        let base = if let Some(path) = std::env::var_os("ENGINE_SAVE_DIR") {
-            PathBuf::from(path)
-        } else if cfg!(target_os = "windows") {
-            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA for saves")?)
-                .join("EngineSDK")
-        } else if cfg!(target_os = "macos") {
-            PathBuf::from(std::env::var_os("HOME").ok_or("Missing HOME for saves")?)
-                .join("Library/Application Support/EngineSDK")
-        } else {
-            std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
-                .ok_or("Missing user data directory for saves")?
-                .join("engine-sdk")
-        };
-        // Encode bytes so names from different games never collide on case-insensitive volumes.
-        let id: String = self.game_id.bytes().map(|b| format!("{b:02x}")).collect();
-        Ok(base.join(id))
+        Ok(FileSlots::new(
+            checkpoint::player_directory(&self.game_id)?.join("settings"),
+        ))
     }
     fn save_slot(&self, slot: &str) -> Result<(), String> {
         let scene = self
@@ -372,12 +405,12 @@ impl<G: GameLogic> Host<G> {
             .to_str()
             .ok_or("Scene path must be UTF-8")?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        self.slots()?
+        self.checkpoints
             .write(slot, &self.game.save_json(&self.game_id, &scene)?)
             .map_err(|e| e.to_string())
     }
     fn load_slot(&mut self, slot: &str) -> Result<(), String> {
-        let text = self.slots()?.read(slot).map_err(|e| e.to_string())?;
+        let text = self.checkpoints.read(slot).map_err(|e| e.to_string())?;
         let d = SaveDocument::parse(&text, &self.game_id)?;
         self.switch_scene(self.project_root.join(&d.scene), Some(d))
     }
@@ -709,6 +742,28 @@ pub fn run_window_at<G: GameLogic>(
     entry: &Path,
     game_id: &str,
 ) -> Result<(), String> {
+    run_window_shared(game, root, entry, game_id, None)
+}
+
+/// Like [`run_window_at`], but checkpoints go through `slots`.
+/// Keyboard settings remain in the per-game settings directory and stay independent.
+pub fn run_window_with_slots<G: GameLogic>(
+    game: Runtime<G>,
+    root: &Path,
+    entry: &Path,
+    game_id: &str,
+    slots: Box<dyn SlotStore>,
+) -> Result<(), String> {
+    run_window_shared(game, root, entry, game_id, Some(slots))
+}
+
+fn run_window_shared<G: GameLogic>(
+    game: Runtime<G>,
+    root: &Path,
+    entry: &Path,
+    game_id: &str,
+    slots: Option<Box<dyn SlotStore>>,
+) -> Result<(), String> {
     let root = canonical_dir(root)?;
     let scene_file = root.join(entry);
     if entry
@@ -718,6 +773,7 @@ pub fn run_window_at<G: GameLogic>(
     {
         return Err("Invalid entry path or game identifier".into());
     }
+    let checkpoints = checkpoint::select(game_id, slots)?;
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let mut host = Host {
         game,
@@ -727,6 +783,7 @@ pub fn run_window_at<G: GameLogic>(
             .to_owned(),
         scene_file,
         game_id: game_id.into(),
+        checkpoints,
         #[cfg(target_os = "macos")]
         audio: crate::native_audio::NativeAudio::new(root.clone()),
         project_root: root,

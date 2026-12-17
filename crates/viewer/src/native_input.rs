@@ -1,4 +1,5 @@
 //! Player-specific physical keyboard mappings for the desktop host.
+use engine_core::SlotStore;
 use engine_core::FileSlots;
 use std::collections::{BTreeMap, HashSet};
 use winit::keyboard::KeyCode::{self, *};

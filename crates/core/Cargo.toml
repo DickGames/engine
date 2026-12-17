@@ -27,3 +27,6 @@ slotmap = "1"
 [[example]]
 name = "headless_bench"
 required-features = ["physics"]
+
+[dev-dependencies]
+mauri-gameplay = { path = "../gameplay" }

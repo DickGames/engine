@@ -12,7 +12,7 @@
 
 ```sh
 node qa/fixtures/daylight/create.mjs /tmp/daylight
-node tools/cli.mjs build /tmp/daylight
+mauri build /tmp/daylight
 node qa/daylight-device.mjs /tmp/daylight/dist /tmp/phone.json LAN_IP
 ```
 

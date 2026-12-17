@@ -10,7 +10,7 @@ mod backend;
 #[cfg(feature = "simulation")]
 pub mod collision;
 #[cfg(feature = "simulation")]
-pub use backend::{Checkpoint, Constraint, DynamicBodyState, Mass, Physics};
+pub use backend::{BoneChain, BoneLink, Checkpoint, Constraint, DynamicBodyState, Hinge, Mass, Physics};
 
 pub struct BodyInput<'a> {
     pub id: &'a str,
@@ -96,6 +96,11 @@ pub struct Body {
     pub lock_rotation: bool,
     #[serde(default)]
     pub ccd: bool,
+}
+impl Body {
+    pub fn allows_collider(&self, part: &ColliderPart) -> bool {
+        self.kind != BodyKind::Dynamic || part.supports_dynamic()
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Contact {

@@ -1,0 +1,3 @@
+https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE
+https://raw.githubusercontent.com/oxc-project/oxc/fb1f146b8c52beeda053eca28fc0cf0fb48b7c9d/LICENSE
+https://raw.githubusercontent.com/oxc-project/oxc-browserslist/a9b49a18042671c91811dc1074e01b9c08331327/LICENSE

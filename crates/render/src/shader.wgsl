@@ -1,9 +1,9 @@
 struct PointLamp {pos:vec4<f32>, power:vec4<f32>};
 struct Projection { origin_count:vec4<f32>, extent_axis:vec4<f32>, start:vec4<f32> };
 struct PlanarMap { counts:vec4<f32>, planes:array<Projection,8>, pixels:array<vec4<f32>,768> };
-struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>,points:array<PointLamp,4>,environment:EnvironmentLight };
+struct Scene { clip:mat4x4<f32>, eye:vec4<f32>, light:vec4<f32>, render_settings:vec4<f32>, shadow_view:mat4x4<f32>, near_shadow_view:mat4x4<f32>, shadow_cascade:vec4<f32>, shadow_anchor:vec4<f32>, points:array<PointLamp,4>,environment:EnvironmentLight };
 struct Model { model:mat4x4<f32>, normal:mat4x4<f32>, tint:vec4<f32> };
-struct Mat { color:vec4<f32>, params:vec4<f32>, flags:vec4<f32> };
+struct Mat { color:vec4<f32>, params:vec4<f32>, flags:vec4<f32>, emissive:vec4<f32> };
 struct Bones { m:array<mat4x4<f32>,64> };
 @group(0) @binding(0) var<uniform> scene:Scene;
 @group(1) @binding(0) var<uniform> mat:Mat;
@@ -14,7 +14,7 @@ struct Bones { m:array<mat4x4<f32>,64> };
 @group(1) @binding(5) var mr_sampler:sampler;
 @group(1) @binding(6) var normal_sampler:sampler;
 @group(2) @binding(0) var<uniform> bones:Bones;
-struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) uv:vec2<f32>, @location(3) color:vec4<f32>, @location(4) atlas:vec3<f32> };
+struct Out { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) uv:vec2<f32>, @location(3) color:vec4<f32>, @location(4) atlas:vec4<f32> };
 struct ReflectionBox { low_fade:vec4<f32>, high_scale:vec4<f32>, center_lod:vec4<f32> };
 @group(3) @binding(3) var<uniform> probe:ReflectionBox;
 @group(3) @binding(4) var reflected_cube:texture_cube<f32>;
@@ -53,10 +53,70 @@ fn local_reflection(p:vec3<f32>,ray:vec3<f32>,rough:f32,fallback:vec3<f32>)->vec
         let s=bones.m[min(j.x,63u)]*w.x+bones.m[min(j.y,63u)]*w.y+bones.m[min(j.z,63u)]*w.z+bones.m[min(j.w,63u)]*w.w;
         p=s*p;norm=(s*vec4<f32>(norm,0.)).xyz;
     }
-    var o:Out;let wp=mat4x4<f32>(m0,m1,m2,m3)*p;o.clip=scene.clip*wp;o.world=wp.xyz;o.normal=mat3x3<f32>(n0.xyz,n1.xyz,n2.xyz)*norm;o.uv=uv;o.atlas=vec3<f32>(uv1,n0.w);o.color=color*tint;return o;
+    var o:Out;let wp=mat4x4<f32>(m0,m1,m2,m3)*p;o.clip=scene.clip*wp;o.world=wp.xyz;o.normal=mat3x3<f32>(n0.xyz,n1.xyz,n2.xyz)*norm;o.uv=uv;o.atlas=vec4<f32>(uv1,n0.w,n1.w);o.color=color*tint;return o;
+}
+fn tex_uv(i:Out,set_index:f32)->vec2<f32>{
+    return select(i.uv,i.atlas.xy,set_index>0.5);
+}
+fn directional_shadow_tile_sy()->f32{
+    return select(1.,0.5,scene.shadow_anchor.w>0.5);
+}
+fn sample_shadow_tile(tile_x:f32,tile_y:f32,tile_sx:f32,tile_sy:f32,uv:vec2<f32>,depth:f32)->f32{
+    if(any(uv<vec2<f32>(0.)) || any(uv>vec2<f32>(1.)) || depth<0. || depth>1.){return 1.;}
+    let border=2.0/f32(textureDimensions(shadowmap,0).x);
+    let ax=clamp(tile_x+uv.x*tile_sx,tile_x+border,tile_x+tile_sx-border);
+    let ay=clamp(tile_y+uv.y*tile_sy,tile_y+border,tile_y+tile_sy-border);
+    return filtered_shadow(shadowmap,shadow_sampler,vec2<f32>(ax,ay),depth-0.0006);
+}
+fn cascade_shadow(view:mat4x4<f32>,tile_x:f32,tile_scale:f32,world:vec3<f32>)->f32{
+    let shadowpos=view*vec4<f32>(world,1.);
+    let uv=shadowpos.xy*vec2<f32>(0.5,-0.5)+0.5;
+    let sy=directional_shadow_tile_sy();
+    return sample_shadow_tile(tile_x,0.,tile_scale,sy,uv,shadowpos.z);
+}
+fn point_omni_shadow(world:vec3<f32>,lamp_idx:u32)->f32{
+    let omni=u32(round(scene.shadow_anchor.w));
+    if(omni==0u || lamp_idx+1u!=omni || scene.render_settings.z<=0.5){return 1.;}
+    let lamp=scene.points[lamp_idx];
+    let range=lamp.pos.w;
+    if(range<=0.00001){return 1.;}
+    let d=world-lamp.pos.xyz;
+    let ad=abs(d);
+    var face:u32;
+    var forward:vec3<f32>;
+    var up:vec3<f32>;
+    if(ad.x>=ad.y && ad.x>=ad.z){
+        if(d.x>=0.){
+            face=0u;forward=vec3<f32>(1.,0.,0.);up=vec3<f32>(0.,1.,0.);
+        }else{
+            face=1u;forward=vec3<f32>(-1.,0.,0.);up=vec3<f32>(0.,1.,0.);
+        }
+    }else if(ad.y>=ad.z){
+        if(d.y>=0.){
+            face=2u;forward=vec3<f32>(0.,1.,0.);up=vec3<f32>(0.,0.,-1.);
+        }else{
+            face=3u;forward=vec3<f32>(0.,-1.,0.);up=vec3<f32>(0.,0.,1.);
+        }
+    }else if(d.z>=0.){
+        face=4u;forward=vec3<f32>(0.,0.,1.);up=vec3<f32>(0.,1.,0.);
+    }else{
+        face=5u;forward=vec3<f32>(0.,0.,-1.);up=vec3<f32>(0.,1.,0.);
+    }
+    let depth_along=dot(d,forward);
+    if(depth_along<=0.){return 1.;}
+    let near=range*0.01;
+    if(depth_along<near){return 1.;}
+    let right=cross(forward,up);
+    let u=dot(d,right)/depth_along;
+    let v=-dot(d,up)/depth_along;
+    let local_uv=vec2<f32>(u*0.5+0.5,v*0.5+0.5);
+    let col=face%4u;
+    let row=face/4u;
+    let ref_depth=(1.-near/depth_along)/0.99;
+    return sample_shadow_tile(f32(col)*0.25,0.5+f32(row)*0.25,0.25,0.25,local_uv,ref_depth);
 }
 @fragment fn fs_shadow(i:Out){
-    let alpha=textureSample(tex,samp,i.uv).a*i.color.a*mat.color.a;
+    let alpha=textureSample(tex,samp,tex_uv(i,mat.flags.y)).a*i.color.a*mat.color.a;
     if (alpha<mat.params.w){discard;}
 }
 // Replace only the diffuse environment term. Direct lamps, sun, specular
@@ -86,7 +146,7 @@ fn lookup_diffuse(plane:Projection,grid:vec2<f32>)->vec3<f32>{
     let row1=mix(baked.pixels[b].xyz,baked.pixels[b+1u].xyz,t.x);
     return mix(row0,row1,t.y);
 }
-fn mapped_diffuse(atlas:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
+fn mapped_diffuse(atlas:vec4<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
     let slot=u32(round(atlas.z));
     if(slot>0u && slot<=u32(baked.counts.x) && all(atlas.xy>=vec2<f32>(0.))){
         let plane=baked.planes[slot-1u];
@@ -101,9 +161,16 @@ fn mapped_diffuse(atlas:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->v
     return result;
 }
 @fragment fn fs(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
-    let base=textureSample(tex,samp,i.uv)*i.color*mat.color;
-    let orm=textureSample(mr,mr_sampler,i.uv);let nm=textureSample(normaltex,normal_sampler,i.uv).xyz*2.-1.;
-    let px=dpdx(i.world);let py=dpdy(i.world);let tx=dpdx(i.uv);let ty=dpdy(i.uv);
+    let base_uv=tex_uv(i,mat.flags.y);
+    let mr_uv=tex_uv(i,mat.flags.z);
+    let normal_uv=tex_uv(i,mat.flags.w);
+    let base=textureSample(tex,samp,base_uv)*i.color*mat.color;
+    let orm=textureSample(mr,mr_sampler,mr_uv);
+    let raw_nm=textureSample(normaltex,normal_sampler,normal_uv).xyz*2.-1.;
+    let scaled_nm=vec3<f32>(raw_nm.xy*mat.emissive.w,raw_nm.z);
+    let nm_len2=dot(scaled_nm,scaled_nm);
+    let nm=select(vec3<f32>(0.,0.,1.),scaled_nm*inverseSqrt(nm_len2),nm_len2>0.000001);
+    let px=dpdx(i.world);let py=dpdy(i.world);let tx=dpdx(normal_uv);let ty=dpdy(normal_uv);
     if(base.a<mat.params.w){discard;}
     var n=normalize(i.normal)*select(-1.,1.,front);
     if(mat.flags.x>0.5){
@@ -121,10 +188,15 @@ fn mapped_diffuse(atlas:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->v
         let diffuse=base.rgb*(1.-metal)*(1.-fres)/3.14159265;
         var shade=1.;
         if(scene.render_settings.z>0.5){
-            let shadowpos=scene.shadow_view*vec4<f32>(i.world,1.);
-            let uv=shadowpos.xy*vec2<f32>(0.5,-0.5)+0.5;
-            if(all(uv>=vec2<f32>(0.)) && all(uv<=vec2<f32>(1.))){
-                shade=filtered_shadow(shadowmap,shadow_sampler,uv,shadowpos.z-0.0006);
+            if(scene.shadow_cascade.x>0.5){
+                let tile_scale=scene.shadow_cascade.z;
+                shade=cascade_shadow(scene.near_shadow_view,0.,tile_scale,i.world);
+                let far_sh=cascade_shadow(scene.shadow_view,tile_scale,tile_scale,i.world);
+                let dist=length(i.world-scene.shadow_anchor.xyz);
+                let blend=smoothstep(scene.shadow_cascade.y*scene.shadow_cascade.w,scene.shadow_cascade.y,dist);
+                shade=mix(shade,far_sh,blend);
+            }else{
+                shade=cascade_shadow(scene.shadow_view,0.,1.,i.world);
             }
         }
         var indirect=base.rgb*scene.render_settings.y;
@@ -154,12 +226,17 @@ fn mapped_diffuse(atlas:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->v
             indirect=base.rgb*(1.-metal)*(1.-environment_fresnel)*mapped_diffuse(i.atlas,i.world,n,diffuse_env)
                 +environment_fresnel*reflected_light*(1.-0.5*rough);
         }
-        rgb=indirect+(diffuse+dist*vis*fres)*scene.light.w*sun*nl*shade;
+        let recv=u32(round(i.atlas.w));
+        var sun_term=sun;
+        if((recv&16u)==0u){sun_term=0.;}
+        rgb=indirect+(diffuse+dist*vis*fres)*scene.light.w*sun_term*nl*shade;
         for(var j=0u;j<4u;j+=1u){
             if(f32(j)>=scene.render_settings.w){break;}
+            if((recv&(1u<<j))==0u){continue;}
             let lamp=scene.points[j];let delta=lamp.pos.xyz-i.world;let dist2=max(dot(delta,delta),0.0001);
             let extent=max(0.,1.-dist2/max(lamp.pos.w*lamp.pos.w,0.00001));
-            rgb+=base.rgb*lamp.power.rgb*lamp.power.w*extent*extent*max(dot(n,delta*inverseSqrt(dist2)),0.)/(1.+dist2);
+            let lamp_shade=point_omni_shadow(i.world,j);
+            rgb+=base.rgb*lamp.power.rgb*lamp.power.w*extent*extent*max(dot(n,delta*inverseSqrt(dist2)),0.)*lamp_shade/(1.+dist2);
         }
         var visibility=1.;
         for(var k=0u;k<8u;k+=1u){
@@ -167,6 +244,7 @@ fn mapped_diffuse(atlas:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fallback:vec3<f32>)->v
             visibility=min(visibility,contact_visibility(scene.environment.contacts[k],i.world,n));
         }
         rgb*=visibility;
+        rgb+=mat.emissive.rgb;
     }
     rgb*=scene.environment.sky_exposure.w;
     if(scene.render_settings.x>0.5){rgb=select(1.055*pow(max(rgb,vec3<f32>(0.)),vec3<f32>(1./2.4))-0.055,12.92*rgb,rgb<=vec3<f32>(0.0031308));}

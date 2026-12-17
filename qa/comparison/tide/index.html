@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Прилив · Mauri Engine</title>
+<style>
+*{box-sizing:border-box}
+body{background:radial-gradient(ellipse at 50% 43%,#12384b,#061824 69%);margin:0;color:#edf8f7;font:15px system-ui;min-height:100vh;display:grid;place-items:center}
+main{width:min(100vw - 36px,1050px);padding:16px 0}
+header,footer,nav,section{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+header{border-bottom:1px solid #ffffff24;padding-bottom:13px}
+h1{font-size:24px;letter-spacing:-.7px;margin:0}
+small{font:12px ui-monospace,monospace;letter-spacing:1.4px;color:#74dccc}
+button,select{font:inherit;color:#e2f4f6;background:#153548;border:1px solid #356074;border-radius:9px;padding:10px 15px;min-height:44px;cursor:pointer}
+button:hover,select:hover{border-color:#89cfcf}
+:focus-visible{outline:3px solid #ffca62;outline-offset:2px}
+#go{color:#182936;background:#ffca62;font-weight:700;border-color:transparent}
+button:disabled{opacity:.5;cursor:default}
+#map{width:min(100%,max(465px,(100vh - 187px)*1.5));margin:auto;aspect-ratio:1.5;position:relative}
+#map canvas{width:100%!important;height:100%!important;display:block;touch-action:none;image-rendering:auto!important;cursor:crosshair}
+aside{position:absolute;left:0;bottom:4%;font:13px ui-monospace,monospace;color:#93c1cd;pointer-events:none}
+footer{padding-top:16px;border-top:1px solid #ffffff24}
+b{color:#ffda8c;font-weight:650}
+p{margin:5px 0;color:#a4c3ce;font-size:14px}
+@media(max-width:650px){main{width:calc(100vw - 24px)}#map{margin:15px auto}aside{bottom:-6px;font-size:11px}header nav{width:100%;justify-content:space-between}footer nav{width:100%}#go{flex:1}h1{font-size:22px}body{font-size:14px}select{padding:8px}}
+</style>
+<main>
+<header><section><svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="#67e0c8" stroke-width="3"><path d="M3 19 20 9l17 10-17 10Z M3 26l17 10 17-10"/><path stroke="#ffca62" d="M20 2v15"/></svg><h1>Прилив</h1><small id="variant"></small></section>
+<nav><select id="mode" aria-label="Сценарий"><option>Архипелаг 8 × 8</option><option>+ 1 000 частиц</option><option>+ 5 000 частиц</option><option>Карта 64 × 64</option></select><button id="auto">Автоход</button></nav></header>
+<div id="map" tabindex="0" aria-label="Карта. Выберите курс клавишами со стрелками и нажмите Enter"><aside id="fps"></aside></div>
+<footer><div><b id="status" aria-live="polite"></b><p id="hint">Выберите клетку мышью, касанием или стрелками. Волны удваивают расход.</p></div>
+<nav><button id="reset">Сначала</button><button id="go">Дать ход ↵</button></nav></footer>
+</main>
+<script>/*APP*/</script>
+</html>

@@ -1,5 +1,6 @@
 //! Upload ordinary glTF images a mip at a time. Only the preceding reduction is retained.
 use crate::asset::Image;
+use crate::compressed_texture::{self, CompressedFormat, Error as Ktx2Error, Ktx2Texture};
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -187,9 +188,120 @@ pub fn upload(
     }
     (texture.create_view(&Default::default()), total)
 }
+
+/// Validate a selected KTX2 variant against the glTF image and sampling before upload.
+fn prepare_ktx2_override<'a>(
+    declared: CompressedFormat,
+    bytes: &'a [u8],
+    img: &Image,
+    srgb: bool,
+    limit: u32,
+) -> Result<Ktx2Texture<'a>, String> {
+    let parsed = Ktx2Texture::parse(bytes).map_err(|e| e.to_string())?;
+    if parsed.format() != declared {
+        return Err(format!(
+            "KTX2 format {:?} does not match declared {declared:?}",
+            parsed.format()
+        ));
+    }
+    if parsed.format().is_srgb() != srgb {
+        return Err(format!(
+            "KTX2 format {:?} does not match glTF sampling (srgb={srgb})",
+            parsed.format()
+        ));
+    }
+    if parsed.width() != img.width || parsed.height() != img.height {
+        return Err(format!(
+            "KTX2 dimensions {}x{} do not match glTF image {}x{}",
+            parsed.width(),
+            parsed.height(),
+            img.width,
+            img.height
+        ));
+    }
+    if parsed.width() > limit || parsed.height() > limit {
+        return Err("Material texture exceeds GPU dimensions".into());
+    }
+    Ok(parsed)
+}
+
+/// Upload a glTF image, optionally replacing it with a verified GPU-ready KTX2 mip chain.
+///
+/// When `ktx2_variants` lists `(format, bytes)` pairs, the first entry whose
+/// [`CompressedFormat`] is enabled on `device` is used. Malformed KTX2 payloads or
+/// channel/format mismatches return an error. Missing compression support falls back to
+/// [`upload`] using the ordinary RGBA image.
+pub fn upload_material_image(
+    device: &Device,
+    queue: &Queue,
+    img: &Image,
+    srgb: bool,
+    mips: bool,
+    ktx2_variants: Option<&[(CompressedFormat, &[u8])]>,
+) -> Result<(TextureView, u64), String> {
+    let limit = device.limits().max_texture_dimension_2d;
+    if img.width > limit || img.height > limit {
+        return Err("Material texture exceeds GPU dimensions".into());
+    }
+    if let Some(variants) = ktx2_variants.filter(|v| !v.is_empty()) {
+        if let Some((declared, bytes)) =
+            compressed_texture::select_variant(device.features(), variants)
+        {
+            let parsed = prepare_ktx2_override(declared, bytes, img, srgb, limit)?;
+            match parsed.upload(device, queue, Some("Material texture")) {
+                Ok(uploaded) => return Ok((uploaded.view, uploaded.uploaded_bytes)),
+                Err(Ktx2Error::UnsupportedFeature(_)) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+    Ok(upload(device, queue, img, srgb, mips))
+}
 #[cfg(test)]
 mod tests {
-    use super::reduced;
+    use super::{prepare_ktx2_override, reduced};
+    use crate::asset::Image;
+    use crate::compressed_texture::CompressedFormat;
+
+    const KTX2_MAGIC: [u8; 12] = [
+        0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
+    ];
+
+    fn write_u32(buf: &mut [u8], offset: usize, value: u32) {
+        buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn write_u64(buf: &mut [u8], offset: usize, value: u64) {
+        buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn minimal_ktx2(format: CompressedFormat, width: u32, height: u32) -> Vec<u8> {
+        let layout = format.mip_layout(width, height, 0).expect("layout");
+        let data_offset = 80 + 24;
+        let align = format.block_bytes() as usize;
+        let aligned = (data_offset + (align - 1)) & !(align - 1);
+        let mut out = vec![0u8; aligned + layout.byte_size as usize];
+        out[..12].copy_from_slice(&KTX2_MAGIC);
+        write_u32(&mut out, 12, format.vk_format());
+        write_u32(&mut out, 16, 1);
+        write_u32(&mut out, 20, width);
+        write_u32(&mut out, 24, height);
+        write_u32(&mut out, 36, 1);
+        write_u32(&mut out, 40, 1);
+        write_u64(&mut out, 80, aligned as u64);
+        write_u64(&mut out, 88, layout.byte_size);
+        write_u64(&mut out, 96, layout.byte_size);
+        out
+    }
+
+    fn image_8x8() -> Image {
+        Image {
+            rgba: vec![0u8; 8 * 8 * 4],
+            width: 8,
+            height: 8,
+        }
+    }
+
     #[test]
     fn odd_size_energy_and_alpha() {
         let odd = [0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255];
@@ -199,5 +311,85 @@ mod tests {
             reduced(&[255, 0, 0, 0, 0, 0, 255, 255], 2, 1, 1, 1, true),
             [0, 0, 255, 128]
         );
+    }
+
+    #[test]
+    fn prepare_rejects_malformed_magic() {
+        let img = image_8x8();
+        let err = prepare_ktx2_override(
+            CompressedFormat::Bc7RgbaUnormSrgb,
+            &[0u8; 32],
+            &img,
+            true,
+            8192,
+        )
+        .expect_err("malformed");
+        assert!(
+            err.contains("magic")
+                || err.contains("InvalidMagic")
+                || err.contains("Truncated")
+                || err.contains("KTX2")
+                || err.contains("shorter"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn prepare_rejects_declared_format_mismatch() {
+        let img = image_8x8();
+        let ktx = minimal_ktx2(CompressedFormat::Bc7RgbaUnorm, 8, 8);
+        let err = prepare_ktx2_override(
+            CompressedFormat::Bc7RgbaUnormSrgb,
+            &ktx,
+            &img,
+            true,
+            8192,
+        )
+        .expect_err("declared mismatch");
+        assert!(err.contains("does not match declared"), "{err}");
+    }
+
+    #[test]
+    fn prepare_rejects_srgb_sampling_mismatch() {
+        let img = image_8x8();
+        let ktx = minimal_ktx2(CompressedFormat::Bc7RgbaUnorm, 8, 8);
+        let err = prepare_ktx2_override(
+            CompressedFormat::Bc7RgbaUnorm,
+            &ktx,
+            &img,
+            true,
+            8192,
+        )
+        .expect_err("srgb mismatch");
+        assert!(err.contains("srgb"), "{err}");
+    }
+
+    #[test]
+    fn prepare_rejects_dimension_mismatch() {
+        let img = image_8x8();
+        let ktx = minimal_ktx2(CompressedFormat::Bc7RgbaUnormSrgb, 16, 8);
+        let err = prepare_ktx2_override(
+            CompressedFormat::Bc7RgbaUnormSrgb,
+            &ktx,
+            &img,
+            true,
+            8192,
+        )
+        .expect_err("size mismatch");
+        assert!(err.contains("8") && err.contains("16"), "{err}");
+    }
+
+    #[test]
+    fn prepare_accepts_matching_srgb_override() {
+        let img = image_8x8();
+        let ktx = minimal_ktx2(CompressedFormat::Bc7RgbaUnormSrgb, 8, 8);
+        prepare_ktx2_override(
+            CompressedFormat::Bc7RgbaUnormSrgb,
+            &ktx,
+            &img,
+            true,
+            8192,
+        )
+        .expect("matching override");
     }
 }

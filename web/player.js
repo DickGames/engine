@@ -4,9 +4,25 @@ import { createDiagnostics, createTimeline, gpuTimer } from "./diagnostics.js";
 import { decode } from "./msgpack/decode.mjs";
 import initViewer, { Viewer } from "./game_viewer.js";
 import { openSaveSlots, relativeScene, sceneFromSave } from "./save-slots.js";
-import { createPlayerInput } from "./input-bindings.mjs";
+import { bindPlayerInputLifecycle, createPlayerInput } from "./input-bindings.mjs";
 import { createPlayerAudio } from "./player-audio.mjs";
 import { attachPlayerUI } from "./player-ui.js";
+
+function resolveSaveSlots(saveKey, options) {
+  if (options.saveSlots === undefined) {
+    return openSaveSlots(saveKey, () => options.saveStorage || window.localStorage);
+  }
+  const adapter = options.saveSlots;
+  if (!adapter || typeof adapter !== "object") {
+    throw TypeError("Expected saveSlots adapter object with read, write, list, and remove methods");
+  }
+  for (const method of ["read", "write", "list", "remove"]) {
+    if (typeof adapter[method] !== "function") {
+      throw TypeError("Invalid saveSlots adapter: missing " + method + " method");
+    }
+  }
+  return adapter;
+}
 
 export async function startGame(canvas, sceneURL, options = {}) {
   function checkedLodMode(mode) {
@@ -17,7 +33,9 @@ export async function startGame(canvas, sceneURL, options = {}) {
   let sceneAddress = new URL(sceneURL, document.baseURI);
   const gameRoot = new URL("./", sceneAddress);
   const saveKey = options.saveKey || sceneAddress.pathname;
-  const slots = openSaveSlots(saveKey, () => options.saveStorage || window.localStorage);
+  const slots = resolveSaveSlots(saveKey, options);
+  const listSaves = () => slots.list();
+  const deleteSave = (slot = "quick") => slots.remove(slot);
   const gameAddress = new URL(options.gameURL || "./game.js", import.meta.url);
   const checked = async (url,signal) => {
     const response = await fetch(url,{signal});
@@ -109,6 +127,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
   const audio = createPlayerAudio(gameRoot, saveKey, () => options.saveStorage || window.localStorage);
   const loaded = new Map(),
     events = new AbortController();
+  let inputLifecycle;
   function pause(value = true) {
     paused = value;
     profile?.pause();
@@ -345,7 +364,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
     const text = game.save_json(saveKey, relativeScene(sceneAddress, gameRoot));
     // Preserve the Rust JSON verbatim. Parsing and re-encoding game state
     // here would round integer identifiers above Number.MAX_SAFE_INTEGER.
-    slots.write(slot,activeDistrict
+    return slots.write(slot, activeDistrict
       ? '{"districtRelease":'+JSON.stringify(activeDistrict)+','+text.slice(1)
       : text);
   }
@@ -353,14 +372,19 @@ export async function startGame(canvas, sceneURL, options = {}) {
   const objectRoot=new URL("objects/",base);
   const districtTools=()=>import(new URL("districts/districts.mjs",gameRoot));
   async function load(slot = "quick", options = {}) {
-    const text = slots.read(slot);
+    const request = beginTransition();
+    const text = await slots.read(slot);
+    request.throwIfAborted();
+    if (stopped) throw Error("Game is closed");
+    if (typeof text !== "string") throw TypeError("Expected save slot data string");
     const url=sceneFromSave(text,saveKey,gameRoot);
     const ref=JSON.parse(text).districtRelease;
-    if (ref===undefined) return installScene(url,text);
-    const request=beginTransition();
+    if (ref===undefined) return installScene(url,text,undefined,url,undefined,request);
     const {restoreDistrict}=await districtTools();
+    request.throwIfAborted();
     const latest=options?.latestDistrict===true;
     const world=await restoreDistrict(base,ref,latest,request);
+    request.throwIfAborted();
     return enterDistrict(world,ref.id,request,text,latest ? undefined : url);
   }
   let inspectionCamera=null;
@@ -695,8 +719,18 @@ export async function startGame(canvas, sceneURL, options = {}) {
     draw(interpolate, frameCpu ? performance.now() - simulationStart : 0);
     for (const event of frame.game_events || []) {
       if (event.kind === "save_game") {
-        try { save(event.name || "quick"); }
-        catch (error) { options.onSaveError?.(error); console.warn("Game save:", error); }
+        try {
+          const result = save(event.name || "quick");
+          if (result && typeof result.then === "function") {
+            void Promise.resolve(result).catch((error) => {
+              options.onSaveError?.(error);
+              console.warn("Game save:", error);
+            });
+          }
+        } catch (error) {
+          options.onSaveError?.(error);
+          console.warn("Game save:", error);
+        }
       }
     }
     const transition = frame.game_events?.find(
@@ -829,6 +863,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
     stopDiagnostics?.();
     if (stopped) return;
     stopped = true;
+    inputLifecycle?.dispose();
+    inputLifecycle = undefined;
     detachDevice?.();
     recovery?.abort();
     transition?.abort();
@@ -879,7 +915,7 @@ export async function startGame(canvas, sceneURL, options = {}) {
       ui = attachPlayerUI(
         canvas.parentElement,
         { input, audio, action, pause, command: (name) => game.command(name), save, load,
-          listSaves: slots.list, deleteSave: (slot = "quick") => slots.remove(slot) },
+          listSaves, deleteSave },
         { saveKey, paused, layout: options.ui },
       );
     resize();
@@ -903,10 +939,10 @@ export async function startGame(canvas, sceneURL, options = {}) {
     window.addEventListener("keyup", (e) => key(e, false), {
       signal: events.signal,
     });
+    inputLifecycle = bindPlayerInputLifecycle(input, options.inputLifecycle);
     window.addEventListener(
       "blur",
       () => {
-        input.clear();
         previous = null;
       },
       { signal: events.signal },
@@ -1000,8 +1036,8 @@ export async function startGame(canvas, sceneURL, options = {}) {
       },
       save,
       load,
-      listSaves: slots.list,
-      deleteSave: (slot = "quick") => slots.remove(slot),
+      listSaves,
+      deleteSave,
       command: (name) => game.command(name),
       state: () => decode(game.frame_bytes(false)),
       traceReport: (memoryOnly=false) => {

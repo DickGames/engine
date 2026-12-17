@@ -3,19 +3,75 @@
 import argparse
 import hashlib
 import json
-import subprocess
+import os
+import runpy
 import tempfile
+import threading
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from mauri_binary import mauri
 from package import DEMOS
 
 SDK = Path(__file__).resolve().parents[1]
+QA = Path(__file__).resolve().parent
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def mcp_tool(session, name, arguments=None):
+    result = session.call_result(name, arguments or {})
+    if result.get("isError"):
+        text = ""
+        content = result.get("content") or []
+        if content and isinstance(content[0], dict):
+            text = content[0].get("text") or ""
+        raise RuntimeError(f"{name} failed: {text}")
+    content = result.get("content") or []
+    if not content or not isinstance(content[0], dict):
+        return result
+    text = content[0].get("text")
+    if text is None:
+        return result
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def play_replay(project, replay):
+    """Drive unpacked dist/ via Rust MCP game_run/input/step/inspect (catalog Mcp)."""
+    steps = json.loads(Path(replay).read_text(encoding="utf8"))
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("replay must be a non-empty JSON array")
+    binary = mauri(SDK)
+    env = os.environ.copy()
+    env["MAURI_SDK"] = str(SDK)
+    catalog = runpy.run_path(str(QA / "mauri-catalog.py"))
+    session = catalog["Mcp"](binary, project, env, project)
+    # Drain MCP stderr so a long Chrome session cannot fill the pipe.
+    if session.proc.stderr is not None:
+        threading.Thread(target=session.proc.stderr.read, daemon=True).start()
+    try:
+        mcp_tool(session, "game_run", {})
+        for entry in steps:
+            if not isinstance(entry, dict) or "ticks" not in entry:
+                raise ValueError(f"invalid replay step: {entry!r}")
+            mcp_tool(session, "game_input", {"actions": entry.get("input") or {}})
+            mcp_tool(session, "game_step", {"ticks": entry["ticks"]})
+        state = mcp_tool(session, "game_inspect", {})
+        if not isinstance(state, dict):
+            raise RuntimeError("game_inspect did not return an object")
+        # Rust game_inspect matches old session.state(); page console faults fail tools
+        # or leave engineError during game_run. Soft console lists are not in the MCP contract.
+        errors = list(state.get("errors") or [])
+        mcp_tool(session, "game_stop", {})
+        return {"state": state, "errors": errors}
+    finally:
+        session.close()
 
 
 def verify(out, game, temp, play):
@@ -32,8 +88,10 @@ def verify(out, game, temp, play):
             require(not p.is_absolute() and ".." not in p.parts and "\\" not in path, f"Invalid path {path}")
             require(not any(x in {".git", "node_modules", ".engine-cache", "target", ".godot"} for x in p.parts), path)
         if not game:
-            for entry in ("LICENSE", "Cargo.lock", "Cargo.toml", "tools/cli.mjs", "examples/blank/scene.json",
-                          "tools/package-lock.json", "qa/package.py", "docs/distribution.md",
+            for entry in ("LICENSE", "Cargo.lock", "Cargo.toml", "tools/mauri/Cargo.toml",
+                          "tools/mauri/Cargo.lock", "tools/mauri/src/main.rs", "tools/mauri/catalog.json",
+                          "adapters/postgres/Cargo.toml", "adapters/postgres/src/world.rs",
+                          "examples/blank/scene.json", "qa/package.py", "docs/distribution.md",
                           "docs/feature-parity.md", "examples/relay/ui.json", "examples/switchpost/scene.json",
                           "examples/switchpost/Cargo.lock", "examples/switchpost/src/logic.rs",
                           "examples/switchpost/assets/surveyor.glb", "examples/switchpost/prefabs/workbench.json",
@@ -90,8 +148,7 @@ def verify(out, game, temp, play):
     else:
         replay = project / "replay.json"
         replay.write_text('[{"input":{"interact":true},"ticks":100}]')
-    raw = subprocess.check_output(["node", str(SDK / "tools/cli.mjs"), "play", str(project), str(replay)])
-    report = json.loads(raw)
+    report = play_replay(project, replay)
     state = report["state"]
     require(not report["errors"], str(report["errors"]))
     hud = state["frame"]["hud"]

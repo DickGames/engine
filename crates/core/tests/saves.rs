@@ -1,4 +1,5 @@
 //! Verify the game schema boundary independently of either platform's renderer.
+use engine_core::SlotStore;
 use engine_core::{Contact, FileSlots, GameLogic, Input, Runtime, SaveDocument, SaveValue, World};
 use serde_json::json;
 const SCENE: &str = r#"{"version":1,"entities":[{"id":"avatar"}]}"#;

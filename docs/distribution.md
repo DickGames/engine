@@ -4,24 +4,26 @@
 
 ## Сборка
 
-Нужны Python 3.9+, Node с npm, rustup со stable Rust, документацией стандартной библиотеки, целью WebAssembly и CLI wasm-bindgen той же версии, что в шаблоне игры. Для примеров Blender не требуется. Из корня SDK выполните
+Нужны Python 3.9+, rustup со stable Rust, документацией стандартной библиотеки, целью WebAssembly и CLI wasm-bindgen той же версии, что в шаблоне игры. `qa/package.py` собирает игры через нативный бинарник `mauri` (`mauri build`), не через Node CLI. Node с npm нужен только для опциональных JS-проверок в checkout. Для примеров Blender не требуется. Из корня SDK выполните
 
 ```sh
 rustup toolchain install stable
 rustup +stable target add wasm32-unknown-unknown
 rustup +stable component add rust-docs
 cargo +stable install --locked wasm-bindgen-cli --version 0.2.108
-npm ci --prefix tools
+cargo +stable build --locked --release --manifest-path tools/mauri/Cargo.toml
+export PATH="$PWD/tools/mauri/target/release:$PATH"
+export MAURI_SDK="$PWD"
 python3 qa/package.py all --out dist/release
 ```
 
-Команда `source` вместо `all` собирает только исходный SDK и требует только Python. Команды `puzzle`, `arcade`, `relay`, `switchpost` и `blank` пересобирают указанную игру из Cargo-проекта. Переменная `WASM_BINDGEN` позволяет задать путь к установленному CLI. Для размещения сборочного кэша на отдельном диске задайте `CARGO_TARGET_DIR`.
+Команда `source` вместо `all` собирает только исходный SDK и требует только Python. Команды `puzzle`, `arcade`, `relay`, `switchpost` и `blank` пересобирают указанную игру из Cargo-проекта через Rust `mauri`. Переменная `WASM_BINDGEN` позволяет задать путь к установленному CLI. Для размещения сборочного кэша на отдельном диске задайте `CARGO_TARGET_DIR`.
 
 ## Состав и проверка
 
 Для каждого ZIP создается соседний файл `.sha256`. Проверить его можно из каталога выпуска командой `shasum -a 256 -c *.sha256` или `sha256sum -c *.sha256`. Записи ZIP имеют фиксированное время, порядок и режим доступа. Сборщик заменяет пути checkout и Cargo registry в собираемом Wasm. Для сравнения двоичных результатов используйте один и тот же абсолютный путь сборки: `python3 qa/package.py all --build-root /tmp/sdk-release --out dist/release`. Помощник копирует исходники в пустой каталог фиксированного имени, устанавливает зависимости, собирает архивы и удаляет временную копию. Cargo учитывает физический путь внешнего path-крейта при формировании идентификаторов, что может менять порядок функций в Wasm с тем же поведением. Зафиксируйте Rust, wasm-bindgen, Node, Python/zlib, Cargo home, путь к target, lock-файлы, настройки Cargo и исходники. Версия stable может меняться между выпусками. Веб-архив не требует установки среды разработки на стороне игрока.
 
-Исходный архив включает Rust и JS, lock-файлы, примеры, тесты, результаты QA и скрипты сборки. Зависимости Rust и npm восстанавливаются из lock-файлов. Установленные пакеты npm, исполняемые файлы Godot/Unity/Blender, кэши редакторов и локальные каталоги сборки в архив не входят. Команды для запуска новой игры и подключения MCP приведены в [руководстве по инструментам](../tools/README.md).
+Исходный архив включает Rust и JS, lock-файлы, примеры, тесты, результаты QA и скрипты сборки. Зависимости Rust и npm восстанавливаются из lock-файлов. Установленные пакеты npm, исполняемые файлы Godot/Unity/Blender, кэши редакторов и локальные каталоги сборки в архив не входят. Авторский CLI и MCP — только бинарник `mauri`. Node и Python в архиве — для QA и упаковки, не для повседневного авторства. Команды для запуска новой игры и подключения MCP приведены в [руководстве по инструментам](../tools/README.md).
 
 В каждом игровом ZIP находятся MIT-лицензия SDK и его оригинальных примеров, индекс зависимостей двух Wasm-модулей `licenses/index.json`, полные тексты лицензий, уведомления правообладателей и сведения установленной версии стандартной библиотеки Rust. Сборщик получает граф зависимостей отдельно для игры и для WebAssembly-рендерера, включая зависимости сборки и процедурные макросы. Совпадающие тексты хранятся один раз. Для crates, опубликовавших ссылки вместо текстов, в `qa/package-licenses/sources.json` указаны исходные URL и SHA-256 локальных копий. Контрольная модель Fox скачивается только в тестах рендерера. Собственные ассеты сторонней игры требуют атрибуций и лицензий их авторов.
 
@@ -31,11 +33,15 @@ python3 qa/package.py all --out dist/release
 
 ```sh
 cd engine-sdk
-npm ci --prefix tools
+cargo +stable build --locked --release --manifest-path tools/mauri/Cargo.toml
+export PATH="$PWD/tools/mauri/target/release:$PATH"
+export MAURI_SDK="$PWD"
 cargo +stable test --locked -p engine-core -p engine-games
-node tools/cli.mjs new ../my-game
-node tools/cli.mjs build ../my-game
+mauri new-rust ../my-game
+mauri build ../my-game
 python3 qa/package.py arcade --out ../artifacts
 ```
+
+`mauri new` создаёт 2D-проект; для Rust/3D используйте `new-rust`. Опциональные Node-тесты: `npm ci --prefix tools`, затем скрипты в `qa/` и `tools/*.test.mjs` с `import {nativeBinary} from './fixtures/mauri.mjs'`.
 
 После распаковки игрового ZIP запустите из его каталога `python3 -m http.server 8000`, откройте `http://localhost:8000/` и проверьте движение и взаимодействие. Публиковать надо всё содержимое игрового ZIP, включая каталог лицензий.

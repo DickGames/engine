@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {gzipSync} from 'node:zlib'
+import {declarationFor} from './declarations.mjs'
 import {LIBRARY_MODULES,webLibrary} from './web-library.mjs'
 import {webSize} from './web-size.mjs'
 
@@ -135,4 +136,83 @@ test('stages nested 2d modules with directory safety and no partial writes',asyn
   await webLibrary(partial,['2d/board'])
   await assert.rejects(webLibrary(partial,['2d/commands','2d/board']),/overwrite/)
   assert.deepEqual((await readdir(join(partial,'2d'))).sort(),['board.mjs'])
+})
+
+test('types stay off by default; --types stages isolated 2d declarations without clobber',async t=>{
+  const plain=await temp(t,'web-lib-types-off-')
+  const plainResult=await webLibrary(plain,['2d/commands','frame-pacing'])
+  assert.deepEqual(plainResult.files,['2d/commands.mjs','frame-pacing.mjs'])
+  assert.deepEqual((await readdir(join(plain,'2d'))).sort(),['commands.mjs'])
+
+  const out=await temp(t,'web-lib-types-')
+  const result=await webLibrary(out,['2d/commands','2d/frame','frame-pacing'],{types:true})
+  assert.deepEqual(result.files,[
+    '2d/commands.mjs','2d/commands.d.mts',
+    '2d/frame.mjs','2d/frame.d.mts',
+    'frame-pacing.mjs',
+  ])
+  assert.deepEqual(
+    (await readdir(join(out,'2d'))).sort(),
+    ['commands.d.mts','commands.mjs','frame.d.mts','frame.mjs'],
+  )
+  assert.deepEqual((await readdir(out)).sort(),['2d','frame-pacing.mjs'])
+  const hand=await readFile(new URL('../web/2d/commands.d.mts',import.meta.url),'utf8')
+  assert.equal(await readFile(join(out,'2d/commands.d.mts'),'utf8'),hand)
+  assert.equal(await declarationFor('2d/commands'),hand)
+  const generated=await readFile(join(out,'2d/frame.d.mts'),'utf8')
+  assert.match(generated,/export.*createFrame/)
+  assert.equal(await declarationFor('2d/frame'),generated)
+
+  await assert.rejects(webLibrary(out,['2d/frame'],{types:true}),/overwrite/)
+  assert.deepEqual(
+    (await readdir(join(out,'2d'))).sort(),
+    ['commands.d.mts','commands.mjs','frame.d.mts','frame.mjs'],
+  )
+
+  const clash=await temp(t,'web-lib-types-clash-')
+  await mkdir(join(clash,'2d'))
+  await writeFile(join(clash,'2d/board.d.mts'),'stale')
+  await assert.rejects(webLibrary(clash,['2d/board'],{types:true}),/overwrite/)
+  assert.deepEqual((await readdir(join(clash,'2d'))).sort(),['board.d.mts'])
+  assert.equal(await readFile(join(clash,'2d/board.d.mts'),'utf8'),'stale')
+
+  const cli=await temp(t,'web-lib-types-cli-')
+  const ok=await run('./web-library.mjs',[cli,'--types','2d/tap'])
+  assert.equal(ok.code,0,ok.stderr)
+  const report=JSON.parse(ok.stdout)
+  assert.deepEqual(report.staged.files,['2d/tap.mjs','2d/tap.d.mts'])
+})
+
+test('staged 2d declarations typecheck a TypeScript consumer sample',async t=>{
+  const out=await temp(t,'web-lib-ts-')
+  await webLibrary(out,['2d/frame','2d/commands'],{types:true})
+  const sample=join(out,'consumer.ts')
+  await writeFile(sample,`
+import {createFrame} from './2d/frame.mjs'
+import {createCommands} from './2d/commands.mjs'
+const frame=createFrame(4)
+const commands=createCommands(4)
+frame.sprite(0,0,1,1)
+commands.sprite(0,0,1,1)
+export {frame,commands}
+`)
+  const ts=await import('typescript')
+  const program=ts.createProgram([sample],{
+    module:ts.ModuleKind.NodeNext,
+    moduleResolution:ts.ModuleResolutionKind.NodeNext,
+    target:ts.ScriptTarget.ESNext,
+    strict:true,
+    noEmit:true,
+    skipLibCheck:true,
+  })
+  const errors=ts.getPreEmitDiagnostics(program).filter(d=>d.category===ts.DiagnosticCategory.Error)
+  assert.equal(
+    errors.length,
+    0,
+    ts.formatDiagnostics(errors,{
+      getCanonicalFileName:f=>f,
+      getCurrentDirectory:()=>'',
+      getNewLine:()=>'\n',
+    }),
+  )
 })

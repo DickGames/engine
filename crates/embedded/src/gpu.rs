@@ -14,7 +14,7 @@ impl GraphicsDevice {
         surface: Option<&Surface<'_>>,
         power: PowerPreference,
     ) -> Result<Self, String> {
-        Self::open_inner(instance, surface, power, false, false).await
+        Self::open_inner(instance, surface, power, false, false, false).await
     }
     /// Request compute limits only on adapters that support the Hi-Z path.
     /// The same call retains downlevel limits on WebGL2.
@@ -23,7 +23,7 @@ impl GraphicsDevice {
         surface: Option<&Surface<'_>>,
         power: PowerPreference,
     ) -> Result<Self, String> {
-        Self::open_inner(instance, surface, power, true, false).await
+        Self::open_inner(instance, surface, power, true, false, false).await
     }
     /// Optional timestamps for diagnostics. Unsupported adapters still render.
     pub async fn open_profiled(
@@ -32,7 +32,15 @@ impl GraphicsDevice {
         power: PowerPreference,
         trace: bool,
     ) -> Result<Self, String> {
-        Self::open_inner(instance, surface, power, false, trace).await
+        Self::open_inner(instance, surface, power, false, trace, false).await
+    }
+    /// Enable block-compressed texture features supported by the adapter (BC, ETC2, ASTC).
+    pub async fn open_with_texture_compression(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+        power: PowerPreference,
+    ) -> Result<Self, String> {
+        Self::open_inner(instance, surface, power, false, false, true).await
     }
     async fn open_inner(
         instance: &Instance,
@@ -40,6 +48,7 @@ impl GraphicsDevice {
         power: PowerPreference,
         hiz: bool,
         trace: bool,
+        texture_compression: bool,
     ) -> Result<Self, String> {
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
@@ -49,13 +58,20 @@ impl GraphicsDevice {
             })
             .await
             .map_err(|e| e.to_string())?;
+        let compression = texture_compression_features(&adapter);
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {
                 label: Some("Game renderer"),
-                required_features: if trace {
-                    adapter.features() & Features::TIMESTAMP_QUERY
-                } else {
-                    Features::empty()
+                required_features: {
+                    let mut required = if trace {
+                        adapter.features() & Features::TIMESTAMP_QUERY
+                    } else {
+                        Features::empty()
+                    };
+                    if texture_compression {
+                        required |= compression;
+                    }
+                    required
                 },
                 required_limits: if hiz {
                     crate::hiz::limits(&adapter)
@@ -85,6 +101,14 @@ impl GraphicsDevice {
             format,
         })
     }
+}
+
+/// Block-compressed texture features present on `adapter`.
+pub fn texture_compression_features(adapter: &Adapter) -> Features {
+    adapter.features()
+        & (Features::TEXTURE_COMPRESSION_BC
+            | Features::TEXTURE_COMPRESSION_ETC2
+            | Features::TEXTURE_COMPRESSION_ASTC)
 }
 
 /// Acquire a frame, restoring the surface on resize or swapchain loss.

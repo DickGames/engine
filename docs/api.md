@@ -15,7 +15,7 @@
 
 Сцена хранит размеры в метрах и кватернионы XYZW. ID используется для обращения из игровой логики. При переходе runtime заново запускает start. Для своей карты используйте компоненты объектов и собственный GameLogic. HUD отражает score, lives, status, objective и message. Веб-оболочка хранит лучший результат и состояние звука в localStorage с ключом проекта, а логику следующего уровня задаёт игра. Произвольный игровой прогресс сохраняется в именованных слотах через версионированный контракт GameLogic. [Версионированные сохранения](saves.md) [Правила головоломки](../examples/puzzle/src/logic.rs)
 
-Для своего проекта выполните `node tools/cli.mjs native ../my-game`. CLI собирает оконный host для типа ProjectRules, который экспортирует макрос игры. Для готового примера напрямую из Rust запустите `cargo +stable run -p engine-viewer -- play arcade examples/arcade/scene.json`. Для нового типа игры передайте его Runtime в native::run_window. Для изображения вне окна выполните `cargo +stable run -p engine-viewer -- capture examples/puzzle/scene.json frame.png`. [Матрица платформ](platforms.md)
+Для своего проекта выполните `mauri native ../my-game` (нужны собранный бинарник и `MAURI_SDK` на корень Engine, если он вне PATH). CLI собирает оконный host для типа ProjectRules, который экспортирует макрос игры. Для готового примера напрямую из Rust запустите `cargo +stable run -p engine-viewer -- play arcade examples/arcade/scene.json`. Для нового типа игры передайте его Runtime в native::run_window. Для изображения вне окна выполните `cargo +stable run -p engine-viewer -- capture examples/puzzle/scene.json frame.png`. [Матрица платформ](platforms.md)
 
 ## Физика персонажа
 
@@ -146,7 +146,7 @@ audio.update(world, "player", motion, MovementClips {
 
 ```sh
 node tools/stairwell-e2e.mjs --demo ../stairwell-demo
-node tools/cli.mjs serve ../stairwell-demo
+mauri serve ../stairwell-demo
 ```
 
 ### Диагностика столкновений

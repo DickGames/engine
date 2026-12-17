@@ -3,6 +3,8 @@ mod frame_delta;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
 #[cfg(not(target_arch = "wasm32"))]
+pub use native::run_window_with_slots;
+#[cfg(not(target_arch = "wasm32"))]
 mod native_ui;
 #[cfg(target_os = "macos")]
 mod native_audio;

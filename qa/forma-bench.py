@@ -1,10 +1,21 @@
 """Optional comparison. Run with Python containing bpy and Forma on PATH."""
 
-import json, os, platform, statistics, struct, subprocess, sys, tempfile, time
+import json
+import os
+import platform
+import shutil
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mauri_binary import ENGINE, asset_import, mauri, new_rust_project
+
 here = Path(__file__).resolve()
-cli = here.parents[1] / "tools/cli.mjs"
 recipe = here.parent / "fixtures/frame.forma"
 
 
@@ -41,6 +52,12 @@ def blender(out):
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB")
 
 
+def mauri_env():
+    env = dict(os.environ)
+    env["MAURI_SDK"] = str(ENGINE)
+    return env
+
+
 def measure(root, name):
     target = root / (name + ".glb")
     cmd = (
@@ -60,19 +77,24 @@ def measure(root, name):
     start = time.perf_counter()
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     generated = time.perf_counter()
-    data = json.loads(
-        subprocess.check_output(
-            ["node", str(cli), "import", str(root), str(target), name]
-        )
-    )
+    binary = mauri()
+    env = mauri_env()
+    new_rust_project(binary, root, env=env, cwd=ENGINE)
+    if name == "forma":
+        sources = root / "sources"
+        sources.mkdir(exist_ok=True)
+        shutil.copyfile(recipe, sources / "frame.forma")
+        import_path = "sources/frame.forma"
+    else:
+        import_path = f"{name}.glb"
+    data = asset_import(binary, root, import_path, name=name, env=env, cwd=ENGINE)
     end = time.perf_counter()
     verify(root / data["asset"])
+    direct_ms = None
     if name == "forma":
         begin = time.perf_counter()
-        direct = json.loads(
-            subprocess.check_output(
-                ["node", str(cli), "import", str(root), str(recipe), "direct"]
-            )
+        direct = asset_import(
+            binary, root, "sources/frame.forma", name="direct", env=env, cwd=ENGINE
         )
         direct_ms = round((time.perf_counter() - begin) * 1000, 2)
         assert direct["sha256"] == data["sha256"]
@@ -81,7 +103,7 @@ def measure(root, name):
         total_ms=round((end - start) * 1000, 2),
         **({"direct_ms": direct_ms} if name == "forma" else {}),
         triangles=data["metrics"]["after"]["triangles"],
-        bytes=data["bytes"]
+        bytes=data["bytes"],
     )
 
 
@@ -132,7 +154,9 @@ if __name__ == "__main__":
                         system=platform.platform(),
                         python=platform.python_version(),
                         bpy=importlib.metadata.version("bpy"),
-                        node=subprocess.check_output(["node", "-v"], text=True).strip(),
+                        mauri=subprocess.check_output(
+                            [mauri(), "--version"], text=True, cwd=ENGINE
+                        ).strip(),
                         forma=subprocess.check_output(
                             [os.environ.get("FORMA", "forma"), "--version"], text=True
                         ).strip(),

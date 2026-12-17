@@ -1,33 +1,50 @@
 # 3D Engine SDK
 
+[Карта движка и архитектурные решения](docs/architecture-decisions.md) · [Где используется SQLite](docs/architecture-decisions.md#где-используется-sqlite)
+
 Самостоятельный SDK для небольших 3D-игр на Rust. Веб-сборка открывается со статического HTTP-сервера. Автор игры задаёт сцену в JSON, пишет правила на Rust и проверяет игру в обычном браузере или через MCP. Проект содержит четыре законченных примера с разными правилами и пустой шаблон.
+
+## Игровые механики и NPC
+
+[План 1–22](docs/gameplay-roadmap.md) · [Проверенные сценарии и ограничения](docs/gameplay-results.md) · [Операции для агента](tools/README.md#gameplay-modules-and-npc-diagnostics)
+
+Для проверки навигации двух работников, владения предметом и решения IK запустите `cargo run --locked -p engine-core --example cafe_shift`. В примере используются открытый Runtime и отдельный крейт mauri-gameplay. Команда `bash qa/check-gameplay.sh` также готовит две автономные веб-игры и справочник по выбранным модулям.
+
+Создайте проект командой `mauri call starter . '{"name":"rts","out":"my-outpost"}'`. В каталоге my-outpost откройте index.html. Исходная точка входа для правок находится в main.mjs. Список вариантов доступен через `mauri call starter . '{}'` и одноимённую операцию MCP.
+
+Команда `bash qa/check-continuation.sh` собирает «Медный перевал», «Дальний причал», 12 стартовых проектов и 47 модулей с типами. Нужны Node 24, Rust stable с wasm32-unknown-unknown, зависимости tools и Chrome. Это стенд QA, не авторский CLI. [Порядок запуска локального конвоя и границы проверки](docs/gameplay-results.md).
 
 ## Запустить игру
 
-Требуются Rust stable, Node.js 22+, wasm32 и CLI wasm-bindgen той же версии, что в lock-файле.
+Авторский CLI и MCP — только бинарник `mauri`. Соберите его из корня SDK или положите готовый в PATH. Для веб-экспорта нужны Rust stable, цель wasm32 и CLI wasm-bindgen той же версии, что в lock-файле. Задайте `MAURI_SDK` абсолютным путём к этому клону, если бинарник лежит вне checkout.
 
 ```sh
+cargo +stable build --locked --release --manifest-path tools/mauri/Cargo.toml
+export PATH="$PWD/tools/mauri/target/release:$PATH"
+export MAURI_SDK="$PWD"
 rustup target add --toolchain stable wasm32-unknown-unknown
 cargo +stable install --locked wasm-bindgen-cli --version 0.2.108
-npm ci --prefix tools
-node tools/cli.mjs run examples/arcade
+mauri run examples/arcade
 ```
 
 Откройте адрес, который напечатает CLI. В **Orbit Breaker** нажмите пробел для подачи, двигайте платформу стрелками влево и вправо. В **головоломке** передвиньте ящики на плиты стрелками и перейдите на второй уровень. Для неё подставьте `examples/puzzle` вместо `examples/arcade`. Escape открывает меню, R перезапускает текущий уровень.
 
-Игра [Маячная почта](examples/relay/README.md) показывает три уровня, вложенные сцены, префабы, авторский интерфейс и загрузку прогресса. Запуск: `node tools/cli.mjs run examples/relay`. [Реестр паритета Unity и Godot](docs/feature-parity.md) хранит статус каждой группы возможностей и результаты приёмки.
+Игра [Маячная почта](examples/relay/README.md) показывает три уровня, вложенные сцены, префабы, авторский интерфейс и загрузку прогресса. Запуск: `mauri run examples/relay`. [Реестр паритета Unity и Godot](docs/feature-parity.md) хранит статус каждой группы возможностей и результаты приёмки.
 
-В [Дворе обсерватории](examples/switchpost/README.md) два инженера переносят объективы между телескопами. Закройте проход во время доставки, чтобы увидеть, как NPC обходят верстаки с составными коллайдерами. Крупный план показывает переходы между ожиданием, ходьбой и жестом. Запуск: `node tools/cli.mjs run examples/switchpost`.
+В [Дворе обсерватории](examples/switchpost/README.md) два инженера переносят объективы между телескопами. Закройте проход во время доставки, чтобы увидеть, как NPC обходят верстаки с составными коллайдерами. Крупный план показывает переходы между ожиданием, ходьбой и жестом. Запуск: `mauri run examples/switchpost`.
 
 ## Создать свою игру
 
+`mauri new-rust` создаёт Rust/3D-проект. Команда `mauri new` — отдельный 2D-шаблон (JS/TS), не замена `new-rust`.
+
 ```sh
-node tools/cli.mjs new ../my-game
-node tools/cli.mjs test ../my-game
-node tools/cli.mjs run ../my-game
+export MAURI_SDK="$PWD"
+mauri new-rust ../my-game
+mauri call game_test ../my-game
+mauri run ../my-game
 ```
 
-Измените `../my-game/src/logic.rs` и `scene.json`, затем пересоберите. Команда `build` создаёт готовую для размещения папку `dist`. Команда `native ../my-game` открывает эту же игру в нативном окне. Для импорта .blend укажите локальный Blender через переменную BLENDER.
+Измените `../my-game/src/logic.rs` и `scene.json`, затем пересоберите. Команда `mauri build ../my-game` создаёт готовую для размещения папку `dist`. Команда `mauri native ../my-game` открывает эту же игру в нативном окне. Для импорта .blend укажите локальный Blender через переменную BLENDER. Node.js нужен только для опциональных проверок в `qa/` и `tools/*.test.mjs` (`import {nativeBinary} from './fixtures/mauri.mjs'` или `MAURI_BIN`), не для повседневного CLI или MCP.
 
 | Раздел | Что в нём есть |
 |---|---|
