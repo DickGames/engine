@@ -142,6 +142,41 @@ test('one expensive synchronous install reports its overrun and defers remaining
   q.dispose()
 })
 
+test('forget dispose and eviction release decoded values and drop pending handles', async () => {
+  const live = new Set(), discarded = [], released = new Set()
+  const cache = resourceStream({
+    timeoutMs: 0, budget: 2,
+    load: async key => ({ key }),
+    install: (key, value) => { live.add(value); return key !== 'reject' },
+    discard: (key, value) => {
+      assert.ok(!released.has(key), 'discard once: ' + key)
+      released.add(key)
+      live.delete(value)
+      discarded.push(key)
+    },
+    unload: key => {
+      assert.ok(!released.has(key), 'unload once: ' + key)
+      released.add(key)
+      for (const value of [...live]) if (value.key === key) live.delete(value)
+      discarded.push('unload:' + key)
+    }
+  })
+  cache.update(['hold', 'drop'])
+  await Promise.resolve()
+  cache.update(['hold', 'drop'])
+  cache.update(['hold'])
+  cache.update(['reject'])
+  await Promise.resolve()
+  cache.update(['reject'])
+  cache.update(['ghost'])
+  await Promise.resolve()
+  cache.dispose()
+  // hold is unloaded when reject takes the budget, before reject/ghost settle.
+  assert.deepEqual(discarded, ['drop', 'unload:hold', 'reject', 'ghost'])
+  assert.equal(live.size, 0)
+  assert.equal(cache.stats.pending, 0)
+})
+
 test('urgent floor reclaims only the necessary speculative bytes even with free slots',async()=>{
   const jobs=new Map()
   const q=resourceStream({limit:5,timeoutMs:0,transferBudget:10,transferSize:()=>5,

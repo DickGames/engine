@@ -11,17 +11,28 @@ export function resourceStream({
       ![limit, installs].every(n => Number.isInteger(n) && n > 0))
     throw new RangeError('Invalid resource limits')
   const resident = new Map(), pending = new Map(), retry = new Map()
+  const priorityKeys = [], idleKeys = [], pendingKeys = [], liveTransfers = []
   let disposed = false, inFlight = 0, transfers = 0, installElapsed = 0
   let blockedTransfer, oversizedTransfer
+
+  function releaseJob(job, key) {
+    clearTimeout(job.timer)
+    job.controller?.abort()
+    job.controller = null
+    if (job.ready) {
+      const value = job.value
+      job.value = undefined
+      job.ready = false
+      discard?.(key, value)
+    }
+  }
 
   function forget(key) {
     retry.delete(key)
     const job = pending.get(key)
     if (job) {
       pending.delete(key)
-      clearTimeout(job.timer)
-      job.controller.abort()
-      if (job.ready) discard?.(key,job.value)
+      releaseJob(job, key)
     }
     if (resident.delete(key)) unload?.(key)
   }
@@ -43,7 +54,7 @@ export function resourceStream({
     if (timeoutMs) job.timer = setTimeout(() => fail(key, job, Error('Resource timed out')), timeoutMs)
     try {
       const value = await load(key, controller.signal)
-      if (pending.get(key) !== job) { discard?.(key,value); return }
+      if (pending.get(key) !== job) { discard?.(key, value); job.value = undefined; return }
       clearTimeout(job.timer)
       job.value = value
       job.ready = true
@@ -65,24 +76,29 @@ export function resourceStream({
     const wanted = new Map()
     let reserved = 0
     const ordered = urgent?.size ? new Set(keys) : keys
-    const priority = urgent?.size ? [...urgent].filter(k=>ordered.has(k)) : []
-    for (const key of priority.length ? [...priority,...ordered] : ordered) {
-      if (wanted.has(key)) continue
+    priorityKeys.length = 0
+    if (urgent?.size) for (const k of urgent) if (ordered.has(k)) priorityKeys.push(k)
+    function reserve(key) {
+      if (wanted.has(key)) return
       const size = cost(key)
       if (!Number.isFinite(size) || size < 0) throw new RangeError('Invalid resource cost')
-      if (reserved + size > budget) continue
+      if (reserved + size > budget) return
       wanted.set(key, size)
       reserved += size
     }
+    if (priorityKeys.length) {
+      for (const key of priorityKeys) reserve(key)
+      for (const key of ordered) reserve(key)
+    } else for (const key of ordered) reserve(key)
     for (const key of pending.keys()) if (!wanted.has(key)) forget(key)
     for (const key of retry.keys()) if (!wanted.has(key)) retry.delete(key)
-    const idle = []
+    idleKeys.length = 0
     for (const [key, entry] of resident) {
       if (wanted.has(key)) entry.last = now
-      else idle.push([key, entry])
+      else idleKeys.push([key, entry])
     }
-    idle.sort((a,b) => b[1].last - a[1].last)
-    for (const [key, {size,last}] of idle) {
+    idleKeys.sort((a, b) => b[1].last - a[1].last)
+    for (const [key, {size, last}] of idleKeys) {
       if (!idleMs || now - last > idleMs || reserved + size > budget) forget(key)
       else reserved += size
     }
@@ -100,8 +116,13 @@ export function resourceStream({
         const accepted = install(key, job.value) !== false
         if (pending.get(key) === job) {
           pending.delete(key)
+          const value = job.value
+          job.value = undefined
+          job.ready = false
+          job.controller = null
+          clearTimeout(job.timer)
           if (accepted) resident.set(key, {size,last:now})
-          else { discard?.(key,job.value); retry.set(key, clock() + retryMs) }
+          else { discard?.(key, value); retry.set(key, clock() + retryMs) }
         }
       } catch (error) {
         fail(key, job, error)
@@ -112,14 +133,19 @@ export function resourceStream({
     // Reserve transfer slots for missing support before speculative work.
     // Keep already running support even if the prediction order changes.
     let missing = 0
-    for (const key of priority) {
+    for (const key of priorityKeys) {
       if (wanted.has(key) && !resident.has(key) && !pending.has(key) && !(retry.get(key)>now)) missing++
     }
     let reclaim = Math.max(0, Math.min(limit,missing) - (limit-pending.size))
-    if (reclaim) for (const key of [...pending.keys()].reverse()) {
-      if (!urgent.has(key)) {
-        forget(key)
-        if (!--reclaim) break
+    if (reclaim) {
+      pendingKeys.length = 0
+      for (const key of pending.keys()) pendingKeys.push(key)
+      for (let i = pendingKeys.length - 1; i >= 0 && reclaim; i--) {
+        const key = pendingKeys[i]
+        if (!urgent.has(key)) {
+          forget(key)
+          if (!--reclaim) break
+        }
       }
     }
     for (const key of wanted.keys()) {
@@ -131,9 +157,12 @@ export function resourceStream({
       if (transfers && inFlight + bytes > transferBudget) {
         if (urgent?.has(key)) {
           // Count only jobs that will still occupy bytes after prior aborts settle.
-          const live = [...pending].filter(([,job]) => !job.ready)
-          let held = live.reduce((n,[,job]) => n + job.bytes, 0)
-          for (const [other,job] of live.reverse()) {
+          liveTransfers.length = 0
+          for (const [other, job] of pending) if (!job.ready) liveTransfers.push(other, job)
+          let held = 0
+          for (let i = 1; i < liveTransfers.length; i += 2) held += liveTransfers[i].bytes
+          for (let i = liveTransfers.length - 2; i >= 0; i -= 2) {
+            const other = liveTransfers[i], job = liveTransfers[i + 1]
             if (held + bytes <= transferBudget) break
             if (urgent.has(other) || (!job.bytes && bytes <= transferBudget)) continue
             held -= job.bytes
@@ -150,7 +179,9 @@ export function resourceStream({
 
   function dispose() {
     disposed = true
-    for (const key of pending.keys()) forget(key)
+    pendingKeys.length = 0
+    for (const key of pending.keys()) pendingKeys.push(key)
+    for (const key of pendingKeys) forget(key)
     for (const key of resident.keys()) forget(key)
     retry.clear()
   }

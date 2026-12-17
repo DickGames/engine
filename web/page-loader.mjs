@@ -13,10 +13,12 @@ export function pageLoader({
     return {page, id, state:'idle', distance:0, failures:0, retryAt:0}
   })
   const stats = {total:jobs.length, resident:0, pending:0, failed:0, maxInstallMs:0}
+  const waiting = []
   let disposed = false, cooldown = 0
 
   function fail(job, error) {
     job.bytes = null
+    job.controller = null
     job.state = 'idle'
     stats.pending--
     if (!job.failures++) stats.failed++
@@ -48,6 +50,7 @@ export function pageLoader({
       // bytes or allow another request for this slot before settlement.
       if (!disposed && job.state === 'cancelling') {
         stats.pending--
+        job.bytes = null
         job.state = 'idle'
       }
     }
@@ -57,7 +60,7 @@ export function pageLoader({
     if (disposed || stats.resident === stats.total) return
     const now = clock()
     let ready, farthest, cancelling = false
-    const waiting = []
+    waiting.length = 0
     for (const job of jobs) {
       if (job.state === 'resident') continue
       const [left,back,right,front] = job.page.bounds
@@ -116,7 +119,9 @@ export function pageLoader({
     disposed = true
     for (const job of jobs) {
       job.controller?.abort()
+      job.controller = null
       job.bytes = null
+      if (job.state !== 'resident') job.state = 'idle'
     }
     stats.pending = 0
   }

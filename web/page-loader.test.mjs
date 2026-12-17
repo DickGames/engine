@@ -104,6 +104,37 @@ test('empty manifests finish immediately and malformed bounds are rejected',()=>
   assert.throws(()=>pageLoader({pages,limit:0}),/concurrency/)
 })
 
+test('dispose and cancellation drop bytes and ignore late worker-style completions', async () => {
+  const installed = []
+  let resolveLate, signalLate, latePayload
+  const pages = [{bounds: [0, 0, 10, 10]}, {bounds: [20, 0, 30, 10]}]
+  const loader = pageLoader({
+    pages, limit: 2,
+    load: (page, signal, id) => {
+      if (id === 1) {
+        return new Promise((resolve, reject) => {
+          signalLate = signal
+          resolveLate = value => { latePayload = value; resolve(value) }
+          signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })
+        })
+      }
+      return id
+    },
+    install: (id, bytes) => installed.push([id, bytes])
+  })
+  loader.frame(5, 5)
+  await flush()
+  assert.equal(loader.stats.pending, 2)
+  loader.dispose()
+  assert.equal(signalLate.aborted, true)
+  resolveLate({ id: 1, buf: new Uint8Array([9]) })
+  await flush()
+  loader.frame(5, 5)
+  assert.equal(loader.stats.pending, 0)
+  assert.deepEqual(installed, [])
+  assert.ok(latePayload)
+})
+
 test('shared uploads rotate and a cancelled lane cannot block later frames',()=>{
   const turns=uploadTurns(),base=turns.lane(),region=turns.lane(),detail=turns.lane()
   turns.begin()

@@ -1,5 +1,5 @@
 import {lstat,mkdir,readFile,writeFile} from 'node:fs/promises'
-import {dirname,resolve} from 'node:path'
+import {dirname,join,resolve} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {projectPath} from './files.mjs'
 import {webSize} from './web-size.mjs'
@@ -11,6 +11,11 @@ export const LIBRARY_MODULES=Object.freeze([
   'scene-input',
   'adaptive-profile',
   'point-route',
+  '2d/commands',
+  '2d/canvas',
+  '2d/board',
+  '2d/webgl2',
+  '2d/webgpu',
 ])
 
 const ALLOWED=new Set(LIBRARY_MODULES)
@@ -19,6 +24,23 @@ function moduleFile(name){
   if(typeof name!=='string'||!ALLOWED.has(name))
     throw Error('Unknown library module '+name+' (expected '+LIBRARY_MODULES.join(', ')+')')
   return name+'.mjs'
+}
+
+async function ensureNestedDirs(root,relativeFile){
+  const parts=relativeFile.split('/')
+  if(parts.length<2)return
+  let part=root
+  for(const segment of parts.slice(0,-1)){
+    part=join(part,segment)
+    try{
+      const st=await lstat(part)
+      if(st.isSymbolicLink())throw Error('Symlinks are unsupported')
+      if(!st.isDirectory())throw Error('Expected an output directory')
+    }catch(e){
+      if(e.code!=='ENOENT')throw e
+      await mkdir(part)
+    }
+  }
 }
 
 async function outputRoot(dir){
@@ -83,9 +105,12 @@ export async function webLibrary(output,names){
     const source=fileURLToPath(new URL('../web/'+file,import.meta.url))
     if((await lstat(source)).isSymbolicLink())
       throw Error('Symlinks are unsupported: '+file)
+    await ensureNestedDirs(root,file)
     const dest=await projectPath(root,file)
     jobs.push({file,source,dest})
   }
+  // Validate parent segments before probing destinations so a nested path whose
+  // parent is a file yields "Expected an output directory" instead of ENOTDIR.
   for(const {dest} of jobs)await assertAbsent(dest)
   const staged=[]
   for(const {file,source,dest} of jobs){
